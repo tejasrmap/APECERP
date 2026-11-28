@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { collection, onSnapshot, query, addDoc, Timestamp, where } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useNavigate } from 'react-router-dom';
 import { db, auth, storage } from '../firebase';
 import { supabase } from '../supabase';
 import PDFViewerModal from './PDFViewerModal';
@@ -22,6 +22,7 @@ import ImageViewerModal from './ImageViewerModal';
 
 export default function Chat() {
   const { setFirestoreError } = useOutletContext<any>();
+  const navigate = useNavigate();
 
   // States
   const [messages, setMessages] = useState<any[]>([]);
@@ -286,7 +287,18 @@ export default function Chat() {
       >
         {/* Contact List Header */}
         <div className="p-4 border-b border-slate-800 bg-slate-950/45 backdrop-blur-sm">
-          <h3 className="text-xs font-bold text-slate-400 mb-3 tracking-wider uppercase">Operational Chats</h3>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-xs font-bold text-slate-400 tracking-wider uppercase">Operational Chats</h3>
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard/team')}
+              className="text-[10px] text-cyan-400 hover:text-cyan-300 font-bold flex items-center gap-1 hover:underline cursor-pointer"
+              title="Open Employee Directory Roster"
+            >
+              <Users className="w-3 h-3" />
+              Directory
+            </button>
+          </div>
           <div className="relative group">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-cyan-400 transition-colors" />
             <input 

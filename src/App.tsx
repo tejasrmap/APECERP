@@ -7,6 +7,7 @@ import Login from './components/Login';
 import ProtectedRoute from './components/ProtectedRoute';
 import Dashboard from './components/Dashboard';
 import Watermark from './components/Watermark';
+import { AuthProvider } from './context/AuthContext';
 
 // Lazy loaded (only parsed when the route is visited)
 const Overview     = lazy(() => import('./components/Overview'));
@@ -36,7 +37,7 @@ const PageLoader = () => (
 
 export default function App() {
   return (
-    <>
+    <AuthProvider>
       <Watermark />
       <Routes>
       <Route path="/" element={<Login />} />
@@ -106,6 +107,6 @@ export default function App() {
         </Route>
       </Route>
     </Routes>
-    </>
+    </AuthProvider>
   );
 }

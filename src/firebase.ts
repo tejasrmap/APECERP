@@ -1,5 +1,10 @@
 import { initializeApp, getApp, getApps } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { 
+  getAuth, 
+  initializeAuth, 
+  browserLocalPersistence, 
+  indexedDBLocalPersistence 
+} from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
@@ -17,7 +22,7 @@ const isConfigured =
   firebaseConfig.apiKey !== 'YOUR_ACTUAL_API_KEY_HERE' &&
   firebaseConfig.apiKey !== 'your-api-key';
 
-let app;
+let app: any;
 let auth: any = null;
 let db: any = null;
 let storage: any = null;
@@ -25,7 +30,18 @@ let storage: any = null;
 if (isConfigured) {
   try {
     app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
-    auth = getAuth(app);
+    
+    // Explicitly configure dual persistence: IndexedDB with localStorage fallback
+    // This ensures sessions survive app backgrounding, suspension, and updates in Capacitor Android & browsers
+    try {
+      auth = initializeAuth(app, {
+        persistence: [indexedDBLocalPersistence, browserLocalPersistence]
+      });
+    } catch (_) {
+      // If already initialized (e.g. Vite HMR), retrieve existing instance
+      auth = getAuth(app);
+    }
+
     db = getFirestore(app);
     storage = getStorage(app);
   } catch (error) {

@@ -31,7 +31,8 @@ import { supabase } from '../supabase';
 import { AVATAR_THEMES, getAvatarTheme } from './colorUtils';
 
 export default function TeamControl() {
-  const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, userPermissions, rolesList } = useOutletContext<any>();
+  const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, userPermissions, rolesList, userProfile } = useOutletContext<any>();
+  const currentEmail = userProfile?.email || auth?.currentUser?.email || '';
 
   const [teamList, setTeamList] = useState<any[]>([]);
   const [editAccessRole, setEditAccessRole] = useState('User');
@@ -418,6 +419,28 @@ export default function TeamControl() {
     const nextIndex = curIndex === -1 ? 0 : (curIndex + 1) % roleOrder.length;
     const nextRole = roleOrder[nextIndex];
     
+    // Security check: Prevent demoting the last remaining administrator
+    const targetMember = teamList.find(m => m.id === id);
+    const isTargetAdmin = currentRole.toLowerCase() === 'admin' || [
+      'admin@apecpowersolutions.com',
+      'managingdirector@apecpowersolutions.com'
+    ].includes(targetMember?.email?.toLowerCase());
+
+    if (isTargetAdmin && nextRole.toLowerCase() !== 'admin') {
+      const adminCount = teamList.filter(m => 
+        m.accessRole === 'Admin' || m.roleType === 'Admin' || [
+          'admin@apecpowersolutions.com',
+          'managingdirector@apecpowersolutions.com'
+        ].includes(m.email?.toLowerCase())
+      ).length;
+
+      if (adminCount <= 1) {
+        alert('Security Protection: Cannot demote the last remaining Administrator. The ERP system requires at least one active Administrator.');
+        setIsDbActionLoading(false);
+        return;
+      }
+    }
+
     try {
       await updateDoc(doc(db, 'team', id), {
         accessRole: nextRole
@@ -501,6 +524,36 @@ export default function TeamControl() {
 
   const handleDeleteUser = async (id: string, userName: string) => {
     if (!db) return;
+
+    const targetMember = teamList.find(m => m.id === id);
+    if (!targetMember) return;
+
+    // Security check: Prevent deleting own currently active administrator account
+    if (currentEmail && targetMember.email?.toLowerCase() === currentEmail.toLowerCase()) {
+      alert('Security Protection: You cannot delete your own currently active administrator account.');
+      return;
+    }
+
+    // Security check: Prevent deleting the last remaining administrator
+    const isTargetAdmin = targetMember.accessRole === 'Admin' || targetMember.roleType === 'Admin' || [
+      'admin@apecpowersolutions.com',
+      'managingdirector@apecpowersolutions.com'
+    ].includes(targetMember.email?.toLowerCase());
+
+    if (isTargetAdmin) {
+      const adminCount = teamList.filter(m => 
+        m.accessRole === 'Admin' || m.roleType === 'Admin' || [
+          'admin@apecpowersolutions.com',
+          'managingdirector@apecpowersolutions.com'
+        ].includes(m.email?.toLowerCase())
+      ).length;
+
+      if (adminCount <= 1) {
+        alert('Security Protection: Cannot delete the last remaining Administrator. The ERP system requires at least one active Administrator.');
+        return;
+      }
+    }
+
     if (!window.confirm(`Are you sure you want to revoke access and delete user "${userName}"?`)) return;
 
     setIsDbActionLoading(true);

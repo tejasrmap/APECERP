@@ -13,14 +13,16 @@ import {
   Briefcase,
   Users,
   CalendarRange,
-  Coins
+  Coins,
+  ArrowUpRight
 } from 'lucide-react';
 import { collection, onSnapshot, query, Timestamp, orderBy, limit, where } from 'firebase/firestore';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useNavigate } from 'react-router-dom';
 import { db } from '../firebase';
 
 export default function Overview() {
   const { setFirestoreError, firestoreError, isAdmin, userPermissions } = useOutletContext<any>();
+  const navigate = useNavigate();
 
   const [projectsList, setProjectsList] = useState<any[]>([]);
   const [alertsList, setAlertsList] = useState<any[]>([]);
@@ -371,14 +373,14 @@ export default function Overview() {
   }, [attendanceList]);
 
   const stats = [
-    { title: 'Active Projects', value: !loadedCollections.projects ? '...' : activeProjectsCount.toString(), icon: Activity, color: 'text-cyan-400', bg: 'bg-cyan-500/10', border: 'border-cyan-500/20' },
-    { title: 'Pipeline Value', value: !loadedCollections.leads ? '...' : computedStats.pipelineValue, icon: Coins, color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/20' },
-    { title: 'Active Team', value: !loadedCollections.attendance ? '...' : computedStats.activeTeam.toString(), icon: Users, color: 'text-blue-400', bg: 'bg-blue-500/10', border: 'border-blue-500/20' },
-    { title: 'Total Leads', value: !loadedCollections.leads ? '...' : computedStats.totalLeads.toString(), icon: TrendingUp, color: 'text-purple-400', bg: 'bg-purple-500/10', border: 'border-purple-500/20' },
-    { title: 'On Leave Today', value: !loadedCollections.leaves ? '...' : computedStats.leavesToday.toString(), icon: CalendarRange, color: 'text-rose-400', bg: 'bg-rose-500/10', border: 'border-rose-500/20' },
-    { title: 'Pending Alerts', value: !loadedCollections.alerts ? '...' : pendingAlertsCount.toString(), icon: AlertTriangle, color: 'text-amber-500', bg: 'bg-amber-500/10', border: 'border-amber-500/20' },
-    { title: 'Completed Tasks', value: !loadedCollections.tasks ? '...' : completedTasksCount.toString(), icon: CheckCircle2, color: 'text-green-400', bg: 'bg-green-500/10', border: 'border-green-500/20' },
-    { title: 'Sched. Compliance', value: !loadedCollections.schedules ? '...' : `${computedStats.compliance}%`, icon: TrendingUp, color: 'text-teal-400', bg: 'bg-teal-500/10', border: 'border-teal-500/20' },
+    { title: 'Active Projects', value: !loadedCollections.projects ? '...' : activeProjectsCount.toString(), icon: Activity, color: 'text-cyan-400', bg: 'bg-cyan-500/10', border: 'border-cyan-500/20', route: '/dashboard/projects' },
+    { title: 'Pipeline Value', value: !loadedCollections.leads ? '...' : computedStats.pipelineValue, icon: Coins, color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/20', route: '/dashboard/leads' },
+    { title: 'Active Team', value: !loadedCollections.attendance ? '...' : computedStats.activeTeam.toString(), icon: Users, color: 'text-blue-400', bg: 'bg-blue-500/10', border: 'border-blue-500/20', route: '/dashboard/attendance' },
+    { title: 'Total Leads', value: !loadedCollections.leads ? '...' : computedStats.totalLeads.toString(), icon: TrendingUp, color: 'text-purple-400', bg: 'bg-purple-500/10', border: 'border-purple-500/20', route: '/dashboard/leads' },
+    { title: 'On Leave Today', value: !loadedCollections.leaves ? '...' : computedStats.leavesToday.toString(), icon: CalendarRange, color: 'text-rose-400', bg: 'bg-rose-500/10', border: 'border-rose-500/20', route: '/dashboard/leaves' },
+    { title: 'Pending Alerts', value: !loadedCollections.alerts ? '...' : pendingAlertsCount.toString(), icon: AlertTriangle, color: 'text-amber-500', bg: 'bg-amber-500/10', border: 'border-amber-500/20', route: '/dashboard/reports' },
+    { title: 'Completed Tasks', value: !loadedCollections.tasks ? '...' : completedTasksCount.toString(), icon: CheckCircle2, color: 'text-green-400', bg: 'bg-green-500/10', border: 'border-green-500/20', route: '/dashboard/scheduling' },
+    { title: 'Sched. Compliance', value: !loadedCollections.schedules ? '...' : `${computedStats.compliance}%`, icon: TrendingUp, color: 'text-teal-400', bg: 'bg-teal-500/10', border: 'border-teal-500/20', route: '/dashboard/scheduling' },
   ];
 
   const getActivityIcon = (type: string) => {
@@ -440,7 +442,7 @@ export default function Overview() {
         )}
       </div>
 
-      {/* Stats Grid - Upgraded to 8 cards */}
+      {/* Stats Grid - Upgraded to 8 cards with instant interactive navigation */}
       <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-6 print:grid-cols-4">
         {stats.map((stat, idx) => (
           <motion.div 
@@ -448,19 +450,31 @@ export default function Overview() {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: idx * 0.05, duration: 0.3 }}
-            className="p-5 lg:p-6 rounded-[2rem] glass-card flex flex-col justify-between group hover:bg-slate-900/40 hover:border-white/10 transition-all duration-300 relative overflow-hidden print:border-slate-200 print:bg-slate-50 print:text-slate-900 h-36"
+            onClick={() => {
+              if (stat.title === 'Pending Alerts') {
+                const el = document.getElementById('activity-feed');
+                if (el) {
+                  el.scrollIntoView({ behavior: 'smooth' });
+                  return;
+                }
+              }
+              if (stat.route) navigate(stat.route);
+            }}
+            className="p-5 lg:p-6 rounded-[2rem] glass-card flex flex-col justify-between group hover:bg-slate-900/60 hover:border-cyan-500/30 hover:shadow-[0_8px_30px_rgba(6,182,212,0.12)] transition-all duration-300 relative overflow-hidden print:border-slate-200 print:bg-slate-50 print:text-slate-900 h-36 cursor-pointer select-none"
+            title={`View ${stat.title}`}
           >
             {/* Ambient card glow based on stat color */}
             <div className={`absolute -right-4 -top-4 w-24 h-24 ${stat.bg} rounded-full blur-[30px] opacity-20 group-hover:opacity-40 transition-opacity duration-300 pointer-events-none`} />
             
             <div className="flex justify-between items-start z-10 relative">
-              <div className={`w-10 h-10 rounded-xl ${stat.bg} ${stat.border} border flex items-center justify-center shadow-sm print:bg-slate-100 print:border-slate-200`}>
+              <div className={`w-10 h-10 rounded-xl ${stat.bg} ${stat.border} border flex items-center justify-center shadow-sm print:bg-slate-100 print:border-slate-200 group-hover:scale-105 transition-transform`}>
                 <stat.icon className={`w-[18px] h-[18px] ${stat.color} print:text-slate-700`} />
               </div>
+              <ArrowUpRight className="w-4 h-4 text-slate-600 group-hover:text-cyan-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
             </div>
             
             <div className="z-10 relative mt-3">
-              <h3 className="text-2xl font-bold text-white tracking-tight print:text-slate-900">{stat.value}</h3>
+              <h3 className="text-2xl font-bold text-white tracking-tight print:text-slate-900 group-hover:text-cyan-300 transition-colors">{stat.value}</h3>
               <p className="text-[11px] lg:text-xs font-medium text-slate-400 mt-1 print:text-slate-500 truncate">{stat.title}</p>
             </div>
           </motion.div>
@@ -543,7 +557,7 @@ export default function Overview() {
         </div>
 
         {/* Recent Activity */}
-        <div className="p-5 lg:p-7 rounded-[2rem] glass-card flex flex-col min-h-[350px] print:border-slate-200 print:bg-slate-50 relative overflow-hidden">
+        <div id="activity-feed" className="p-5 lg:p-7 rounded-[2rem] glass-card flex flex-col min-h-[350px] print:border-slate-200 print:bg-slate-50 relative overflow-hidden">
           <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-slate-800 to-transparent"></div>
           
           <h3 className="text-lg font-bold text-white print:text-slate-900 mb-6">Activity Feed</h3>

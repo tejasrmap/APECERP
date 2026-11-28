@@ -20,9 +20,11 @@ import {
   Briefcase,
   ChevronDown,
   Eye,
-  FileCheck
+  FileCheck,
+  Edit3,
+  Trash2
 } from 'lucide-react';
-import { collection, onSnapshot, addDoc, Timestamp } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, Timestamp } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { supabase } from '../supabase';
 import ImageViewerModal from './ImageViewerModal';
@@ -99,6 +101,111 @@ export default function DailyReports() {
   const activeEmail = userProfile?.email || auth?.currentUser?.email || 'admin@apecpowersolutions.com';
   const activeName = userProfile?.name || auth?.currentUser?.displayName || 'Admin User';
   const activeEmpId = userProfile?.employeeId || 'APEC-0001';
+
+  // Editing & Deleting states
+  const [editingReport, setEditingReport] = useState<DailyReport | null>(null);
+  const [editTasksCompleted, setEditTasksCompleted] = useState('');
+  const [editTasksInProgress, setEditTasksInProgress] = useState('');
+  const [editChallenges, setEditChallenges] = useState('');
+  const [editMaterialsUsed, setEditMaterialsUsed] = useState('');
+  const [editHoursWorked, setEditHoursWorked] = useState('8');
+  const [isUpdatingReport, setIsUpdatingReport] = useState(false);
+
+  const [deletingReport, setDeletingReport] = useState<DailyReport | null>(null);
+  const [deleteReportReason, setDeleteReportReason] = useState('');
+  const [isDeletingReport, setIsDeletingReport] = useState(false);
+
+  const canModifyReport = (r: DailyReport) => {
+    if (isAdmin) return true;
+    return r.technicianEmail?.toLowerCase() === activeEmail.toLowerCase() ||
+           r.submitterEmail?.toLowerCase() === activeEmail.toLowerCase() ||
+           r.technicianId === activeEmpId;
+  };
+
+  const handleOpenEdit = (report: DailyReport) => {
+    setEditingReport(report);
+    setEditTasksCompleted(report.tasksCompleted || '');
+    setEditTasksInProgress(report.tasksInProgress || '');
+    setEditChallenges(report.challenges || '');
+    setEditMaterialsUsed(report.materialsUsed || '');
+    setEditHoursWorked(report.hoursWorked ? String(report.hoursWorked) : '8');
+  };
+
+  const handleUpdateReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingReport) return;
+    
+    const parsedHours = parseFloat(editHoursWorked);
+    if (isNaN(parsedHours) || parsedHours <= 0 || parsedHours > 24) {
+      alert('Please enter valid working hours between 0.5 and 24.');
+      return;
+    }
+
+    setIsUpdatingReport(true);
+    try {
+      const updatedFields: any = {
+        tasksCompleted: editTasksCompleted.trim(),
+        tasksInProgress: editTasksInProgress.trim(),
+        challenges: editChallenges.trim() || '',
+        materialsUsed: editMaterialsUsed.trim() || '',
+        hoursWorked: parsedHours,
+        lastEditedBy: activeEmail,
+        lastEditedAt: new Date().toISOString()
+      };
+
+      if (db && !isFallbackMode) {
+        await updateDoc(doc(db, 'daily_reports', editingReport.id), updatedFields);
+        await addDoc(collection(db, 'activities'), {
+          title: 'Daily Report Updated',
+          desc: `Daily report for project "${editingReport.projectName}" (${editingReport.date}) was modified by ${activeName} (${activeEmail}).`,
+          type: 'task',
+          timestamp: Timestamp.fromDate(new Date())
+        });
+      } else {
+        const updated = reports.map(r => r.id === editingReport.id ? { ...r, ...updatedFields } : r);
+        setReports(updated);
+        localStorage.setItem('apec_daily_reports', JSON.stringify(updated));
+      }
+
+      setEditingReport(null);
+    } catch (err) {
+      console.error('Error updating daily report:', err);
+      alert('Failed to update daily report. Please try again.');
+    } finally {
+      setIsUpdatingReport(false);
+    }
+  };
+
+  const handleDeleteReport = async () => {
+    if (!deletingReport) return;
+    setIsDeletingReport(true);
+    try {
+      if (db && !isFallbackMode) {
+        await deleteDoc(doc(db, 'daily_reports', deletingReport.id));
+        await addDoc(collection(db, 'activities'), {
+          title: 'Daily Report Deleted',
+          desc: `Daily report for project "${deletingReport.projectName}" (${deletingReport.date}) was deleted by ${activeName} (${activeEmail}). Reason: ${deleteReportReason.trim() || 'User requested deletion'}`,
+          type: 'alert',
+          timestamp: Timestamp.fromDate(new Date())
+        });
+      } else {
+        const remaining = reports.filter(r => r.id !== deletingReport.id);
+        setReports(remaining);
+        localStorage.setItem('apec_daily_reports', JSON.stringify(remaining));
+      }
+
+      setDeletingReport(null);
+      setDeleteReportReason('');
+      if (activeDetailReport?.id === deletingReport.id) {
+        setActiveDetailReport(null);
+      }
+    } catch (err) {
+      console.error('Error deleting daily report:', err);
+      alert('Failed to delete daily report. Please try again.');
+    } finally {
+      setIsDeletingReport(false);
+    }
+  };
 
   // 1. Listen to Team Members (Admins can select anyone)
   useEffect(() => {
@@ -1336,6 +1443,33 @@ export default function DailyReports() {
                                         <Printer className="w-3.5 h-3.5" />
                                         Print on Letterhead Paper
                                       </button>
+
+                                      {canModifyReport(report) && (
+                                        <>
+                                          <span className="h-6 w-px bg-slate-800" />
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenEdit(report)}
+                                            className="px-3.5 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-400 text-[10.5px] font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                                            title="Edit report details"
+                                          >
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                            Edit
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setDeletingReport(report);
+                                              setDeleteReportReason('');
+                                            }}
+                                            className="px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 text-[10.5px] font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                                            title="Delete report"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                            Delete
+                                          </button>
+                                        </>
+                                      )}
                                     </div>
 
                                   </div>
@@ -1372,6 +1506,214 @@ export default function DailyReports() {
         fileUrl={viewingPdf?.url || ''}
         fileName={viewingPdf?.name || ''}
       />
+
+      {/* ── EDIT DAILY REPORT MODAL ── */}
+      <AnimatePresence>
+        {editingReport && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-6 shadow-2xl relative space-y-5 my-8 max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
+                    <Edit3 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-100">Edit Daily Progress Report</h3>
+                    <p className="text-xs text-slate-400 font-mono">{editingReport.projectName} • {editingReport.date}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingReport(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleUpdateReport} className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Engineer</label>
+                    <input
+                      type="text"
+                      disabled
+                      value={`${editingReport.technicianName} (${editingReport.technicianId})`}
+                      className="w-full px-3 py-2 bg-slate-950/60 border border-slate-800 rounded-xl text-xs text-slate-400 font-mono cursor-not-allowed"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Hours Worked</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      max="24"
+                      value={editHoursWorked}
+                      onChange={(e) => setEditHoursWorked(e.target.value)}
+                      required
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-cyan-500 transition-colors"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Tasks Completed Today <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={editTasksCompleted}
+                    onChange={(e) => setEditTasksCompleted(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Tasks in Progress / Next Steps <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editTasksInProgress}
+                    onChange={(e) => setEditTasksInProgress(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Challenges & Blockers <span className="text-slate-600 font-normal">(Optional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editChallenges}
+                    onChange={(e) => setEditChallenges(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Materials & Equipment Used <span className="text-slate-600 font-normal">(Optional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editMaterialsUsed}
+                    onChange={(e) => setEditMaterialsUsed(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setEditingReport(null)}
+                    disabled={isUpdatingReport}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isUpdatingReport}
+                    className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-lg shadow-cyan-950 cursor-pointer"
+                  >
+                    {isUpdatingReport ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                    Save Changes
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ── DELETE DAILY REPORT MODAL ── */}
+      <AnimatePresence>
+        {deletingReport && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl relative space-y-4"
+            >
+              <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-100">Delete Daily Report</h3>
+                  <p className="text-xs text-rose-400/80 font-mono">Permanent Action</p>
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-slate-950/60 rounded-xl border border-slate-800 text-xs font-mono space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Project:</span>
+                  <span className="text-slate-200 font-bold">{deletingReport.projectName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Date:</span>
+                  <span className="text-slate-200">{deletingReport.date}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Engineer:</span>
+                  <span className="text-slate-200">{deletingReport.technicianName} ({deletingReport.technicianId})</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                  Reason for Deletion <span className="text-slate-500 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={deleteReportReason}
+                  onChange={(e) => setDeleteReportReason(e.target.value)}
+                  placeholder="e.g., Duplicate submission, wrong project tagged"
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                This action will permanently delete this progress report from the database and log an entry in the system audit activities.
+              </p>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeletingReport(null);
+                    setDeleteReportReason('');
+                  }}
+                  disabled={isDeletingReport}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteReport}
+                  disabled={isDeletingReport}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-lg shadow-rose-900/30 cursor-pointer"
+                >
+                  {isDeletingReport ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  Confirm Delete
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
     </div>
   );

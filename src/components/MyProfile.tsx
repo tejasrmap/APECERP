@@ -14,10 +14,16 @@ import {
   AlertTriangle,
   Lock,
   RefreshCw,
-  Activity
+  Activity,
+  Edit,
+  X,
+  Check,
+  Save,
+  CheckCircle2
 } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import { auth, db } from '../firebase';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, updateDoc, addDoc, Timestamp } from 'firebase/firestore';
 
 export default function MyProfile() {
   const { userProfile: ctxProfile } = useOutletContext<any>();
@@ -128,6 +134,86 @@ export default function MyProfile() {
     }
   }, [ctxProfile]);
 
+  // Edit Profile States
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editPhone, setEditPhone] = useState('');
+  const [editEmergencyName, setEditEmergencyName] = useState('');
+  const [editEmergencyPhone, setEditEmergencyPhone] = useState('');
+  const [editBloodGroup, setEditBloodGroup] = useState('');
+  const [editPresentAddress, setEditPresentAddress] = useState('');
+  const [editMedicalConditions, setEditMedicalConditions] = useState('');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+
+  const handleOpenEdit = () => {
+    if (!profile) return;
+    setEditPhone(profile.phone || '');
+    setEditEmergencyName(profile.emergencyName || '');
+    setEditEmergencyPhone(profile.emergencyPhone || '');
+    setEditBloodGroup(profile.bloodGroup || '');
+    setEditPresentAddress(profile.presentAddress || '');
+    setEditMedicalConditions(profile.medicalConditions || '');
+    setIsEditModalOpen(true);
+    setSaveSuccess(false);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile?.id) return;
+
+    const cleanPhone = editPhone.replace(/[\s+-]/g, '');
+    if (cleanPhone.length < 10) {
+      alert('Please enter a valid phone number with at least 10 digits.');
+      return;
+    }
+    if (editEmergencyPhone.trim()) {
+      const cleanEmerg = editEmergencyPhone.replace(/[\s+-]/g, '');
+      if (cleanEmerg.length < 10) {
+        alert('Please enter a valid emergency contact phone number with at least 10 digits.');
+        return;
+      }
+    }
+
+    setIsSavingProfile(true);
+    try {
+      const updatedFields: any = {
+        phone: editPhone.trim(),
+        emergencyName: editEmergencyName.trim(),
+        emergencyPhone: editEmergencyPhone.trim(),
+        bloodGroup: editBloodGroup.trim(),
+        presentAddress: editPresentAddress.trim(),
+        medicalConditions: editMedicalConditions.trim(),
+        lastUpdated: Timestamp.fromDate(new Date())
+      };
+
+      if (db) {
+        await updateDoc(doc(db, 'team', profile.id), updatedFields);
+        await addDoc(collection(db, 'activities'), {
+          title: 'Profile Updated',
+          desc: `${profile.name} (${profile.employeeId || 'Staff'}) updated their personal contact and medical details.`,
+          type: 'settings',
+          timestamp: Timestamp.fromDate(new Date())
+        });
+      }
+
+      setProfile((prev: any) => ({
+        ...prev,
+        ...updatedFields
+      }));
+
+      setSaveSuccess(true);
+      setTimeout(() => {
+        setIsEditModalOpen(false);
+        setSaveSuccess(false);
+      }, 800);
+    } catch (err) {
+      console.error('Error saving profile:', err);
+      alert('Failed to save profile changes. Please try again.');
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
   // ── Loading state ──
   if (loading) {
     return (
@@ -197,14 +283,24 @@ service cloud.firestore {
   return (
     <div className="space-y-8 pb-12 animate-fade-in">
       {/* Top Welcome Title */}
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h3 className="text-xl font-bold text-slate-100">My Profile</h3>
           <p className="text-xs text-slate-400 mt-1">Review your corporate credentials, personal records, and registry details</p>
         </div>
-        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-[10px] font-bold text-slate-400 uppercase tracking-wider select-none">
-          <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-          Secure Dashboard View
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={handleOpenEdit}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-400 text-xs font-bold transition-all shadow-sm cursor-pointer"
+          >
+            <Edit className="w-3.5 h-3.5" />
+            Edit Profile
+          </button>
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-[10px] font-bold text-slate-400 uppercase tracking-wider select-none">
+            <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            Secure Dashboard View
+          </div>
         </div>
       </div>
 
@@ -433,6 +529,167 @@ service cloud.firestore {
 
         </div>
       </div>
+
+      {/* ── EDIT PROFILE MODAL ── */}
+      <AnimatePresence>
+        {isEditModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-6 shadow-2xl relative space-y-5 my-8 max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
+                    <Edit className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-100">Edit Personal Profile</h3>
+                    <p className="text-xs text-slate-400 font-mono">Employee Self-Service</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsEditModalOpen(false)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Locked Corporate Credentials Notice */}
+              <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 text-slate-400 font-mono">
+                  <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span>Corporate fields (ID: <strong className="text-slate-200">{profile.employeeId}</strong>, Role: <strong className="text-slate-200">{profile.role}</strong>, Branch: <strong className="text-slate-200">{profile.branch}</strong>) are managed by Administration.</span>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveProfile} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                      Phone Number <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="tel"
+                      value={editPhone}
+                      onChange={(e) => setEditPhone(e.target.value)}
+                      required
+                      placeholder="+91 9876543210"
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                      Blood Group
+                    </label>
+                    <select
+                      value={editBloodGroup}
+                      onChange={(e) => setEditBloodGroup(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-cyan-500 transition-colors"
+                    >
+                      <option value="">Select Blood Group</option>
+                      <option value="A+">A+</option>
+                      <option value="A-">A-</option>
+                      <option value="B+">B+</option>
+                      <option value="B-">B-</option>
+                      <option value="AB+">AB+</option>
+                      <option value="AB-">AB-</option>
+                      <option value="O+">O+</option>
+                      <option value="O-">O-</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                      Emergency Contact Name <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={editEmergencyName}
+                      onChange={(e) => setEditEmergencyName(e.target.value)}
+                      required
+                      placeholder="e.g. John Doe (Spouse/Parent)"
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                      Emergency Contact Phone <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="tel"
+                      value={editEmergencyPhone}
+                      onChange={(e) => setEditEmergencyPhone(e.target.value)}
+                      required
+                      placeholder="+91 9876543210"
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                    Present Address
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editPresentAddress}
+                    onChange={(e) => setEditPresentAddress(e.target.value)}
+                    placeholder="Residential address..."
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                    Medical Notes / Allergies <span className="text-slate-500 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={editMedicalConditions}
+                    onChange={(e) => setEditMedicalConditions(e.target.value)}
+                    placeholder="e.g., None, Penicillin allergy, Asthma"
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditModalOpen(false)}
+                    disabled={isSavingProfile}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingProfile}
+                    className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-lg shadow-cyan-950 cursor-pointer"
+                  >
+                    {isSavingProfile ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : saveSuccess ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    {saveSuccess ? 'Saved!' : 'Save Changes'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

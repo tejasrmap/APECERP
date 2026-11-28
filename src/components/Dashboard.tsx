@@ -31,6 +31,7 @@ import { auth, db } from '../firebase';
 import { collection, query, where, onSnapshot, getDocs, limit } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { useAuth } from '../context/AuthContext';
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -45,18 +46,16 @@ export default function Dashboard() {
   const [isDbActionLoading, setIsDbActionLoading] = useState(false);
   const [firestoreError, setFirestoreError] = useState<string | null>(null);
 
-  // Synchronously resolve admin status from localStorage to avoid flicker on page load
-  const ADMIN_EMAILS = ['admin@apecpowersolutions.com', 'managingdirector@apecpowersolutions.com'];
-  const getInitialAdminState = () => {
-    if (localStorage.getItem('apec_isAdmin') === 'true') return true;
-    // Also check auth.currentUser if Firebase is already initialized
-    if (auth?.currentUser?.email && ADMIN_EMAILS.includes(auth.currentUser.email.toLowerCase())) return true;
-    return false;
-  };
-
-  const [isAdmin, setIsAdmin] = useState(getInitialAdminState);
-  const [userProfile, setUserProfile] = useState<any>(null);
-  const [rolesList, setRolesList] = useState<any[]>([]);
+  // Consume authoritative authentication context
+  const { 
+    user,
+    isAdmin, 
+    userProfile, 
+    userPermissions, 
+    rolesList, 
+    logout, 
+    status 
+  } = useAuth();
 
   // Notifications State
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
@@ -111,94 +110,82 @@ export default function Dashboard() {
 
   // Listen to new direct messages globally
   useEffect(() => {
-    if (!db || !auth) return;
+    if (!db || !user?.email) return;
 
-    let unsubscribe: (() => void) | null = null;
-    const authUnsub = auth.onAuthStateChanged((user) => {
-      if (unsubscribe) {
-        unsubscribe();
-        unsubscribe = null;
-      }
-      
-      if (!user) return;
-      const email = user.email || '';
-      if (!email) return;
+    const email = user.email;
+    const q = query(
+      collection(db, 'messages'),
+      where('recipientEmail', '==', email)
+    );
 
-      const q = query(
-        collection(db, 'messages'),
-        where('recipientEmail', '==', email)
-      );
+    const listenerInitTime = Date.now();
 
-      const listenerInitTime = Date.now();
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      snapshot.docChanges().forEach(async (change) => {
+        if (change.type === 'added') {
+          const msg = change.doc.data();
+          const msgTime = msg.timestamp?.toDate ? msg.timestamp.toDate().getTime() : Date.now();
 
-      unsubscribe = onSnapshot(q, (snapshot) => {
-        snapshot.docChanges().forEach(async (change) => {
-          if (change.type === 'added') {
-            const msg = change.doc.data();
-            const msgTime = msg.timestamp?.toDate ? msg.timestamp.toDate().getTime() : Date.now();
+          if (msgTime > listenerInitTime - 5000) {
+            const isChatPage = location.pathname === '/dashboard/workforce';
+            const isBackground = document.hidden;
 
-            if (msgTime > listenerInitTime - 5000) {
-              const isChatPage = location.pathname === '/dashboard/workforce';
-              const isBackground = document.hidden;
+            if (!isChatPage || isBackground) {
+              // 1. Play Audio Chime
+              playChime();
 
-              if (!isChatPage || isBackground) {
-                // 1. Play Audio Chime
-                playChime();
+              const titleText = `New Message from ${msg.senderName || 'Technician'}`;
+              const bodyText = msg.text || 'Sent an attachment';
 
-                const titleText = `New Message from ${msg.senderName || 'Technician'}`;
-                const bodyText = msg.text || 'Sent an attachment';
-
-                // 2. Trigger native APK notification or browser push notification
-                if (Capacitor.isNativePlatform()) {
-                  try {
-                    await LocalNotifications.schedule({
-                      notifications: [
-                        {
-                          title: titleText,
-                          body: bodyText,
-                          id: Math.floor(Math.random() * 100000),
-                          schedule: { at: new Date(Date.now() + 50) }
-                        }
-                      ]
-                    });
-                  } catch (e) {
-                    console.error('Error scheduling native local notification:', e);
-                  }
-                } else {
-                  if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-                    new Notification(titleText, {
-                      body: bodyText,
-                      icon: '/logo.png'
-                    });
-                  }
+              // 2. Trigger native APK notification or browser push notification
+              if (Capacitor.isNativePlatform()) {
+                try {
+                  await LocalNotifications.schedule({
+                    notifications: [
+                      {
+                        title: titleText,
+                        body: bodyText,
+                        id: Math.floor(Math.random() * 100000),
+                        schedule: { at: new Date(Date.now() + 50) }
+                      }
+                    ]
+                  });
+                } catch (e) {
+                  console.error('Error scheduling native local notification:', e);
                 }
-
-                // 3. Show In-App sliding Toast alert
-                setActiveToast({
-                  id: change.doc.id,
-                  title: titleText,
-                  desc: bodyText,
-                  senderEmail: msg.senderEmail
-                });
-
-                // Auto-close toast
-                setTimeout(() => {
-                  setActiveToast(current => current?.id === change.doc.id ? null : current);
-                }, 5000);
+              } else {
+                if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+                  new Notification(titleText, {
+                    body: bodyText,
+                    icon: '/logo.png'
+                  });
+                }
               }
+
+              // 3. Show In-App sliding Toast alert
+              setActiveToast({
+                id: change.doc.id,
+                title: titleText,
+                desc: bodyText,
+                senderEmail: msg.senderEmail
+              });
+
+              // Auto-close toast
+              setTimeout(() => {
+                setActiveToast(current => current?.id === change.doc.id ? null : current);
+              }, 5000);
             }
           }
-        });
-      }, (err) => {
-        console.error('Real-time message notification listener error:', err);
+        }
       });
+    }, (err) => {
+      console.error('Real-time message notification listener error:', err);
     });
 
     return () => {
-      authUnsub();
-      if (unsubscribe) unsubscribe();
+      unsubscribe();
     };
-  }, [location.pathname]);
+  }, [user?.email, location.pathname]);
 
   useEffect(() => {
     if (!db) {
@@ -224,208 +211,15 @@ export default function Dashboard() {
     return () => unsubNotifications();
   }, []);
 
-  // Fetch roles collection
-  useEffect(() => {
-    if (!db) return;
-    const unsubRoles = onSnapshot(collection(db, 'roles'), (snapshot) => {
-      setRolesList(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => {
-      console.error('Error fetching roles in Dashboard:', err);
-    });
-    return () => unsubRoles();
-  }, []);
-
-  // Compute permissions in real-time
-  const userPermissions = React.useMemo(() => {
-    const defaultPerms: Record<string, boolean> = {
-      viewDashboard: false,
-      viewLiveTracking: false,
-      viewLocationHistory: false,
-      viewTeamControl: false,
-      viewReports: false,
-      viewSettings: false,
-      manageSchedules: false,
-      manageProjects: false,
-      exportData: false
-    };
-
-    const email = auth?.currentUser?.email?.toLowerCase() || '';
-    const isHardcodedAdmin = email === 'admin@apecpowersolutions.com' || email === 'managingdirector@apecpowersolutions.com';
-    const isRoleAdmin = userProfile?.accessRole === 'Admin' || userProfile?.roleType === 'Admin';
-
-    if (isHardcodedAdmin || isRoleAdmin || isAdmin) {
-      return Object.keys(defaultPerms).reduce((acc, key) => {
-        acc[key] = true;
-        return acc;
-      }, {} as Record<string, boolean>);
-    }
-
-    if (userProfile?.accessRole) {
-      const matchedRole = rolesList.find(r => r.name.toLowerCase() === userProfile.accessRole.toLowerCase() || r.id === userProfile.accessRole);
-      if (matchedRole && matchedRole.permissions) {
-        return {
-          ...defaultPerms,
-          ...matchedRole.permissions
-        };
-      }
-    }
-
-    return defaultPerms;
-  }, [userProfile, rolesList, isAdmin]);
-
-  useEffect(() => {
-    if (!auth) {
-      // Fallback local auth is admin
-      setIsAdmin(true);
-      return;
-    }
-
-    let unsubProfile: (() => void) | null = null;
-
-    const unsubscribe = auth.onAuthStateChanged(async (user) => {
-      // Clear previous snapshot listener if active to prevent multiple listeners accumulation
-      if (unsubProfile) {
-        unsubProfile();
-        unsubProfile = null;
-      }
-
-      if (user) {
-        const email = user.email ? user.email.toLowerCase() : '';
-        const userPhone = user.phoneNumber || '';
-        
-        let cleanUserPhone = '';
-        const isVirtual = email.endsWith('@apec-erp.local');
-        if (isVirtual) {
-          cleanUserPhone = email.split('@')[0];
-        } else {
-          cleanUserPhone = userPhone.replace(/[\s+-]/g, '');
-        }
-        
-        // Check hardcoded admins first
-        const isAdminEmail = 
-          email === 'admin@apecpowersolutions.com' ||
-          email === 'managingdirector@apecpowersolutions.com';
-
-        const isAdminPhone = 
-          userPhone === '+918499903275' || 
-          cleanUserPhone === '918499903275';
-
-        if (isAdminEmail || isAdminPhone) {
-          setIsAdmin(true);
-          localStorage.setItem('apec_isAdmin', 'true');
-        }
-
-        if (db) {
-          try {
-            let q = null;
-            if (user.email && !isVirtual) {
-              q = query(collection(db, 'team'), where('email', '==', user.email));
-            } else if (user.phoneNumber || isVirtual) {
-              const queryPhone = isVirtual ? cleanUserPhone : user.phoneNumber;
-              q = query(collection(db, 'team'), where('phone', '==', queryPhone));
-            }
-
-            if (q) {
-              unsubProfile = onSnapshot(q, (snap) => {
-                if (!snap.empty) {
-                  const docData = snap.docs[0].data();
-                  setUserProfile({ id: snap.docs[0].id, ...docData });
-                  const profileEmail = docData.email ? docData.email.toLowerCase() : '';
-                  const isProfileAdminEmail = profileEmail === 'admin@apecpowersolutions.com' || profileEmail === 'managingdirector@apecpowersolutions.com';
-                  if (docData.accessRole === 'Admin' || docData.roleType === 'Admin' || isProfileAdminEmail) {
-                    setIsAdmin(true);
-                    localStorage.setItem('apec_isAdmin', 'true');
-                  } else if (!isAdminEmail && !isAdminPhone) {
-                    setIsAdmin(false);
-                    localStorage.removeItem('apec_isAdmin');
-                  }
-                } else if (user.phoneNumber || isVirtual) {
-                  // 3-phase fallback for sanitized/formatted phone numbers
-                  const phoneCandidates = [
-                    user.phoneNumber || '',
-                    '+' + cleanUserPhone,
-                    cleanUserPhone,
-                    cleanUserPhone.slice(-10),
-                  ].filter(Boolean);
-
-                  const searchCandidates = async () => {
-                    for (const candidate of phoneCandidates) {
-                      const q2 = query(collection(db, 'team'), where('phone', '==', candidate));
-                      const fallbackSnap = await getDocs(q2);
-                      if (!fallbackSnap.empty) {
-                        return fallbackSnap.docs[0];
-                      }
-                    }
-                    if (cleanUserPhone.length >= 10) {
-                      const allSnap = await getDocs(collection(db, 'team'));
-                      const loginLast10 = cleanUserPhone.slice(-10);
-                      for (const docSnap of allSnap.docs) {
-                        const phoneVal = docSnap.data().phone;
-                        const storedClean = (phoneVal !== undefined && phoneVal !== null ? String(phoneVal) : '').replace(/[\s+-]/g, '');
-                        if (storedClean.length >= 10 && storedClean.slice(-10) === loginLast10) {
-                          return docSnap;
-                        }
-                      }
-                    }
-                    return null;
-                  };
-
-                  searchCandidates().then(matchedDoc => {
-                    if (matchedDoc) {
-                      const docData = matchedDoc.data();
-                      setUserProfile({ id: matchedDoc.id, ...docData });
-                      const profileEmail = docData.email ? docData.email.toLowerCase() : '';
-                      const isProfileAdminEmail = profileEmail === 'admin@apecpowersolutions.com' || profileEmail === 'managingdirector@apecpowersolutions.com';
-                      if (docData.accessRole === 'Admin' || docData.roleType === 'Admin' || isProfileAdminEmail) {
-                        setIsAdmin(true);
-                        localStorage.setItem('apec_isAdmin', 'true');
-                      } else if (!isAdminEmail && !isAdminPhone) {
-                        setIsAdmin(false);
-                        localStorage.removeItem('apec_isAdmin');
-                      }
-                    } else if (!isAdminEmail && !isAdminPhone) {
-                      setIsAdmin(false);
-                      localStorage.removeItem('apec_isAdmin');
-                    }
-                  }).catch(e => console.error("3-phase phone lookup fallback failed:", e));
-                } else if (!isAdminEmail && !isAdminPhone) {
-                  setIsAdmin(false);
-                    localStorage.removeItem('apec_isAdmin');
-                }
-              }, (err) => {
-                console.error('Profile listener error:', err);
-              });
-            }
-          } catch (err) {
-            console.error('Error fetching user profile:', err);
-          }
-        }
-      } else {
-        // Double check local auth state
-        const isLocalAuth = localStorage.getItem('isAuthenticated') === 'true';
-        if (isLocalAuth) {
-          setIsAdmin(true);
-          localStorage.setItem('apec_isAdmin', 'true');
-        }
-      }
-    });
-
-    return () => {
-      unsubscribe();
-      if (unsubProfile) unsubProfile();
-    };
-  }, []);
-
   // Redirect non-admins trying to access the main Dashboard (Overview)
   useEffect(() => {
-    if (isDbActionLoading) return;
-    if (auth && auth.currentUser && userProfile === null) return;
+    if (status !== 'READY' || isDbActionLoading) return;
 
     const hasDashboardAccess = isAdmin || userPermissions?.viewDashboard;
     if (!hasDashboardAccess && (location.pathname === '/dashboard' || location.pathname === '/dashboard/')) {
       navigate('/dashboard/my-profile', { replace: true });
     }
-  }, [isAdmin, userPermissions, location.pathname, userProfile, isDbActionLoading, navigate]);
+  }, [isAdmin, userPermissions, location.pathname, isDbActionLoading, status, navigate]);
 
   const hasPermission = (permName: string) => {
     return isAdmin || userPermissions[permName] === true;
@@ -613,14 +407,10 @@ export default function Dashboard() {
           </div>
           <button
             onClick={async () => {
-              localStorage.removeItem('isAuthenticated');
-              localStorage.removeItem('apec_isAdmin');
-              if (auth) {
-                try {
-                  await auth.signOut();
-                } catch (err) {
-                  console.error('Sign out failed:', err);
-                }
+              try {
+                await logout();
+              } catch (err) {
+                console.error('Sign out failed:', err);
               }
               navigate('/');
             }}

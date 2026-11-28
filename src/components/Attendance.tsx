@@ -16,9 +16,10 @@ import {
   RefreshCw,
   Eye,
   Calendar,
-  ChevronDown
+  ChevronDown,
+  Trash2
 } from 'lucide-react';
-import { collection, onSnapshot, addDoc, Timestamp, query, where } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, Timestamp, query, where, doc, deleteDoc } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
 import app, { db, auth } from '../firebase';
 import { supabase } from '../supabase';
@@ -248,6 +249,11 @@ export default function Attendance() {
   // Photo viewer modal state
   const [viewerPhoto, setViewerPhoto] = useState<{ url: string; name: string } | null>(null);
 
+  // Admin Delete log modal states
+  const [deletingLog, setDeletingLog] = useState<any | null>(null);
+  const [deleteReason, setDeleteReason] = useState<string>('');
+  const [isDeletingLog, setIsDeletingLog] = useState<boolean>(false);
+
   // Fallback indicator
   const [isFallbackMode, setIsFallbackMode] = useState(false);
 
@@ -476,6 +482,34 @@ export default function Attendance() {
     setLocationError(null);
     setCameraError(null);
     startCamera();
+  };
+
+  // Admin delete attendance log handler
+  const handleDeleteAttendanceLog = async () => {
+    if (!deletingLog || !isUserAdmin) return;
+    setIsDeletingLog(true);
+    try {
+      if (db) {
+        await deleteDoc(doc(db, 'attendance', deletingLog.id));
+        await addDoc(collection(db, 'activities'), {
+          title: 'Attendance Record Deleted',
+          desc: `Attendance record for ${deletingLog.userName || 'Employee'} (${deletingLog.employeeId || 'ID'}) on ${new Date(deletingLog.timestamp).toLocaleDateString()} at ${new Date(deletingLog.timestamp).toLocaleTimeString()} was deleted by admin (${activeEmail}). Reason: ${deleteReason.trim() || 'Administrative correction'}`,
+          type: 'alert',
+          timestamp: Timestamp.fromDate(new Date())
+        });
+      } else {
+        const remaining = logs.filter(l => l.id !== deletingLog.id);
+        setLogs(remaining);
+        localStorage.setItem('apec_attendance_logs', JSON.stringify(remaining));
+      }
+      setDeletingLog(null);
+      setDeleteReason('');
+    } catch (err) {
+      console.error('Failed to delete attendance log:', err);
+      alert('Failed to delete attendance record. Please try again.');
+    } finally {
+      setIsDeletingLog(false);
+    }
   };
 
   // Upload Photo helper - uses Supabase Storage if active, else falls back to base64 string
@@ -1704,18 +1738,36 @@ export default function Attendance() {
                             </span>
                           </div>
 
-                          {/* Map trigger link */}
-                          {log.location?.latitude && log.location?.longitude && (
-                            <a
-                              href={`https://www.google.com/maps/search/?api=1&query=${log.location.latitude},${log.location.longitude}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 hover:underline font-bold"
-                            >
-                              <Map className="w-3 h-3" />
-                              Inspect GPS Map
-                            </a>
-                          )}
+                          <div className="flex items-center gap-3">
+                            {/* Map trigger link */}
+                            {log.location?.latitude && log.location?.longitude && (
+                              <a
+                                href={`https://www.google.com/maps/search/?api=1&query=${log.location.latitude},${log.location.longitude}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 hover:underline font-bold"
+                              >
+                                <Map className="w-3 h-3" />
+                                Inspect GPS Map
+                              </a>
+                            )}
+
+                            {/* Admin Delete Action */}
+                            {isUserAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeletingLog(log);
+                                  setDeleteReason('');
+                                }}
+                                className="text-rose-400 hover:text-rose-300 flex items-center gap-1 hover:underline font-bold transition-colors cursor-pointer"
+                                title="Delete attendance record (Admin only)"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Delete
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                       </div>
@@ -1730,6 +1782,93 @@ export default function Attendance() {
         </div>
 
       </div>
+
+      {/* Admin Delete Confirmation Modal */}
+      <AnimatePresence>
+        {deletingLog && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl relative space-y-4"
+            >
+              <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-100">Delete Attendance Record</h3>
+                  <p className="text-xs text-rose-400/80 font-mono">Administrative Correction</p>
+                </div>
+              </div>
+
+              <div className="p-3.5 bg-slate-950/60 rounded-xl border border-slate-800 text-xs font-mono space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Employee:</span>
+                  <span className="text-slate-200 font-bold">{deletingLog.userName} ({deletingLog.employeeId})</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Type:</span>
+                  <span className={`font-bold ${deletingLog.type === 'punch_in' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {deletingLog.type === 'punch_in' ? 'Punch In' : 'Punch Out'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Timestamp:</span>
+                  <span className="text-slate-200">{new Date(deletingLog.timestamp).toLocaleString()}</span>
+                </div>
+                {deletingLog.location?.address && (
+                  <div className="flex flex-col gap-0.5 pt-1 border-t border-slate-800/80">
+                    <span className="text-slate-500 text-[10px]">Location:</span>
+                    <span className="text-slate-300 text-[10.5px] truncate">{deletingLog.location.address}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                  Reason for Deletion <span className="text-slate-500 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder="e.g., Accidental duplicate punch, GPS calibration test"
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 transition-colors"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                This action will permanently delete this punch record from the database and log an entry in the system audit activities.
+              </p>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeletingLog(null);
+                    setDeleteReason('');
+                  }}
+                  disabled={isDeletingLog}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteAttendanceLog}
+                  disabled={isDeletingLog}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-lg shadow-rose-900/30 cursor-pointer"
+                >
+                  {isDeletingLog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  Confirm Delete
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* ImageViewerModal for full view */}
       {viewerPhoto && (
