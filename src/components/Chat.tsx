@@ -443,7 +443,7 @@ export default function Chat() {
               return (
                 <div 
                   key={m.id} 
-                  className={`flex flex-col max-w-[80%] ${isCurrentUser ? 'ml-auto items-end' : 'mr-auto items-start'}`}
+                  className={`flex flex-col max-w-[88%] sm:max-w-[80%] ${isCurrentUser ? 'ml-auto items-end' : 'mr-auto items-start'}`}
                 >
                   <span className="text-[10px] text-slate-500 mb-1 px-1 font-semibold truncate max-w-[200px]">
                     {isCurrentUser ? 'You' : m.senderName}
