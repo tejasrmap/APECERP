@@ -1,6 +1,14 @@
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 
 export default function Watermark() {
+  const location = useLocation();
+
+  // Hide floating watermark badge on login and standalone policy screens
+  if (location.pathname === '/' || location.pathname === '/privacy-policy' || location.pathname === '/privacy' || location.pathname === '/privacy-policy.html') {
+    return null;
+  }
+
   return (
     <>
       {/* Floating On-Screen Glass Pill Badge */}

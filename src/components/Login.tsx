@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Phone, Mail, ArrowRight, CheckCircle2, Loader2, Shield, Lock, KeyRound, X, AlertCircle } from 'lucide-react';
+import { Phone, Mail, ArrowRight, CheckCircle2, Loader2, Shield, Lock, KeyRound, X, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
@@ -12,6 +12,7 @@ export default function Login() {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [localLoading, setLocalLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -37,7 +38,6 @@ export default function Login() {
 
     try {
       await loginWithPhone(phone, password);
-      // AuthContext transitions to READY and triggers navigation
     } catch (err: any) {
       setErrorMessage(err.message || 'Authentication failed. Please verify credentials.');
     } finally {
@@ -53,7 +53,6 @@ export default function Login() {
 
     try {
       await loginWithEmail(email, password);
-      // AuthContext transitions to READY and triggers navigation
     } catch (err: any) {
       setErrorMessage(err.message || 'Authentication failed. Please verify credentials.');
     } finally {
@@ -92,9 +91,16 @@ export default function Login() {
 
   if (status === 'INITIALIZING') {
     return (
-      <div className="h-screen w-full bg-[#05070c] flex flex-col items-center justify-center gap-4">
-        <div className="w-16 h-16 rounded-full bg-slate-900/80 border border-slate-700/80 flex items-center justify-center shadow-md p-1">
-          <img src="/logo.jpeg" alt="APEC Logo" className="w-full h-full object-contain" onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/logo.png'; }} />
+      <div className="min-h-[100dvh] w-full bg-[#05070c] flex flex-col items-center justify-center gap-4">
+        <div className="w-16 h-16 rounded-full bg-slate-900 border border-slate-700/80 flex items-center justify-center shadow-lg p-1">
+          <img 
+            src="/logo.jpeg" 
+            alt="APEC Logo" 
+            width="64"
+            height="64"
+            className="w-full h-full object-contain" 
+            onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/logo.png'; }} 
+          />
         </div>
         <div className="flex items-center gap-2.5 text-cyan-400 text-sm font-semibold tracking-wide">
           <Loader2 className="w-5 h-5 animate-spin" />
@@ -109,10 +115,10 @@ export default function Login() {
 
   return (
     <div 
-      className="min-h-screen w-full bg-[#05070c] flex flex-col justify-center items-center p-4 relative overflow-hidden font-sans selection:bg-cyan-500/15 selection:text-cyan-400"
+      className="min-h-[100dvh] w-full bg-[#05070c] flex flex-col justify-center items-center px-4 py-6 sm:p-8 relative overflow-x-hidden font-sans selection:bg-cyan-500/15 selection:text-cyan-400"
       style={{
-        paddingTop: 'max(1rem, env(safe-area-inset-top, 0px))',
-        paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
+        paddingTop: 'max(1.25rem, env(safe-area-inset-top, 0px))',
+        paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
         paddingLeft: 'max(1rem, env(safe-area-inset-left, 0px))',
         paddingRight: 'max(1rem, env(safe-area-inset-right, 0px))'
       }}
@@ -139,7 +145,7 @@ export default function Login() {
       >
         <div className="h-1.5 bg-gradient-to-r from-rose-600 via-cyan-500 to-cyan-400" />
 
-        <div className="p-5 sm:p-8 min-h-[460px] flex flex-col justify-center">
+        <div className="p-5 sm:p-8 flex flex-col justify-center">
           <AnimatePresence mode="wait">
             {!isSuccess ? (
               <motion.div
@@ -151,17 +157,19 @@ export default function Login() {
                 className="flex-1 flex flex-col justify-center"
               >
                 <div className="text-center mb-6">
-                  <div className="w-16 h-16 rounded-full bg-slate-900/80 border border-slate-700/80 flex items-center justify-center mx-auto mb-4 shadow-md overflow-hidden p-0.5">
+                  <div className="w-16 h-16 rounded-full bg-slate-900 border border-slate-700/80 flex items-center justify-center mx-auto mb-3 shadow-md overflow-hidden p-1 shrink-0">
                     <img 
                       src="/logo.jpeg" 
                       alt="APEC Logo" 
+                      width="64"
+                      height="64"
                       className="w-full h-full object-contain" 
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).src = '/logo.png';
                       }}
                     />
                   </div>
-                  <h2 className="text-2xl font-bold text-slate-100 tracking-tight">APEC ERP Portal</h2>
+                  <h2 className="text-xl sm:text-2xl font-bold text-slate-100 tracking-tight">APEC ERP Portal</h2>
                   <p className="text-xs text-slate-400 mt-1">Enterprise Operations & Workforce Management</p>
                 </div>
 
@@ -170,7 +178,7 @@ export default function Login() {
                   <button
                     type="button"
                     onClick={() => { setLoginMethod('phone'); setErrorMessage(''); }}
-                    className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all ${
+                    className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                       loginMethod === 'phone'
                         ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 shadow-sm'
                         : 'text-slate-400 hover:text-slate-200'
@@ -182,7 +190,7 @@ export default function Login() {
                   <button
                     type="button"
                     onClick={() => { setLoginMethod('email'); setErrorMessage(''); }}
-                    className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all ${
+                    className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                       loginMethod === 'email'
                         ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 shadow-sm'
                         : 'text-slate-400 hover:text-slate-200'
@@ -198,15 +206,18 @@ export default function Login() {
                     <div className="space-y-1.5">
                       <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider ml-1">Phone Number</label>
                       <div className="relative flex items-center">
-                        <Phone className="absolute left-3.5 w-5 h-5 text-slate-500" />
+                        <Phone className="absolute left-3.5 w-5 h-5 text-slate-500 pointer-events-none" />
                         <span className="absolute left-11 text-sm text-slate-400 font-semibold select-none border-r border-slate-800/80 pr-2.5">
                           +91
                         </span>
                         <input
                           type="tel"
+                          inputMode="numeric"
+                          autoComplete="tel-national"
                           value={phone}
                           onChange={(e) => {
-                            setPhone(e.target.value);
+                            const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                            setPhone(digits);
                             setErrorMessage('');
                           }}
                           placeholder="98765 43210"
@@ -229,15 +240,16 @@ export default function Login() {
                             setResetSuccess(false);
                             setResetError('');
                           }}
-                          className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium transition-colors"
+                          className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium transition-colors cursor-pointer"
                         >
                           Forgot Password?
                         </button>
                       </div>
                       <div className="relative flex items-center">
-                        <Lock className="absolute left-3.5 w-5 h-5 text-slate-500" />
+                        <Lock className="absolute left-3.5 w-5 h-5 text-slate-500 pointer-events-none" />
                         <input
-                          type="password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
                           value={password}
                           onChange={(e) => {
                             setPassword(e.target.value);
@@ -246,8 +258,17 @@ export default function Login() {
                           placeholder="Password"
                           required
                           disabled={isAuthenticating}
-                          className="w-full bg-slate-950/40 border border-slate-800 text-slate-100 rounded-xl py-3.5 pl-11 pr-4 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/25 transition-all placeholder:text-slate-650 disabled:opacity-50 text-sm shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+                          className="w-full bg-slate-950/40 border border-slate-800 text-slate-100 rounded-xl py-3.5 pl-11 pr-11 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/25 transition-all placeholder:text-slate-650 disabled:opacity-50 text-sm shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
                         />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3.5 p-1 text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
+                          tabIndex={-1}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                       </div>
                     </div>
 
@@ -258,11 +279,11 @@ export default function Login() {
                       </div>
                     )}
 
-                    <div className="space-y-4 pt-2">
+                    <div className="space-y-3 pt-2">
                       <button
                         type="submit"
                         disabled={isAuthenticating || !phone || !password}
-                        className="w-full bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 font-extrabold py-3.5 rounded-xl transition-all relative overflow-hidden group flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-[0_4px_14px_rgba(6,182,212,0.3)] hover:shadow-[0_4px_20px_rgba(6,182,212,0.45)]"
+                        className="w-full bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 font-extrabold py-3.5 rounded-xl transition-all relative overflow-hidden group flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-[0_4px_14px_rgba(6,182,212,0.3)] hover:shadow-[0_4px_20px_rgba(6,182,212,0.45)] cursor-pointer"
                       >
                         {isAuthenticating ? (
                           <Loader2 className="w-5 h-5 animate-spin text-slate-950" />
@@ -285,7 +306,7 @@ export default function Login() {
                         type="button"
                         onClick={handleGoogleSignIn}
                         disabled={isAuthenticating}
-                        className="w-full bg-slate-900/60 hover:bg-slate-900/90 border border-slate-800 hover:border-slate-700 text-slate-200 font-bold py-3.5 rounded-xl transition-all flex items-center justify-center gap-3 disabled:opacity-50 text-sm shadow-[0_2px_8px_rgba(0,0,0,0.1)]"
+                        className="w-full bg-slate-900/60 hover:bg-slate-900/90 border border-slate-800 hover:border-slate-700 text-slate-200 font-bold py-3.5 rounded-xl transition-all flex items-center justify-center gap-3 disabled:opacity-50 text-sm shadow-[0_2px_8px_rgba(0,0,0,0.1)] cursor-pointer"
                       >
                         <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
                           <path fill="#EA4335" d="M5.266 9.765A7.077 7.077 0 0 1 12 4.909c1.69 0 3.218.6 4.418 1.582L19.91 3C17.782 1.145 15.055 0 12 0 7.27 0 3.16 2.682 1.077 6.618l4.189 3.147z" />
@@ -302,9 +323,11 @@ export default function Login() {
                     <div className="space-y-1.5">
                       <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider ml-1">Email Address</label>
                       <div className="relative flex items-center">
-                        <Mail className="absolute left-3.5 w-5 h-5 text-slate-500" />
+                        <Mail className="absolute left-3.5 w-5 h-5 text-slate-500 pointer-events-none" />
                         <input
                           type="email"
+                          inputMode="email"
+                          autoComplete="email"
                           value={email}
                           onChange={(e) => {
                             setEmail(e.target.value);
@@ -330,15 +353,16 @@ export default function Login() {
                             setResetSuccess(false);
                             setResetError('');
                           }}
-                          className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium transition-colors"
+                          className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium transition-colors cursor-pointer"
                         >
                           Forgot Password?
                         </button>
                       </div>
                       <div className="relative flex items-center">
-                        <Lock className="absolute left-3.5 w-5 h-5 text-slate-500" />
+                        <Lock className="absolute left-3.5 w-5 h-5 text-slate-500 pointer-events-none" />
                         <input
-                          type="password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
                           value={password}
                           onChange={(e) => {
                             setPassword(e.target.value);
@@ -347,8 +371,17 @@ export default function Login() {
                           placeholder="Password"
                           required
                           disabled={isAuthenticating}
-                          className="w-full bg-slate-950/40 border border-slate-800 text-slate-100 rounded-xl py-3.5 pl-11 pr-4 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/25 transition-all placeholder:text-slate-650 disabled:opacity-50 text-sm shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+                          className="w-full bg-slate-950/40 border border-slate-800 text-slate-100 rounded-xl py-3.5 pl-11 pr-11 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/25 transition-all placeholder:text-slate-650 disabled:opacity-50 text-sm shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
                         />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3.5 p-1 text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
+                          tabIndex={-1}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                       </div>
                     </div>
 
@@ -359,11 +392,11 @@ export default function Login() {
                       </div>
                     )}
 
-                    <div className="space-y-4 pt-2">
+                    <div className="space-y-3 pt-2">
                       <button
                         type="submit"
                         disabled={isAuthenticating || !email || !password}
-                        className="w-full bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 font-extrabold py-3.5 rounded-xl transition-all relative overflow-hidden group flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-[0_4px_14px_rgba(6,182,212,0.3)] hover:shadow-[0_4px_20px_rgba(6,182,212,0.45)]"
+                        className="w-full bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 font-extrabold py-3.5 rounded-xl transition-all relative overflow-hidden group flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed shadow-[0_4px_14px_rgba(6,182,212,0.3)] hover:shadow-[0_4px_20px_rgba(6,182,212,0.45)] cursor-pointer"
                       >
                         {isAuthenticating ? (
                           <Loader2 className="w-5 h-5 animate-spin text-slate-950" />
@@ -386,7 +419,7 @@ export default function Login() {
                         type="button"
                         onClick={handleGoogleSignIn}
                         disabled={isAuthenticating}
-                        className="w-full bg-slate-900/60 hover:bg-slate-900/90 border border-slate-800 hover:border-slate-700 text-slate-200 font-bold py-3.5 rounded-xl transition-all flex items-center justify-center gap-3 disabled:opacity-50 text-sm shadow-[0_2px_8px_rgba(0,0,0,0.1)]"
+                        className="w-full bg-slate-900/60 hover:bg-slate-900/90 border border-slate-800 hover:border-slate-700 text-slate-200 font-bold py-3.5 rounded-xl transition-all flex items-center justify-center gap-3 disabled:opacity-50 text-sm shadow-[0_2px_8px_rgba(0,0,0,0.1)] cursor-pointer"
                       >
                         <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
                           <path fill="#EA4335" d="M5.266 9.765A7.077 7.077 0 0 1 12 4.909c1.69 0 3.218.6 4.418 1.582L19.91 3C17.782 1.145 15.055 0 12 0 7.27 0 3.16 2.682 1.077 6.618l4.189 3.147z" />
@@ -430,7 +463,7 @@ export default function Login() {
           </AnimatePresence>
 
           {!isSuccess && (
-            <div className="mt-8 text-center border-t border-slate-800 pt-4">
+            <div className="mt-6 text-center border-t border-slate-800/80 pt-3">
               <p className="text-[11px] text-slate-500 flex items-center justify-center gap-1.5 font-medium">
                 <Shield className="w-3.5 h-3.5 text-slate-500" /> Secure Multi-Factor Session Verification
               </p>
@@ -461,7 +494,7 @@ export default function Login() {
                 </div>
                 <button
                   onClick={() => setIsForgotOpen(false)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -480,7 +513,7 @@ export default function Login() {
                   </div>
                   <button
                     onClick={() => setIsForgotOpen(false)}
-                    className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
+                    className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
                   >
                     Close
                   </button>
@@ -490,9 +523,10 @@ export default function Login() {
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider ml-1">Email Address</label>
                     <div className="relative flex items-center">
-                      <Mail className="absolute left-3.5 w-4 h-4 text-slate-500" />
+                      <Mail className="absolute left-3.5 w-4 h-4 text-slate-500 pointer-events-none" />
                       <input
                         type="email"
+                        autoComplete="email"
                         value={resetEmail}
                         onChange={(e) => {
                           setResetEmail(e.target.value);
@@ -521,14 +555,14 @@ export default function Login() {
                       type="button"
                       onClick={() => setIsForgotOpen(false)}
                       disabled={resetLoading}
-                      className="flex-1 py-3 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-semibold hover:bg-slate-800 transition-colors"
+                      className="flex-1 py-3 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={resetLoading || !resetEmail}
-                      className="flex-1 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                      className="flex-1 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                     >
                       {resetLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Send Reset Link'}
                     </button>

@@ -109,8 +109,13 @@ export default function Leaves() {
   } = useOutletContext<any>();
 
   const activeEmail = (userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+  const ADMIN_PHONES = ['+918499903275', '918499903275', '8499903275', '+919999999999'];
+  const userPhone = (userProfile?.phone || auth?.currentUser?.phoneNumber || (activeEmail.endsWith('@apec-erp.local') ? activeEmail.split('@')[0] : '')).replace(/[\s+-]/g, '');
+  const isPhoneAdmin = ADMIN_PHONES.some(p => p.replace(/[\s+-]/g, '') === userPhone);
+
   const isUserAdmin = Boolean(
     isAdmin || 
+    isPhoneAdmin ||
     localStorage.getItem('apec_isAdmin') === 'true' ||
     activeEmail === 'admin@apecpowersolutions.com' || 
     activeEmail === 'managingdirector@apecpowersolutions.com' ||
