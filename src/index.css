@@ -217,22 +217,6 @@ body {
   border: none !important;
 }
 
-/* Print Watermark Overrides */
-@media print {
-  body::after {
-    content: "MADE BY GT INNOX LLP";
-    position: fixed;
-    bottom: 15px;
-    right: 20px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.15em;
-    color: #475569 !important;
-    text-transform: uppercase;
-    z-index: 99999;
-  }
-}
-
 /* Custom map styles for OpenStreetMap themes */
 .leaflet-container {
   background: var(--bg-app) !important;

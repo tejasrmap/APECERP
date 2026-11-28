@@ -396,7 +396,7 @@ export default function Reports() {
           </div>
           <div>
             <h1 className="text-xl font-bold text-slate-900 leading-tight">APEC Power Solutions</h1>
-            <p className="text-[9px] font-bold text-slate-500 uppercase tracking-widest font-mono">Enterprise Resource Planning • Made by GT INNOX LLP</p>
+            <p className="text-[9px] font-bold text-slate-500 uppercase tracking-widest font-mono">Enterprise Resource Planning </p>
           </div>
         </div>
         <div className="text-right">

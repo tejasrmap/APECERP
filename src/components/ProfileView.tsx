@@ -591,10 +591,7 @@ export default function ProfileView() {
               <User className="w-3.5 h-3.5" />
               <span className="text-[10px] font-medium uppercase tracking-wider">APEC Power Solutions Pvt. Ltd. · Employee Registry</span>
             </div>
-            <span className="hidden sm:inline text-slate-700">•</span>
-            <span className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase">
-              Made by <span className="text-cyan-400 font-bold">GT INNOX LLP</span>
-            </span>
+            
           </motion.div>
 
           {/* Image Zoom Modal */}
@@ -681,10 +678,7 @@ export default function ProfileView() {
               <User className="w-3.5 h-3.5" />
               <span className="text-[10px] font-medium uppercase tracking-wider">APEC Power Solutions Pvt. Ltd. · Employee Registry</span>
             </div>
-            <span className="hidden sm:inline text-slate-700">•</span>
-            <span className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase">
-              Made by <span className="text-cyan-400 font-bold">GT INNOX LLP</span>
-            </span>
+            
           </div>
         </div>
       )}

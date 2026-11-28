@@ -584,8 +584,7 @@ export default function Login() {
         >
           Privacy Policy
         </a>
-        <span className="hidden sm:inline text-slate-700">•</span>
-        <span className="text-slate-400 font-semibold">Made by <span className="text-cyan-400 font-bold">GT INNOX LLP</span></span>
+        
       </div>
     </div>
   );
