@@ -2050,8 +2050,133 @@ export default function TeamControl() {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
+              <>
+                {/* Mobile Employee Cards (block md:hidden) */}
+                <div className="block md:hidden space-y-3 p-3">
+                  {filteredTeamList.map((m, index) => {
+                    const isMemberAdmin = m.accessRole === 'Admin' || m.roleType === 'Admin' || [
+                      'admin@apecpowersolutions.com',
+                      'managingdirector@apecpowersolutions.com'
+                    ].includes(m.email?.toLowerCase());
+
+                    const avatarTheme = getAvatarTheme(m.avatar);
+                    const avatarClass = avatarTheme.tailwind;
+                    const isRevoked = Boolean(m.accessRevoked || m.isAccessRevoked || m.status === 'Inactive');
+
+                    return (
+                      <div key={m.id} className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 space-y-3.5 shadow-md">
+                        {/* Header: Avatar, Name, Employee ID, Priority Badge */}
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="relative shrink-0">
+                              {m.photoUrl ? (
+                                <img src={m.photoUrl} alt={m.name} className="w-10 h-10 rounded-full object-cover border border-slate-700" />
+                              ) : (
+                                <span className={`w-10 h-10 rounded-full bg-gradient-to-br ${avatarClass} border flex items-center justify-center text-xs font-extrabold`}>
+                                  {m.name.slice(0, 2).toUpperCase()}
+                                </span>
+                              )}
+                              <span
+                                className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-slate-950"
+                                style={{ backgroundColor: avatarTheme.hex }}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="font-bold text-sm text-slate-100 truncate">{m.name}</h4>
+                              <p className="font-mono text-[11px] text-cyan-400 font-semibold">{m.employeeId || 'APEC-MEMBER'}</p>
+                            </div>
+                          </div>
+
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${
+                            isMemberAdmin 
+                              ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/30' 
+                              : m.accessRole && m.accessRole !== 'User'
+                                ? 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30'
+                                : 'bg-slate-800 text-slate-400 border border-slate-700'
+                          }`}>
+                            <Shield className="w-3 h-3" />
+                            {isMemberAdmin ? 'Admin' : m.accessRole || 'User'}
+                          </span>
+                        </div>
+
+                        {/* Details grid: Role, Branch, Phone */}
+                        <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-slate-900">
+                          <div>
+                            <span className="text-[9px] uppercase tracking-wider text-slate-500 font-mono block">Role</span>
+                            <span className="text-slate-300 font-medium truncate block">{m.role || 'Field Engineer'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[9px] uppercase tracking-wider text-slate-500 font-mono block">Location / Branch</span>
+                            <span className="text-slate-300 font-medium truncate block">{m.branch || m.department || 'Vijayawada'}</span>
+                          </div>
+                          <div className="col-span-2 pt-1">
+                            <span className="text-[9px] uppercase tracking-wider text-slate-500 font-mono block">Contact Phone</span>
+                            <span className="font-mono text-slate-300 text-[11px]">{m.phone || 'N/A'}</span>
+                          </div>
+                        </div>
+
+                        {/* Status & Action Buttons */}
+                        <div className="flex items-center justify-between pt-2.5 border-t border-slate-900">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleRevokeAccess(m.id, isRevoked, m.name)}
+                              disabled={isDbActionLoading || ['admin@apecpowersolutions.com', 'managingdirector@apecpowersolutions.com'].includes(m.email?.toLowerCase())}
+                              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                                !isRevoked ? 'bg-emerald-500' : 'bg-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-slate-950 shadow ring-0 transition duration-200 ${
+                                  !isRevoked ? 'translate-x-4' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                            <span className={`text-[10px] font-bold uppercase tracking-wider ${
+                              m.terminated || m.isTerminated ? 'text-rose-400' :
+                              isRevoked ? 'text-rose-400' : 'text-emerald-400'
+                            }`}>
+                              {m.terminated || m.isTerminated ? 'Terminated' : isRevoked ? 'Revoked' : m.status || 'Active'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedProfile(m)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePriority(m.id, m.accessRole || 'User', m.name)}
+                              disabled={isDbActionLoading || ['admin@apecpowersolutions.com', 'managingdirector@apecpowersolutions.com'].includes(m.email?.toLowerCase())}
+                              className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-cyan-400 cursor-pointer disabled:opacity-30"
+                              title="Cycle role"
+                            >
+                              <Shield className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(m.id, m.name)}
+                              disabled={isDbActionLoading || ['admin@apecpowersolutions.com', 'managingdirector@apecpowersolutions.com'].includes(m.email?.toLowerCase())}
+                              className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-rose-400 cursor-pointer disabled:opacity-30"
+                              title="Delete user"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table Layout (hidden md:block) */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-800 bg-slate-950/45 uppercase tracking-wider text-slate-400 font-semibold">
                       <th className="p-4 text-center">S.No</th>
@@ -2204,7 +2329,8 @@ export default function TeamControl() {
                   </tbody>
                 </table>
               </div>
-            )}
+            </>
+          )}
           </motion.div>
         )}
       </AnimatePresence>

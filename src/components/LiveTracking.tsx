@@ -676,10 +676,10 @@ export default function LiveTracking() {
   };
 
   return (
-    <div className="h-[calc(100vh-8rem)] w-full flex flex-col lg:flex-row gap-6 relative z-10 select-none">
+    <div className="h-auto lg:h-[calc(100vh-8rem)] min-h-[700px] w-full flex flex-col lg:flex-row gap-4 sm:gap-6 relative z-10 select-none pb-8 lg:pb-0">
       
       {/* LEFT PANEL: Live Employee List */}
-      <div className="w-full lg:w-96 h-80 lg:h-full flex flex-col glass-card border border-white/10 rounded-2xl shadow-xl overflow-hidden shrink-0">
+      <div className="w-full lg:w-96 h-[340px] sm:h-[400px] lg:h-full flex flex-col glass-card border border-white/10 rounded-2xl shadow-xl overflow-hidden shrink-0">
         
         {/* Panel Header */}
         <div className="p-4 border-b border-slate-800 bg-[#090d16]/30">

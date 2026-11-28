@@ -241,11 +241,33 @@ body {
 
 /* Use a compact baseline so rem-based text, spacing, and controls scale together. */
 html {
-  font-size: 12px !important;
+  font-size: 13px !important;
+}
+
+@media (min-width: 640px) {
+  html {
+    font-size: 13.5px !important;
+  }
+}
+
+@media (min-width: 1024px) {
+  html {
+    font-size: 14px !important;
+  }
 }
 
 /* Keep Lucide icons compact and consistent across every ERP screen. */
 svg.lucide:not(.animate-spin) {
-  max-width: 14px;
-  max-height: 14px;
+  max-width: 16px;
+  max-height: 16px;
+}
+
+/* Mobile responsive helpers */
+.mobile-touch-target {
+  min-height: 44px;
+}
+
+/* Ensure smooth touch scrolling across all responsive containers */
+* {
+  -webkit-tap-highlight-color: transparent;
 }

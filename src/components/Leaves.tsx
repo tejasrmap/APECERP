@@ -1358,8 +1358,156 @@ export default function Leaves() {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <>
+            {/* Mobile Card-Based Representation */}
+            <div className="block md:hidden space-y-3 p-3">
+              {paginatedLeaves.map((leave) => {
+                const isPending = leave.status === 'Pending';
+                const isApproved = leave.status === 'Approved';
+                const isRejected = leave.status === 'Rejected';
+                const isCancelled = leave.status === 'Cancelled';
+                
+                const isOwnRecord = Boolean(
+                  (leave.employeeEmail && activeEmail && leave.employeeEmail.toLowerCase() === activeEmail) ||
+                  (currentEmployee?.id && leave.employeeId === currentEmployee.id) ||
+                  (currentEmployee?.employeeId && leave.employeeCode === currentEmployee.employeeId)
+                );
+
+                const canEdit = isPending && (isUserAdmin || isOwnRecord);
+                const canCancel = (isPending || isApproved) && (isUserAdmin || isOwnRecord);
+                const canReview = isPending && isUserManager;
+                const canDelete = isUserAdmin || (isPending && isOwnRecord);
+
+                return (
+                  <div 
+                    key={leave.id}
+                    onClick={() => setViewingLeave(leave)}
+                    className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 space-y-3 shadow-md active:bg-slate-900/60 transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {leave.photoUrl ? (
+                          <img 
+                            src={leave.photoUrl} 
+                            alt={leave.employeeName} 
+                            className="w-10 h-10 rounded-full object-cover border border-slate-700 shrink-0" 
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-500/20 to-blue-500/10 border border-cyan-500/30 flex items-center justify-center text-xs font-black text-cyan-400 shrink-0 shadow-sm">
+                            {(leave.employeeName || 'A').slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <h4 className="font-bold text-sm text-slate-100 truncate">{leave.employeeName}</h4>
+                          <p className="font-mono text-[11px] text-cyan-400 font-semibold">{leave.employeeCode || 'APEC-EMP'}</p>
+                        </div>
+                      </div>
+
+                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 border ${
+                        isPending ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' :
+                        isApproved ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
+                        isRejected ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' :
+                        'bg-slate-800 text-slate-400 border-slate-700'
+                      }`}>
+                        {leave.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-slate-900">
+                      <div>
+                        <span className="text-[9px] uppercase tracking-wider text-slate-500 font-mono block">Leave Type</span>
+                        <span className="text-slate-300 font-medium block">{leave.leaveType} Leave</span>
+                      </div>
+                      <div>
+                        <span className="text-[9px] uppercase tracking-wider text-slate-500 font-mono block">Duration</span>
+                        <span className="font-mono text-cyan-400 font-bold block">{leave.durationDays} Day{leave.durationDays === 1 ? '' : 's'}</span>
+                      </div>
+                      <div className="col-span-2 pt-1">
+                        <span className="text-[9px] uppercase tracking-wider text-slate-500 font-mono block">Date Range</span>
+                        <span className="font-mono text-slate-300 text-[11px] block">{formatDateRange(leave.startDate, leave.endDate)}</span>
+                      </div>
+                      {leave.reason && (
+                        <div className="col-span-2 pt-1">
+                          <span className="text-[9px] uppercase tracking-wider text-slate-500 font-mono block">Reason</span>
+                          <p className="text-slate-400 text-xs line-clamp-2 leading-relaxed">{leave.reason}</p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2.5 border-t border-slate-900" onClick={(e) => e.stopPropagation()}>
+                      <span className="text-[10px] text-slate-500 font-mono">{leave.department || 'Operations'}</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setViewingLeave(leave)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>View</span>
+                        </button>
+                        {canReview && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setApprovingLeave(leave)}
+                              className="p-1.5 rounded-lg bg-slate-900 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 cursor-pointer mobile-touch-target flex items-center justify-center"
+                              title="Approve"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectingLeave(leave);
+                                setRejectionReasonInput('');
+                              }}
+                              className="p-1.5 rounded-lg bg-slate-900 border border-rose-500/30 text-rose-400 hover:bg-rose-500/20 cursor-pointer mobile-touch-target flex items-center justify-center"
+                              title="Reject"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(leave)}
+                            className="p-1.5 rounded-lg bg-slate-900 border border-cyan-500/30 text-cyan-400 hover:bg-cyan-500/20 cursor-pointer"
+                            title="Edit"
+                          >
+                            <SquarePen className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canCancel && (
+                          <button
+                            type="button"
+                            onClick={() => { setCancellingLeave(leave); setCancellationReasonInput(''); }}
+                            className="p-1.5 rounded-lg bg-slate-900 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 cursor-pointer"
+                            title="Cancel"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => { setDeletingLeave(leave); setDeletionReasonInput(''); }}
+                            className="p-1.5 rounded-lg bg-slate-900 border border-rose-500/30 text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table (hidden md:block) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-800/80 bg-slate-900/60 text-[10px] uppercase tracking-wider text-slate-400 font-black">
                   <th className="p-4 px-6">Employee</th>
@@ -1569,7 +1717,8 @@ export default function Leaves() {
               </tbody>
             </table>
           </div>
-        )}
+        </>
+      )}
 
         {/* ── PAGINATION BAR ── */}
         {filteredLeaves.length > 0 && totalPages > 1 && (

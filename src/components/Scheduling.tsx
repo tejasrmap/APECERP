@@ -763,7 +763,7 @@ export default function Scheduling() {
         {/* Date Navigation & Summary Toolbar */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-900 pb-5">
           {/* Day Navigation Controls */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button 
               onClick={handlePrevDay}
               className="p-2 rounded-xl bg-slate-950 border border-slate-900 hover:border-slate-800 text-slate-400 hover:text-slate-100 transition-colors flex items-center justify-center cursor-pointer"

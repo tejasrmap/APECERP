@@ -479,23 +479,24 @@ export default function LocationHistory() {
       </div>
 
       {/* Map and Table Split Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 lg:gap-8 items-start">
         {/* Map Panel (2/3 width on large screens) */}
-        <div className="lg:col-span-2 rounded-2xl glass-card border border-white/10 shadow-xl overflow-hidden p-5 flex flex-col min-h-[500px]">
-          <h4 className="text-xs font-bold text-slate-100 uppercase tracking-wider mb-4 border-b border-slate-900 pb-3 font-mono flex items-center justify-between">
+        <div className="lg:col-span-2 rounded-2xl glass-card border border-white/10 shadow-xl overflow-hidden p-3.5 sm:p-5 flex flex-col min-h-[350px] sm:min-h-[450px] lg:min-h-[500px]">
+          <h4 className="text-xs font-bold text-slate-100 uppercase tracking-wider mb-3 sm:mb-4 border-b border-slate-900 pb-3 font-mono flex flex-wrap items-center justify-between gap-1">
             <span>Route Map Path</span>
-            {data.length > 0 && <span className="text-[10px] text-cyan-400 font-normal normal-case font-sans">Click on any table row to locate point on map</span>}
+            {data.length > 0 && <span className="text-[10px] text-cyan-400 font-normal normal-case font-sans">Tap any point to locate</span>}
           </h4>
           <div 
             ref={mapContainerRef} 
-            className="flex-1 w-full rounded-xl bg-slate-950/60 border border-slate-900 overflow-hidden min-h-[420px] z-0"
+            className="flex-1 w-full rounded-xl bg-slate-950/60 border border-slate-900 overflow-hidden min-h-[300px] sm:min-h-[380px] lg:min-h-[420px] z-0"
           />
         </div>
 
         {/* Telemetry Points List (1/3 width on large screens) */}
-        <div className="rounded-2xl glass-card border border-white/10 shadow-xl overflow-hidden p-5 flex flex-col h-[500px]">
-          <h4 className="text-xs font-bold text-slate-100 uppercase tracking-wider mb-4 border-b border-slate-900 pb-3 font-mono">
-            Telemetry Points ({data.length})
+        <div className="rounded-2xl glass-card border border-white/10 shadow-xl overflow-hidden p-3.5 sm:p-5 flex flex-col h-[380px] sm:h-[450px] lg:h-[500px]">
+          <h4 className="text-xs font-bold text-slate-100 uppercase tracking-wider mb-3 sm:mb-4 border-b border-slate-900 pb-3 font-mono flex items-center justify-between">
+            <span>Telemetry Points</span>
+            <span className="text-[10px] text-slate-400 font-mono font-normal">({data.length})</span>
           </h4>
 
           <div className="overflow-y-auto pr-1 flex-1 min-h-[350px]">

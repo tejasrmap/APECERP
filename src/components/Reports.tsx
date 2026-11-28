@@ -508,18 +508,98 @@ export default function Reports() {
         </div>
       </div>
 
-      {/* Main Tab Content Tables */}
-      <div className="rounded-2xl glass-card border border-white/10 shadow-xl overflow-hidden p-5">
-        <h4 className="text-xs font-bold text-slate-100 uppercase tracking-wider mb-4 border-b border-slate-900 pb-3 font-mono">
-          Verified Check-in Attendance Log
+      {/* Main Tab Content: Responsive Cards on Mobile, Table on Desktop */}
+      <div className="rounded-2xl glass-card border border-white/10 shadow-xl overflow-hidden p-4 sm:p-5">
+        <h4 className="text-xs font-bold text-slate-100 uppercase tracking-wider mb-4 border-b border-slate-900 pb-3 font-mono flex items-center justify-between">
+          <span>Verified Check-in Attendance Log</span>
+          <span className="text-[10px] text-cyan-400 font-mono font-normal">
+            {pairedAttendance.length} records
+          </span>
         </h4>
 
-        <div className="overflow-x-auto">
-            {pairedAttendance.length === 0 ? (
-              <div className="p-12 text-center text-slate-500 italic text-sm">
-                No matching attendance log entries found in the specified range.
-              </div>
-            ) : (
+        {pairedAttendance.length === 0 ? (
+          <div className="p-12 text-center text-slate-500 italic text-sm">
+            No matching attendance log entries found in the specified range.
+          </div>
+        ) : (
+          <>
+            {/* Mobile Card-Based Layout (block sm:hidden) */}
+            <div className="block sm:hidden space-y-3">
+              {pairedAttendance.map((pair) => {
+                const inDate = pair.checkIn ? new Date(pair.checkIn.timestamp) : null;
+                const inStr = inDate ? inDate.toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' }) : '-';
+                
+                const outDate = pair.checkOut ? new Date(pair.checkOut.timestamp) : null;
+                const outStr = outDate 
+                  ? outDate.toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' }) 
+                  : (pair.checkIn ? 'Still Checked In' : '-');
+                
+                const gapStr = calculateGap(pair.checkIn?.timestamp, pair.checkOut?.timestamp);
+
+                return (
+                  <div key={pair.id} className="p-4 rounded-xl bg-slate-950/60 border border-slate-900 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-bold text-sm text-slate-100 block truncate">{pair.userName || 'Unknown'}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <span className="text-[10px] text-slate-400 font-mono truncate">{pair.userEmail || ''}</span>
+                          {pair.employeeId && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-900 text-cyan-400 font-mono font-bold border border-slate-800">
+                              {pair.employeeId}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-[9px] text-slate-500 font-mono uppercase block">Total Duration</span>
+                        <span className="text-xs font-mono font-bold text-cyan-400">{gapStr}</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-900 text-xs">
+                      <div className="bg-slate-900/40 p-2.5 rounded-lg border border-slate-900">
+                        <span className="text-[9px] font-bold text-cyan-400 uppercase tracking-wider block mb-0.5 font-mono">Check-In</span>
+                        {pair.checkIn ? (
+                          <>
+                            <span className="font-mono text-slate-200 text-[11px] block">{inStr}</span>
+                            <span className="flex items-center gap-1 text-[9.5px] text-slate-400 mt-1 truncate" title={pair.checkIn.location?.address}>
+                              <MapPin className="w-3 h-3 text-cyan-500 shrink-0" />
+                              <span className="truncate">{pair.checkIn.location?.address || 'GPS Logged'}</span>
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-slate-600 font-mono">-</span>
+                        )}
+                      </div>
+
+                      <div className="bg-slate-900/40 p-2.5 rounded-lg border border-slate-900">
+                        <span className="text-[9px] font-bold text-indigo-400 uppercase tracking-wider block mb-0.5 font-mono">Check-Out</span>
+                        {pair.checkOut ? (
+                          <>
+                            <span className="font-mono text-slate-200 text-[11px] block">{outStr}</span>
+                            <span className="flex items-center gap-1 text-[9.5px] text-slate-400 mt-1 truncate" title={pair.checkOut.location?.address}>
+                              <MapPin className="w-3 h-3 text-indigo-500 shrink-0" />
+                              <span className="truncate">{pair.checkOut.location?.address || 'GPS Logged'}</span>
+                            </span>
+                          </>
+                        ) : pair.checkIn ? (
+                          <div className="pt-1">
+                            <span className="text-emerald-400 font-semibold text-[9.5px] uppercase tracking-wider block bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 w-fit">
+                              Active Sync
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-600 font-mono">-</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table (hidden sm:block) */}
+            <div className="hidden sm:block overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-slate-900 text-slate-400 uppercase text-[9.5px] font-mono tracking-wider">
@@ -608,8 +688,9 @@ export default function Reports() {
                   })}
                 </tbody>
               </table>
-            )}
-          </div>
+            </div>
+          </>
+        )}
       </div>
 
     </div>
