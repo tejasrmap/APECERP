@@ -31,26 +31,23 @@ export default function ProtectedRoute() {
   const [isRetrying, setIsRetrying] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [loadingElapsedSeconds, setLoadingElapsedSeconds] = useState(0);
+  const mountTimeRef = React.useRef<number>(Date.now());
 
-  // Track elapsed loading time to offer escape hatches if network is slow
+  // Monotonic elapsed loading timer: Never resets on re-render
   useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | null = null;
-    if (status === 'INITIALIZING' || status === 'LOADING_PROFILE') {
-      setLoadingElapsedSeconds(0);
-      timer = setInterval(() => {
-        setLoadingElapsedSeconds(prev => prev + 1);
-      }, 1000);
-    } else {
-      setLoadingElapsedSeconds(0);
-    }
-    return () => {
-      if (timer) clearInterval(timer);
-    };
-  }, [status]);
+    mountTimeRef.current = Date.now();
+    const interval = setInterval(() => {
+      setLoadingElapsedSeconds(Math.floor((Date.now() - mountTimeRef.current) / 1000));
+    }, 500);
+
+    return () => clearInterval(interval);
+  }, []);
 
   const handleRetry = async () => {
     if (isRetrying) return;
     setIsRetrying(true);
+    mountTimeRef.current = Date.now();
+    setLoadingElapsedSeconds(0);
     try {
       await refreshProfile();
     } catch (_) {
@@ -71,7 +68,7 @@ export default function ProtectedRoute() {
 
   // ── State 1 & 2: Initializing Firebase or Loading Profile ──
   if (status === 'INITIALIZING' || status === 'LOADING_PROFILE') {
-    const isProlonged = loadingElapsedSeconds >= 8;
+    const isProlonged = loadingElapsedSeconds >= 5;
 
     return (
       <div className="h-screen w-full bg-[#05070c] flex flex-col items-center justify-center p-4 select-none">
