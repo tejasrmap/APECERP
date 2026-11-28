@@ -511,7 +511,7 @@ export default function Overview() {
             </div>
           ) : (
             <div className="flex-1 overflow-x-auto pb-2 print:overflow-visible relative z-10">
-              <div className="flex items-end gap-2 lg:gap-4 pb-8 pt-6 px-2 lg:px-4 h-full min-w-[480px] sm:min-w-0 border-b border-slate-800 relative print:border-slate-200 print:min-w-0">
+              <div className="flex items-end gap-1.5 sm:gap-2 lg:gap-4 pb-8 pt-6 px-1 sm:px-2 lg:px-4 h-full w-full min-w-0 border-b border-slate-800 relative print:border-slate-200">
                 {/* Horizontal reference lines */}
                 <div className="absolute inset-0 flex flex-col justify-between pointer-events-none pb-8">
                   {[100, 75, 50, 25, 0].map(val => (

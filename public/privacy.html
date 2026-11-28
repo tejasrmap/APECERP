@@ -167,11 +167,16 @@
       margin-bottom: 0;
     }
     .table-container {
+      width: 100%;
+      max-width: 100%;
       overflow-x: auto;
       margin: 1.25rem 0;
+      -webkit-overflow-scrolling: touch;
+      display: block;
     }
     table {
       width: 100%;
+      min-width: 480px;
       border-collapse: collapse;
       text-align: left;
       font-size: 0.9rem;
@@ -217,11 +222,16 @@
       text-decoration: underline;
     }
     @media (max-width: 640px) {
+      main {
+        padding: 0 0.75rem;
+        margin: 1.5rem auto;
+      }
       h1 {
         font-size: 1.75rem;
       }
       .card {
-        padding: 1.25rem;
+        padding: 1rem;
+        overflow: hidden;
       }
     }
   </style>
