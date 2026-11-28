@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { collection, onSnapshot, doc, deleteDoc, addDoc, updateDoc, Timestamp } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { supabase } from '../supabase';
 import { AVATAR_THEMES, getAvatarTheme } from './colorUtils';
 

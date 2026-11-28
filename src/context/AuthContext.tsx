@@ -11,7 +11,19 @@ import {
   getRedirectResult,
   sendPasswordResetEmail
 } from 'firebase/auth';
-import { collection, query, where, getDocs, onSnapshot, doc, updateDoc, Timestamp, addDoc } from 'firebase/firestore';
+import { 
+  collection, 
+  query, 
+  where, 
+  getDocs, 
+  getDoc,
+  limit,
+  onSnapshot, 
+  doc, 
+  updateDoc, 
+  Timestamp, 
+  addDoc 
+} from 'firebase/firestore';
 import { auth, db } from '../firebase';
 
 export type AuthStatus = 
@@ -21,7 +33,29 @@ export type AuthStatus =
   | 'AUTHENTICATED'
   | 'LOADING_PROFILE'
   | 'READY'
+  | 'PROFILE_ERROR'
   | 'ERROR';
+
+export type ProfileErrorCode = 
+  | 'NETWORK_TIMEOUT'
+  | 'NETWORK_OFFLINE'
+  | 'PROFILE_NOT_FOUND'
+  | 'ACCOUNT_INACTIVE'
+  | 'ACCOUNT_REVOKED'
+  | 'PERMISSION_DENIED'
+  | 'MALFORMED_DATA'
+  | 'UNKNOWN_ERROR';
+
+export interface AuthDiagnostic {
+  errorCode: ProfileErrorCode | null;
+  message: string;
+  stage: string;
+  timestamp: string;
+  correlationId: string;
+  isOnline: boolean;
+  uid?: string;
+  email?: string;
+}
 
 export interface AuthContextType {
   status: AuthStatus;
@@ -31,6 +65,8 @@ export interface AuthContextType {
   userPermissions: Record<string, boolean>;
   rolesList: any[];
   authError: string | null;
+  profileErrorCode: ProfileErrorCode | null;
+  diagnosticInfo: AuthDiagnostic | null;
   correlationId: string;
   loginWithPhone: (phone: string, portalPass: string) => Promise<{ success: boolean; isAdmin: boolean }>;
   loginWithEmail: (email: string, portalPass: string) => Promise<{ success: boolean; isAdmin: boolean }>;
@@ -55,6 +91,30 @@ const ADMIN_PHONES = [
   '+919999999999'
 ];
 
+/**
+ * Bounds any Promise with an absolute timeout limit.
+ * Used to prevent Firebase network calls or IndexedDB transaction locks from stalling indefinitely.
+ */
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, operationLabel = 'Operation'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const timeoutErr: any = new Error(`TIMEOUT: ${operationLabel} exceeded ${timeoutMs}ms limit.`);
+      timeoutErr.code = 'NETWORK_TIMEOUT';
+      reject(timeoutErr);
+    }, timeoutMs);
+
+    promise
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [status, setStatus] = useState<AuthStatus>('INITIALIZING');
   const [user, setUser] = useState<User | null>(null);
@@ -64,13 +124,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [rolesList, setRolesList] = useState<any[]>([]);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [profileErrorCode, setProfileErrorCode] = useState<ProfileErrorCode | null>(null);
+  const [diagnosticInfo, setDiagnosticInfo] = useState<AuthDiagnostic | null>(null);
   const [correlationId, setCorrelationId] = useState<string>(() => `auth-${Date.now().toString(36)}`);
 
   // Active profile listener cleanup ref
   const profileUnsubRef = useRef<(() => void) | null>(null);
   const isAuthenticatingRef = useRef<boolean>(false);
+  
+  // Stale-execution & race-condition cancellation counter
+  const profileResolutionCounterRef = useRef<number>(0);
+  const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Safe Diagnostic Logger (Phase 8: No tokens, passwords, or medical records logged)
+  // Safe Diagnostic Logger: Never logs passwords, auth tokens, or private medical details
   const logAuthEvent = useCallback((stage: string, details?: any) => {
     if (import.meta.env.DEV) {
       console.log(`[APEC Auth][${stage}]`, {
@@ -85,6 +151,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Clean error state
   const clearError = useCallback(() => {
     setAuthError(null);
+    setProfileErrorCode(null);
   }, []);
 
   // Compute permissions based on profile and roles
@@ -134,8 +201,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubRoles();
   }, []);
 
-  // Resolve employee profile from Firestore team collection
-  const resolveUserProfile = useCallback(async (authUser: User): Promise<{ profile: any; isAdm: boolean } | null> => {
+  /**
+   * Authoritative Employee Profile Resolution:
+   * Resolves the verified employee profile from Firestore `team` collection.
+   * Employs a multi-strategy lookup: Direct doc(team, uid) -> where('uid', uid) -> where('email', email) -> where('phone', phone) -> Scan.
+   * All network calls are strictly bounded by timeout to prevent permanent UI lockup.
+   */
+  const resolveUserProfile = useCallback(async (authUser: User): Promise<{ profile: any; isAdm: boolean }> => {
+    // Check if network is offline
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineErr: any = new Error('NETWORK_OFFLINE: Device is currently offline. Please check your internet connection.');
+      offlineErr.code = 'NETWORK_OFFLINE';
+      throw offlineErr;
+    }
+
     const emailLower = authUser.email ? authUser.email.toLowerCase() : '';
     const userPhone = authUser.phoneNumber || '';
     
@@ -156,6 +235,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('apec_isAdmin', 'true');
     }
 
+    // If Firestore database is not configured (e.g. mock or test environment)
     if (!db) {
       return {
         profile: {
@@ -169,23 +249,63 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    // Find profile in team collection
     let matchedDoc: any = null;
 
-    // 1. Try by email first (for Google Auth or standard email)
-    if (emailLower && !isVirtual) {
+    // Strategy 1: Direct document lookup by authUser.uid (Fastest, O(1), no collection scan)
+    if (authUser.uid) {
       try {
-        const q = query(collection(db, 'team'), where('email', '==', emailLower));
-        const snap = await getDocs(q);
-        if (!snap.empty) {
-          matchedDoc = snap.docs[0];
+        const directDocRef = doc(db, 'team', authUser.uid);
+        const directSnap = await withTimeout(getDoc(directDocRef), 3500, 'Direct UID document lookup');
+        if (directSnap.exists()) {
+          matchedDoc = directSnap;
         }
-      } catch (err) {
-        console.warn('Profile search by email failed:', err);
+      } catch (err: any) {
+        if (err?.code === 'permission-denied') {
+          const permErr: any = new Error('PERMISSION_DENIED: Access to employee directory denied by security rules.');
+          permErr.code = 'PERMISSION_DENIED';
+          throw permErr;
+        }
+        logAuthEvent('DIRECT_UID_LOOKUP_FAILED', { error: err?.message });
       }
     }
 
-    // 2. Try by candidate phone numbers (for Phone Auth / Virtual Email)
+    // Strategy 2: Query by uid field in team collection
+    if (!matchedDoc && authUser.uid) {
+      try {
+        const qUid = query(collection(db, 'team'), where('uid', '==', authUser.uid), limit(1));
+        const snapUid = await withTimeout(getDocs(qUid), 3500, 'Query by uid field');
+        if (!snapUid.empty) {
+          matchedDoc = snapUid.docs[0];
+        }
+      } catch (err: any) {
+        if (err?.code === 'permission-denied') {
+          const permErr: any = new Error('PERMISSION_DENIED: Access to employee directory denied by security rules.');
+          permErr.code = 'PERMISSION_DENIED';
+          throw permErr;
+        }
+        logAuthEvent('UID_FIELD_QUERY_FAILED', { error: err?.message });
+      }
+    }
+
+    // Strategy 3: Query by email (for standard Email login or Google Sign-In)
+    if (!matchedDoc && emailLower && !isVirtual) {
+      try {
+        const qEmail = query(collection(db, 'team'), where('email', '==', emailLower), limit(1));
+        const snapEmail = await withTimeout(getDocs(qEmail), 3500, 'Query by email');
+        if (!snapEmail.empty) {
+          matchedDoc = snapEmail.docs[0];
+        }
+      } catch (err: any) {
+        if (err?.code === 'permission-denied') {
+          const permErr: any = new Error('PERMISSION_DENIED: Access to employee directory denied by security rules.');
+          permErr.code = 'PERMISSION_DENIED';
+          throw permErr;
+        }
+        logAuthEvent('EMAIL_QUERY_FAILED', { error: err?.message });
+      }
+    }
+
+    // Strategy 4: Query by phone number variations (for Phone Login / Virtual Auth)
     if (!matchedDoc && cleanPhone) {
       const candidates = [
         '+' + cleanPhone,
@@ -195,55 +315,84 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       for (const candidate of candidates) {
         try {
-          const q = query(collection(db, 'team'), where('phone', '==', candidate));
-          const snap = await getDocs(q);
-          if (!snap.empty) {
-            matchedDoc = snap.docs[0];
+          const qPhone = query(collection(db, 'team'), where('phone', '==', candidate), limit(1));
+          const snapPhone = await withTimeout(getDocs(qPhone), 3000, `Query by phone candidate ${candidate}`);
+          if (!snapPhone.empty) {
+            matchedDoc = snapPhone.docs[0];
             break;
           }
-        } catch (_) {}
-      }
-
-      // 3. Normalized full scan fallback if exact queries did not match
-      if (!matchedDoc && cleanPhone.length >= 10) {
-        try {
-          const allSnap = await getDocs(collection(db, 'team'));
-          const last10 = cleanPhone.slice(-10);
-          for (const docSnap of allSnap.docs) {
-            const phoneVal = docSnap.data().phone;
-            const storedClean = (phoneVal !== undefined && phoneVal !== null ? String(phoneVal) : '').replace(/[\s+-]/g, '');
-            if (storedClean.length >= 10 && storedClean.slice(-10) === last10) {
-              matchedDoc = docSnap;
-              break;
-            }
+        } catch (err: any) {
+          if (err?.code === 'permission-denied') {
+            const permErr: any = new Error('PERMISSION_DENIED: Access to employee directory denied by security rules.');
+            permErr.code = 'PERMISSION_DENIED';
+            throw permErr;
           }
-        } catch (_) {}
+        }
       }
     }
 
+    // Strategy 5: Normalized scan fallback (only if exact queries missed and phone is available)
+    if (!matchedDoc && cleanPhone.length >= 10) {
+      try {
+        const allSnap = await withTimeout(getDocs(collection(db, 'team')), 5000, 'Team collection scan fallback');
+        const last10 = cleanPhone.slice(-10);
+        for (const docSnap of allSnap.docs) {
+          const phoneVal = docSnap.data().phone;
+          const storedClean = (phoneVal !== undefined && phoneVal !== null ? String(phoneVal) : '').replace(/[\s+-]/g, '');
+          if (storedClean.length >= 10 && storedClean.slice(-10) === last10) {
+            matchedDoc = docSnap;
+            break;
+          }
+        }
+      } catch (err: any) {
+        if (err?.code === 'permission-denied') {
+          const permErr: any = new Error('PERMISSION_DENIED: Access to employee directory denied by security rules.');
+          permErr.code = 'PERMISSION_DENIED';
+          throw permErr;
+        }
+        logAuthEvent('PHONE_SCAN_FALLBACK_FAILED', { error: err?.message });
+      }
+    }
+
+    // If an employee profile document was matched
     if (matchedDoc) {
-      const data = matchedDoc.data();
+      const data = matchedDoc.data() || {};
+      
+      // Verification of account active status
       const isRevoked = Boolean(data.accessRevoked || data.isAccessRevoked || data.terminated || data.isTerminated);
-      if (data.status === 'Inactive' || isRevoked) {
-        throw new Error('ACCOUNT_INACTIVE: Access denied. Your employee account has been deactivated or revoked. Please contact the administrator.');
+      if (isRevoked) {
+        const revokedErr: any = new Error('ACCOUNT_REVOKED: Access denied. Your employee portal access has been revoked by administration.');
+        revokedErr.code = 'ACCOUNT_REVOKED';
+        throw revokedErr;
+      }
+
+      if (data.status === 'Inactive') {
+        const inactiveErr: any = new Error('ACCOUNT_INACTIVE: Access denied. Your employee account is currently inactive. Please contact administration.');
+        inactiveErr.code = 'ACCOUNT_INACTIVE';
+        throw inactiveErr;
       }
 
       const docEmail = data.email ? data.email.toLowerCase() : '';
       const isDocAdmin = ADMIN_EMAILS.includes(docEmail) || data.accessRole === 'Admin' || data.roleType === 'Admin';
       const finalIsAdmin = Boolean(isAdminEmail || isAdminPhone || isDocAdmin);
 
-      // Asynchronously update lastActive timestamp without blocking login flow
+      // Asynchronously update lastActive timestamp without blocking the login flow
       updateDoc(doc(db, 'team', matchedDoc.id), {
         lastActive: Timestamp.now()
       }).catch(e => console.warn('Non-blocking lastActive update:', e));
 
       return {
-        profile: { id: matchedDoc.id, ...data },
+        profile: {
+          id: matchedDoc.id,
+          name: data.name || data.fullName || authUser.displayName || 'Staff Member',
+          role: data.role || data.accessRole || 'Staff Member',
+          ...data
+        },
         isAdm: finalIsAdmin
       };
     }
 
-    // If hardcoded admin and no profile exists in team, synthesize admin profile
+    // Fallback for designated system administrators without an explicit team record
     if (isAdminEmail || isAdminPhone) {
       return {
         profile: {
@@ -257,10 +406,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    return null;
-  }, []);
+    // No matching employee profile exists
+    const notFoundErr: any = new Error('PROFILE_NOT_FOUND: Authenticated successfully, but no matching employee profile was found in the workforce directory. Please contact your administrator.');
+    notFoundErr.code = 'PROFILE_NOT_FOUND';
+    throw notFoundErr;
+  }, [logAuthEvent]);
 
-  // Single Authoritative onAuthStateChanged Listener
+  // Single Authoritative onAuthStateChanged Listener with Stale-Request Guard
   useEffect(() => {
     if (!auth) {
       const isLocalAuth = localStorage.getItem('isAuthenticated') === 'true';
@@ -284,36 +436,110 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (currentUser) {
-        logAuthEvent('AUTH_USER_DETECTED', { uid: currentUser.uid, email: currentUser.email });
+        const currentResId = ++profileResolutionCounterRef.current;
+        logAuthEvent('AUTH_USER_DETECTED', { uid: currentUser.uid, email: currentUser.email, resId: currentResId });
         setUser(currentUser);
         setStatus('LOADING_PROFILE');
+        setAuthError(null);
+        setProfileErrorCode(null);
+
+        // Safety timeout guard: transition to PROFILE_ERROR if resolveUserProfile stalls > 14 seconds
+        if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+        loadingTimerRef.current = setTimeout(() => {
+          if (profileResolutionCounterRef.current === currentResId) {
+            logAuthEvent('PROFILE_TIMEOUT_SAFETY_TRIGGERED', { uid: currentUser.uid });
+            const isOff = typeof navigator !== 'undefined' && navigator.onLine === false;
+            const code: ProfileErrorCode = isOff ? 'NETWORK_OFFLINE' : 'NETWORK_TIMEOUT';
+            const msg = isOff 
+              ? 'Your device is currently offline. Please reconnect to the internet.' 
+              : 'Profile resolution timed out. Network connection may be slow or unstable.';
+            
+            setProfileErrorCode(code);
+            setAuthError(msg);
+            setDiagnosticInfo({
+              errorCode: code,
+              message: msg,
+              stage: 'SAFETY_TIMEOUT_EXCEEDED',
+              timestamp: new Date().toISOString(),
+              correlationId,
+              isOnline: !isOff,
+              uid: currentUser.uid,
+              email: currentUser.email || undefined
+            });
+            setStatus('PROFILE_ERROR');
+          }
+        }, 14000);
 
         try {
           const result = await resolveUserProfile(currentUser);
-          if (result) {
-            setUserProfile(result.profile);
-            setIsAdmin(result.isAdm);
-            localStorage.setItem('isAuthenticated', 'true');
-            localStorage.setItem('apec_isAdmin', result.isAdm ? 'true' : 'false');
-            setStatus('READY');
-            setAuthError(null);
-            logAuthEvent('SESSION_READY', { role: result.profile.role, isAdmin: result.isAdm });
-          } else {
-            // Authenticated in Firebase Auth, but employee profile is not registered in Firestore team
-            logAuthEvent('PROFILE_NOT_FOUND', { email: currentUser.email });
-            setAuthError('Your account is authenticated, but no employee profile was found in the team directory. Please contact your ERP administrator.');
-            setStatus('ERROR');
+
+          // Clear safety timer
+          if (loadingTimerRef.current) {
+            clearTimeout(loadingTimerRef.current);
+            loadingTimerRef.current = null;
           }
+
+          // Guard against stale asynchronous resolution
+          if (profileResolutionCounterRef.current !== currentResId) {
+            logAuthEvent('STALE_AUTH_RESULT_DISCARDED', { currentResId });
+            return;
+          }
+
+          setUserProfile(result.profile);
+          setIsAdmin(result.isAdm);
+          localStorage.setItem('isAuthenticated', 'true');
+          localStorage.setItem('apec_isAdmin', result.isAdm ? 'true' : 'false');
+          setStatus('READY');
+          setAuthError(null);
+          setProfileErrorCode(null);
+          setDiagnosticInfo(null);
+          logAuthEvent('SESSION_READY', { role: result.profile.role, isAdmin: result.isAdm });
         } catch (profileErr: any) {
-          logAuthEvent('PROFILE_RESOLUTION_ERROR', { error: profileErr.message });
-          setAuthError(profileErr.message || 'Failed to retrieve employee profile data.');
-          setStatus('ERROR');
+          if (loadingTimerRef.current) {
+            clearTimeout(loadingTimerRef.current);
+            loadingTimerRef.current = null;
+          }
+
+          if (profileResolutionCounterRef.current !== currentResId) return;
+
+          logAuthEvent('PROFILE_RESOLUTION_ERROR', { error: profileErr.message, code: profileErr.code });
+          
+          const rawCode = profileErr?.code || '';
+          let resolvedCode: ProfileErrorCode = 'UNKNOWN_ERROR';
+          if (rawCode === 'NETWORK_TIMEOUT' || profileErr.message?.includes('TIMEOUT')) resolvedCode = 'NETWORK_TIMEOUT';
+          else if (rawCode === 'NETWORK_OFFLINE' || profileErr.message?.includes('NETWORK_OFFLINE')) resolvedCode = 'NETWORK_OFFLINE';
+          else if (rawCode === 'PROFILE_NOT_FOUND' || profileErr.message?.includes('PROFILE_NOT_FOUND')) resolvedCode = 'PROFILE_NOT_FOUND';
+          else if (rawCode === 'ACCOUNT_INACTIVE' || profileErr.message?.includes('ACCOUNT_INACTIVE')) resolvedCode = 'ACCOUNT_INACTIVE';
+          else if (rawCode === 'ACCOUNT_REVOKED' || profileErr.message?.includes('ACCOUNT_REVOKED')) resolvedCode = 'ACCOUNT_REVOKED';
+          else if (rawCode === 'PERMISSION_DENIED' || profileErr.message?.includes('PERMISSION_DENIED')) resolvedCode = 'PERMISSION_DENIED';
+
+          const friendlyMsg = profileErr.message?.replace(/^[A-Z_]+:\s*/, '') || 'Failed to retrieve employee profile data.';
+          setProfileErrorCode(resolvedCode);
+          setAuthError(friendlyMsg);
+          setDiagnosticInfo({
+            errorCode: resolvedCode,
+            message: friendlyMsg,
+            stage: 'PROFILE_RESOLUTION_ERROR',
+            timestamp: new Date().toISOString(),
+            correlationId,
+            isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+            uid: currentUser.uid,
+            email: currentUser.email || undefined
+          });
+          setStatus('PROFILE_ERROR');
         }
       } else {
         logAuthEvent('NO_AUTH_USER');
+        profileResolutionCounterRef.current++;
+        if (loadingTimerRef.current) {
+          clearTimeout(loadingTimerRef.current);
+          loadingTimerRef.current = null;
+        }
         setUser(null);
         setUserProfile(null);
         setIsAdmin(false);
+        setProfileErrorCode(null);
+        setDiagnosticInfo(null);
         setStatus('UNAUTHENTICATED');
       }
     });
@@ -323,8 +549,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (profileUnsubRef.current) {
         profileUnsubRef.current();
       }
+      if (loadingTimerRef.current) {
+        clearTimeout(loadingTimerRef.current);
+      }
     };
-  }, [resolveUserProfile, logAuthEvent]);
+  }, [resolveUserProfile, logAuthEvent, correlationId]);
 
   // Handle Google redirect login on mobile browsers
   useEffect(() => {
@@ -352,6 +581,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthenticatingRef.current = true;
     setStatus('AUTHENTICATING');
     setAuthError(null);
+    setProfileErrorCode(null);
     const newCid = `auth-${Date.now().toString(36)}`;
     setCorrelationId(newCid);
 
@@ -396,8 +626,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         for (const candidate of candidates) {
           try {
-            const q = query(collection(db, 'team'), where('phone', '==', candidate));
-            const snap = await getDocs(q);
+            const q = query(collection(db, 'team'), where('phone', '==', candidate), limit(1));
+            const snap = await withTimeout(getDocs(q), 3500, `Phone lookup ${candidate}`);
             if (!snap.empty) {
               matchedDoc = snap.docs[0];
               break;
@@ -407,7 +637,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         if (!matchedDoc && cleanUserPhone.length >= 10) {
           try {
-            const allSnap = await getDocs(collection(db, 'team'));
+            const allSnap = await withTimeout(getDocs(collection(db, 'team')), 5000, 'Team collection scan');
             const last10 = cleanUserPhone.slice(-10);
             for (const docSnap of allSnap.docs) {
               const phoneVal = docSnap.data().phone;
@@ -521,6 +751,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthenticatingRef.current = true;
     setStatus('AUTHENTICATING');
     setAuthError(null);
+    setProfileErrorCode(null);
     const newCid = `auth-${Date.now().toString(36)}`;
     setCorrelationId(newCid);
 
@@ -539,7 +770,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // Sign in with Firebase Auth directly
-      const cred = await signInWithEmailAndPassword(auth, cleanEmail, portalPass.trim());
+      await signInWithEmailAndPassword(auth, cleanEmail, portalPass.trim());
       const isAdm = ADMIN_EMAILS.includes(cleanEmail);
 
       localStorage.setItem('isAuthenticated', 'true');
@@ -573,6 +804,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthenticatingRef.current = true;
     setStatus('AUTHENTICATING');
     setAuthError(null);
+    setProfileErrorCode(null);
 
     try {
       if (!auth) {
@@ -622,47 +854,122 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (err.code === 'auth/network-request-failed') {
         throw new Error('Network error. Please check your connection.');
       }
-      // For security, do not leak whether user exists
       console.warn('Password reset response:', err.code);
     }
   };
 
-  // ── Logout ──
+  // ── Complete & Immediate Logout ──
   const logout = async (): Promise<void> => {
     logAuthEvent('LOGOUT_INITIATED');
-    try {
-      if (profileUnsubRef.current) {
-        profileUnsubRef.current();
-        profileUnsubRef.current = null;
-      }
-      if (auth) {
-        await signOut(auth);
-      }
-    } catch (err) {
-      console.warn('Firebase signOut error:', err);
-    } finally {
-      // Clear all session tokens and user cache
-      localStorage.removeItem('isAuthenticated');
-      localStorage.removeItem('apec_isAdmin');
-      setUser(null);
-      setUserProfile(null);
-      setIsAdmin(false);
-      setAuthError(null);
-      setStatus('UNAUTHENTICATED');
-      logAuthEvent('LOGOUT_COMPLETED');
+    
+    // Invalidate any pending asynchronous resolutions
+    profileResolutionCounterRef.current++;
+    if (loadingTimerRef.current) {
+      clearTimeout(loadingTimerRef.current);
+      loadingTimerRef.current = null;
     }
+    if (profileUnsubRef.current) {
+      profileUnsubRef.current();
+      profileUnsubRef.current = null;
+    }
+
+    // Immediately clear all authentication state and session caches
+    localStorage.removeItem('isAuthenticated');
+    localStorage.removeItem('apec_isAdmin');
+    setUser(null);
+    setUserProfile(null);
+    setIsAdmin(false);
+    setAuthError(null);
+    setProfileErrorCode(null);
+    setDiagnosticInfo(null);
+    setStatus('UNAUTHENTICATED');
+
+    if (auth) {
+      try {
+        await signOut(auth);
+      } catch (err) {
+        console.warn('Firebase signOut error:', err);
+      }
+    }
+    logAuthEvent('LOGOUT_COMPLETED');
   };
 
-  // ── Refresh Profile ──
+  // ── Refresh / Retry Profile Load ──
   const refreshProfile = async (): Promise<void> => {
-    if (user) {
-      setStatus('LOADING_PROFILE');
-      const result = await resolveUserProfile(user);
-      if (result) {
-        setUserProfile(result.profile);
-        setIsAdmin(result.isAdm);
-        setStatus('READY');
+    if (!user) {
+      setStatus('UNAUTHENTICATED');
+      return;
+    }
+
+    const currentResId = ++profileResolutionCounterRef.current;
+    setStatus('LOADING_PROFILE');
+    setAuthError(null);
+    setProfileErrorCode(null);
+
+    // Timeout guard for retry operation
+    if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+    loadingTimerRef.current = setTimeout(() => {
+      if (profileResolutionCounterRef.current === currentResId) {
+        const isOff = typeof navigator !== 'undefined' && navigator.onLine === false;
+        const code: ProfileErrorCode = isOff ? 'NETWORK_OFFLINE' : 'NETWORK_TIMEOUT';
+        const msg = isOff 
+          ? 'Device is offline. Please check your network connection.'
+          : 'Profile reload timed out after 14 seconds. Please check your connection and try again.';
+        setProfileErrorCode(code);
+        setAuthError(msg);
+        setStatus('PROFILE_ERROR');
       }
+    }, 14000);
+
+    try {
+      const result = await resolveUserProfile(user);
+      
+      if (loadingTimerRef.current) {
+        clearTimeout(loadingTimerRef.current);
+        loadingTimerRef.current = null;
+      }
+
+      if (profileResolutionCounterRef.current !== currentResId) return;
+
+      setUserProfile(result.profile);
+      setIsAdmin(result.isAdm);
+      localStorage.setItem('isAuthenticated', 'true');
+      localStorage.setItem('apec_isAdmin', result.isAdm ? 'true' : 'false');
+      setStatus('READY');
+      setAuthError(null);
+      setProfileErrorCode(null);
+      setDiagnosticInfo(null);
+    } catch (err: any) {
+      if (loadingTimerRef.current) {
+        clearTimeout(loadingTimerRef.current);
+        loadingTimerRef.current = null;
+      }
+
+      if (profileResolutionCounterRef.current !== currentResId) return;
+
+      const rawCode = err?.code || '';
+      let resolvedCode: ProfileErrorCode = 'UNKNOWN_ERROR';
+      if (rawCode === 'NETWORK_TIMEOUT' || err.message?.includes('TIMEOUT')) resolvedCode = 'NETWORK_TIMEOUT';
+      else if (rawCode === 'NETWORK_OFFLINE' || err.message?.includes('NETWORK_OFFLINE')) resolvedCode = 'NETWORK_OFFLINE';
+      else if (rawCode === 'PROFILE_NOT_FOUND' || err.message?.includes('PROFILE_NOT_FOUND')) resolvedCode = 'PROFILE_NOT_FOUND';
+      else if (rawCode === 'ACCOUNT_INACTIVE' || err.message?.includes('ACCOUNT_INACTIVE')) resolvedCode = 'ACCOUNT_INACTIVE';
+      else if (rawCode === 'ACCOUNT_REVOKED' || err.message?.includes('ACCOUNT_REVOKED')) resolvedCode = 'ACCOUNT_REVOKED';
+      else if (rawCode === 'PERMISSION_DENIED' || err.message?.includes('PERMISSION_DENIED')) resolvedCode = 'PERMISSION_DENIED';
+
+      const friendlyMsg = err.message?.replace(/^[A-Z_]+:\s*/, '') || 'Failed to reload employee profile.';
+      setProfileErrorCode(resolvedCode);
+      setAuthError(friendlyMsg);
+      setDiagnosticInfo({
+        errorCode: resolvedCode,
+        message: friendlyMsg,
+        stage: 'REFRESH_PROFILE_ERROR',
+        timestamp: new Date().toISOString(),
+        correlationId,
+        isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        uid: user.uid,
+        email: user.email || undefined
+      });
+      setStatus('PROFILE_ERROR');
     }
   };
 
@@ -676,6 +983,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userPermissions,
         rolesList,
         authError,
+        profileErrorCode,
+        diagnosticInfo,
         correlationId,
         loginWithPhone,
         loginWithEmail,
