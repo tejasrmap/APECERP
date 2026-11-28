@@ -109,13 +109,23 @@ export default function Leaves() {
   } = useOutletContext<any>();
 
   const activeEmail = (userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
-  const isUserAdmin = isAdmin || 
+  const isUserAdmin = Boolean(
+    isAdmin || 
+    localStorage.getItem('apec_isAdmin') === 'true' ||
     activeEmail === 'admin@apecpowersolutions.com' || 
     activeEmail === 'managingdirector@apecpowersolutions.com' ||
-    userProfile?.accessRole === 'Admin' ||
-    userProfile?.roleType === 'Admin';
+    userProfile?.accessRole?.toLowerCase() === 'admin' ||
+    userProfile?.roleType?.toLowerCase() === 'admin' ||
+    userProfile?.role?.toLowerCase() === 'admin' ||
+    userPermissions?.deleteLeaves === true ||
+    userPermissions?.manageTeam === true
+  );
 
-  const isUserManager = isUserAdmin || userPermissions?.manageTeam || userPermissions?.manageSchedules;
+  const isUserManager = Boolean(
+    isUserAdmin || 
+    userPermissions?.manageTeam || 
+    userPermissions?.manageSchedules
+  );
 
   // Real-time Data
   const [leavesList, setLeavesList] = useState<LeaveRecord[]>([]);
@@ -166,9 +176,10 @@ export default function Leaves() {
   const [editAttachmentName, setEditAttachmentName] = useState<string | null>(null);
   const [editFormError, setEditFormError] = useState<string | null>(null);
 
-  // Rejection & Cancellation Reason inputs
+  // Rejection, Cancellation & Deletion Reason inputs
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
   const [cancellationReasonInput, setCancellationReasonInput] = useState('');
+  const [deletionReasonInput, setDeletionReasonInput] = useState('');
 
   // Toast Notification
   const [toast, setToast] = useState<{ type: 'success' | 'error'; title: string; message: string } | null>(null);
@@ -807,35 +818,66 @@ export default function Leaves() {
   // DELETE LEAVE
   const handleConfirmDelete = async () => {
     if (!deletingLeave) return;
+
+    // Strict Authorization check: Administrators can delete any eligible record; Staff only their own pending
+    const isOwn = Boolean(
+      (deletingLeave.employeeEmail && activeEmail && deletingLeave.employeeEmail.toLowerCase() === activeEmail) ||
+      (currentEmployee?.id && deletingLeave.employeeId === currentEmployee.id) ||
+      (currentEmployee?.employeeId && deletingLeave.employeeCode === currentEmployee.employeeId)
+    );
+    const isAuthorized = isUserAdmin || (deletingLeave.status === 'Pending' && isOwn);
+
+    if (!isAuthorized) {
+      showToast('error', 'Unauthorized', 'You do not have permission to delete this leave request.');
+      setDeletingLeave(null);
+      setDeletionReasonInput('');
+      return;
+    }
+
     setIsDbActionLoading(true);
     try {
-      const activeName = userProfile?.name || auth?.currentUser?.displayName || 'User';
+      const activeName = userProfile?.name || auth?.currentUser?.displayName || (isUserAdmin ? 'Administrator' : 'Employee');
+      const deletionReason = deletionReasonInput.trim() || 'Leave record removed';
 
       if (db) {
-        await deleteDoc(doc(db, 'leaves', deletingLeave.id));
-
-        // Audit Activity
+        // 1. Record immutable audit activity in Firestore BEFORE deleting the record
         await addDoc(collection(db, 'activities'), {
-          title: 'Leave Deleted',
-          desc: `Leave request for ${deletingLeave.employeeName} was deleted by ${activeName}`,
+          title: 'Leave Request Deleted',
+          desc: `Leave request for ${deletingLeave.employeeName} (${deletingLeave.leaveType} Leave, ${deletingLeave.startDate} to ${deletingLeave.endDate}, Previous Status: ${deletingLeave.status}) was permanently deleted by ${activeName}. Reason: ${deletionReason}`,
           type: 'settings',
           timestamp: Timestamp.now(),
-          actorId: userProfile?.id || auth?.currentUser?.uid || 'unknown',
+          actorId: userProfile?.id || auth?.currentUser?.uid || 'admin',
           actorName: activeName,
-          leaveId: deletingLeave.id
+          actorEmail: activeEmail,
+          leaveId: deletingLeave.id,
+          employeeId: deletingLeave.employeeId,
+          employeeCode: deletingLeave.employeeCode || '',
+          employeeName: deletingLeave.employeeName,
+          leaveType: deletingLeave.leaveType,
+          startDate: deletingLeave.startDate,
+          endDate: deletingLeave.endDate,
+          durationDays: deletingLeave.durationDays,
+          statusBeforeDeletion: deletingLeave.status,
+          deletionReason: deletionReason,
+          deletedAt: new Date().toISOString()
         });
-      } else {
-        setLeavesList(prev => prev.filter(l => l.id !== deletingLeave.id));
+
+        // 2. Permanently delete the document from Firestore
+        await deleteDoc(doc(db, 'leaves', deletingLeave.id));
       }
+
+      // 3. Update local state immediately
+      setLeavesList(prev => prev.filter(l => l.id !== deletingLeave.id));
 
       if (viewingLeave && viewingLeave.id === deletingLeave.id) {
         setViewingLeave(null);
       }
       setDeletingLeave(null);
-      showToast('success', 'Leave Deleted', 'Leave record deleted successfully.');
-    } catch (err) {
+      setDeletionReasonInput('');
+      showToast('success', 'Leave Deleted', 'Leave request deleted successfully.');
+    } catch (err: any) {
       console.error('Error deleting leave:', err);
-      showToast('error', 'Deletion Failed', 'Unable to delete leave request. Please try again.');
+      showToast('error', 'Deletion Failed', err?.message || 'Unable to delete leave request. Please try again.');
     } finally {
       setIsDbActionLoading(false);
     }
@@ -1328,11 +1370,22 @@ export default function Leaves() {
                 {paginatedLeaves.map((leave) => {
                   const isPending = leave.status === 'Pending';
                   const isApproved = leave.status === 'Approved';
-                  const isOwnRecord = leave.employeeEmail?.toLowerCase() === activeEmail;
+                  const isRejected = leave.status === 'Rejected';
+                  const isCancelled = leave.status === 'Cancelled';
+                  
+                  const isOwnRecord = Boolean(
+                    (leave.employeeEmail && activeEmail && leave.employeeEmail.toLowerCase() === activeEmail) ||
+                    (currentEmployee?.id && leave.employeeId === currentEmployee.id) ||
+                    (currentEmployee?.employeeId && leave.employeeCode === currentEmployee.employeeId)
+                  );
+
                   const canEdit = isPending && (isUserAdmin || isOwnRecord);
                   const canCancel = (isPending || isApproved) && (isUserAdmin || isOwnRecord);
-                  const canDelete = isPending && (isUserAdmin || isOwnRecord);
                   const canReview = isPending && isUserManager;
+                  
+                  // Administrators can delete any leave request (Pending, Rejected, Cancelled, and Approved).
+                  // Non-admin employees can only delete their own Pending leave requests.
+                  const canDelete = isUserAdmin || (isPending && isOwnRecord);
 
                   return (
                     <tr 
@@ -1483,18 +1536,21 @@ export default function Leaves() {
                                 setCancellationReasonInput('');
                               }}
                               title="Cancel Leave"
-                              className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer border border-slate-700/60"
+                              className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-amber-500/20 text-slate-400 hover:text-amber-400 transition-colors cursor-pointer border border-slate-700/60"
                             >
                               <Ban className="w-3.5 h-3.5" />
                             </button>
                           )}
 
-                          {/* Delete Action */}
+                          {/* Delete Action (Admin on all records; Staff on own pending) */}
                           {canDelete && (
                             <button
                               type="button"
-                              onClick={() => setDeletingLeave(leave)}
-                              title="Delete Leave"
+                              onClick={() => {
+                                setDeletingLeave(leave);
+                                setDeletionReasonInput('');
+                              }}
+                              title="Delete Leave Request"
                               className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-600/30 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer border border-slate-700/60"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -2011,16 +2067,23 @@ export default function Leaves() {
                   </button>
                 )}
 
-                {viewingLeave.status === 'Pending' && (isUserAdmin || viewingLeave.employeeEmail?.toLowerCase() === activeEmail) && (
+                {(isUserAdmin || (viewingLeave.status === 'Pending' && (
+                  (viewingLeave.employeeEmail && activeEmail && viewingLeave.employeeEmail.toLowerCase() === activeEmail) ||
+                  (currentEmployee?.id && viewingLeave.employeeId === currentEmployee.id) ||
+                  (currentEmployee?.employeeId && viewingLeave.employeeCode === currentEmployee.employeeId)
+                ))) && (
                   <button
                     type="button"
                     onClick={() => {
                       setDeletingLeave(viewingLeave);
+                      setDeletionReasonInput('');
                       setViewingLeave(null);
                     }}
-                    className="px-3 py-2 rounded-xl bg-slate-850 hover:bg-rose-600/30 text-slate-400 hover:text-rose-400 text-xs font-bold transition-all cursor-pointer border border-slate-750"
+                    className="px-4 py-2 rounded-xl bg-slate-850 hover:bg-rose-600/30 text-slate-400 hover:text-rose-400 text-xs font-bold transition-all cursor-pointer border border-slate-750 flex items-center gap-1.5"
+                    title="Delete Leave Request"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Request</span>
                   </button>
                 )}
               </div>
@@ -2350,25 +2413,74 @@ export default function Leaves() {
               <div>
                 <h3 className="text-base font-bold text-slate-100">Delete Leave Request?</h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  Are you sure you want to permanently delete this leave application for <strong className="text-slate-200">{deletingLeave.employeeName}</strong>? This action cannot be undone.
+                  You are about to permanently delete the leave request submitted by <strong className="text-slate-200">{deletingLeave.employeeName}</strong> for <span className="text-cyan-400 font-mono font-medium">{formatDateRange(deletingLeave.startDate, deletingLeave.endDate)}</span>. This action may not be reversible.
                 </p>
+              </div>
+
+              {/* Record Summary Card */}
+              <div className="p-3.5 bg-slate-900/90 rounded-2xl border border-slate-800 text-xs space-y-2 text-left">
+                <div className="flex justify-between items-center pb-2 border-b border-slate-800/80">
+                  <span className="text-slate-400">Employee:</span>
+                  <span className="font-bold text-slate-200">{deletingLeave.employeeName} ({deletingLeave.employeeCode || 'APEC-MEMBER'})</span>
+                </div>
+                <div className="flex justify-between items-center pb-2 border-b border-slate-800/80">
+                  <span className="text-slate-400">Leave Type:</span>
+                  <span className="font-bold text-slate-200">{deletingLeave.leaveType} Leave</span>
+                </div>
+                <div className="flex justify-between items-center pb-2 border-b border-slate-800/80">
+                  <span className="text-slate-400">Duration:</span>
+                  <span className="font-mono text-cyan-400 font-bold">{deletingLeave.durationDays} Day{deletingLeave.durationDays === 1 ? '' : 's'}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-400">Current Status:</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    deletingLeave.status === 'Approved' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' :
+                    deletingLeave.status === 'Rejected' ? 'bg-rose-500/10 text-rose-400 border-rose-500/30' :
+                    deletingLeave.status === 'Cancelled' ? 'bg-slate-500/10 text-slate-400 border-slate-600/30' :
+                    'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                  }`}>
+                    {deletingLeave.status}
+                  </span>
+                </div>
+              </div>
+
+              {/* Attendance Warning if previously Approved */}
+              {deletingLeave.status === 'Approved' && (
+                <div className="p-3 bg-amber-950/40 border border-amber-500/30 rounded-xl text-amber-300 text-xs flex items-start gap-2 text-left">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+                  <p className="text-[11px] leading-relaxed">
+                    <strong>Notice:</strong> This leave was approved and may have affected attendance. Deletion permanently removes this record. Consider <em>Cancelling</em> instead if you wish to preserve the audit trail.
+                  </p>
+                </div>
+              )}
+
+              {/* Deletion Reason (Optional for Admin audit) */}
+              <div className="space-y-1 text-left">
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Deletion Reason / Audit Note (Optional)</label>
+                <input 
+                  type="text"
+                  value={deletionReasonInput}
+                  onChange={(e) => setDeletionReasonInput(e.target.value)}
+                  placeholder="e.g. Duplicate entry, administrative removal..."
+                  className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-xl py-2 px-3 text-xs focus:outline-none focus:border-rose-500 transition-all placeholder:text-slate-500"
+                />
               </div>
 
               <div className="flex items-center justify-center gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setDeletingLeave(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer transition-colors"
                 >
-                  Keep Request
+                  Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmDelete}
                   disabled={isDbActionLoading}
-                  className="px-5 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold cursor-pointer shadow-lg transition-all flex items-center gap-1.5"
+                  className="px-5 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold cursor-pointer shadow-lg transition-all flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {isDbActionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Delete Permanently'}
+                  {isDbActionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Delete Leave Request'}
                 </button>
               </div>
             </motion.div>
