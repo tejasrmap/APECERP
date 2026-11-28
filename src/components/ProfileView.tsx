@@ -194,7 +194,15 @@ export default function ProfileView() {
   const avatarGrad = profile ? (avatarGradients[profile.avatar || 'cyan'] || avatarGradients.cyan) : avatarGradients.cyan;
 
   return (
-    <div className="min-h-screen bg-[#05070c] text-slate-100 relative overflow-hidden font-sans pb-12 selection:bg-cyan-500/15 selection:text-cyan-400">
+    <div 
+      className="min-h-screen bg-[#05070c] text-slate-100 relative overflow-hidden font-sans pb-12 selection:bg-cyan-500/15 selection:text-cyan-400"
+      style={{
+        paddingTop: 'max(1rem, env(safe-area-inset-top, 0px))',
+        paddingBottom: 'calc(3rem + env(safe-area-inset-bottom, 0px))',
+        paddingLeft: 'max(1rem, env(safe-area-inset-left, 0px))',
+        paddingRight: 'max(1rem, env(safe-area-inset-right, 0px))'
+      }}
+    >
       
       {/* Background Ambience */}
       <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">

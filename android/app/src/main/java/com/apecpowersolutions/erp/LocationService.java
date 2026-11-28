@@ -53,6 +53,7 @@ public class LocationService extends Service {
     private LocationManager androidLocationManager;
     private LocationListener androidLocationListener;
     private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.concurrent.ExecutorService networkExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     @Override
     public void onCreate() {
@@ -127,11 +128,32 @@ public class LocationService extends Service {
                 .setOnlyAlertOnce(true)
                 .build();
 
-        // Android 10 (Q)+ requires specifying foreground service type
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+        // Android 14+ requires runtime location permissions before startForeground with location type
+        boolean hasFineLocation = androidx.core.content.ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarseLocation = androidx.core.content.ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+
+        if (!hasFineLocation && !hasCoarseLocation) {
+            Log.e(TAG, "Location permissions missing. Stopping LocationService.");
+            cancelRestartAlarm();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        try {
+            // Android 10 (Q)+ requires specifying foreground service type
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (SecurityException | IllegalStateException e) {
+            Log.e(TAG, "SecurityException starting foreground service", e);
+            stopSelf();
+            return START_NOT_STICKY;
         }
 
         // Acquire wake lock (12 hour timeout as absolute safety net)
@@ -164,6 +186,7 @@ public class LocationService extends Service {
 
         Intent restartIntent = new Intent(this, ServiceRestartReceiver.class);
         restartIntent.setAction(ACTION_RESTART);
+        restartIntent.setPackage(getPackageName());
 
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -193,6 +216,7 @@ public class LocationService extends Service {
         // Cancel the 90-second watchdog alarm
         Intent restartIntent = new Intent(this, ServiceRestartReceiver.class);
         restartIntent.setAction(ACTION_RESTART);
+        restartIntent.setPackage(getPackageName());
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
@@ -204,6 +228,7 @@ public class LocationService extends Service {
         // Cancel the 2-second task removal watchdog alarm
         Intent taskRemovedIntent = new Intent(getApplicationContext(), ServiceRestartReceiver.class);
         taskRemovedIntent.setAction(ACTION_RESTART);
+        taskRemovedIntent.setPackage(getPackageName());
         int trFlags = PendingIntent.FLAG_ONE_SHOT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             trFlags |= PendingIntent.FLAG_IMMUTABLE;
@@ -291,6 +316,7 @@ public class LocationService extends Service {
         
         Intent restartIntent = new Intent(getApplicationContext(), ServiceRestartReceiver.class);
         restartIntent.setAction(ACTION_RESTART);
+        restartIntent.setPackage(getPackageName());
 
         int flags = PendingIntent.FLAG_ONE_SHOT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -325,6 +351,10 @@ public class LocationService extends Service {
             wakeLock.release();
             Log.d(TAG, "WakeLock released.");
         }
+
+        try {
+            networkExecutor.shutdownNow();
+        } catch (Exception ignored) {}
 
         // Cancel notification
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -416,7 +446,7 @@ public class LocationService extends Service {
             prefs.edit().putLong("last_bg_update_time", System.currentTimeMillis()).apply();
         }
 
-        new Thread(new Runnable() {
+        networkExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -503,7 +533,7 @@ public class LocationService extends Service {
                     updateNotification("Offline mode. Queued at: " + formattedTime);
                 }
             }
-        }).start();
+        });
     }
 
     private void queueOfflineLocation(double latitude, double longitude, float accuracy) {

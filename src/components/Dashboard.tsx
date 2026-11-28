@@ -537,6 +537,11 @@ export default function Dashboard() {
       {/* Sidebar */}
       <aside
         className={`fixed lg:relative z-50 w-64 h-full glass-sidebar flex flex-col transition-transform duration-300 ease-out shadow-2xl lg:shadow-none lg:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
+        style={{
+          paddingTop: 'env(safe-area-inset-top, 0px)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+          paddingLeft: 'env(safe-area-inset-left, 0px)'
+        }}
       >
         <div className="p-6 flex items-center border-b border-slate-800/80">
           <div className="flex items-center gap-3">
@@ -636,7 +641,13 @@ export default function Dashboard() {
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0 z-10 relative overflow-hidden h-full">
         {/* Header */}
-        <header className="h-16 lg:h-20 border-b border-slate-800 bg-slate-900/70 backdrop-blur-md flex items-center justify-between px-4 lg:px-8 shrink-0 relative z-20">
+        <header 
+          className="border-b border-slate-800 bg-slate-900/70 backdrop-blur-md flex items-center justify-between px-4 lg:px-8 shrink-0 relative z-20"
+          style={{
+            paddingTop: 'env(safe-area-inset-top, 0px)',
+            minHeight: 'calc(4rem + env(safe-area-inset-top, 0px))'
+          }}
+        >
           <div className="flex items-center gap-3">
             <button 
               onClick={() => setIsSidebarOpen(true)}
@@ -721,7 +732,14 @@ export default function Dashboard() {
         </header>
 
         {/* Dashboard Content Switcher */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 relative">
+        <div 
+          className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 relative"
+          style={{
+            paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))',
+            paddingLeft: 'max(0.75rem, env(safe-area-inset-left, 0px))',
+            paddingRight: 'max(0.75rem, env(safe-area-inset-right, 0px))'
+          }}
+        >
           <div className="max-w-7xl mx-auto h-full flex flex-col">
             {/* Database Connection Warning Banner */}
             {firestoreError && activeTab !== 'My Profile' && (
@@ -755,7 +773,11 @@ export default function Dashboard() {
               navigate('/dashboard/workforce');
               setActiveToast(null);
             }}
-            className="fixed bottom-6 right-6 z-[100] max-w-sm bg-[#0e1422]/95 backdrop-blur-md border border-cyan-500/30 p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group"
+            className="fixed z-[100] max-w-sm bg-[#0e1422]/95 backdrop-blur-md border border-cyan-500/30 p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group"
+            style={{
+              bottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))',
+              right: 'calc(1.5rem + env(safe-area-inset-right, 0px))'
+            }}
           >
             <div className="w-10 h-10 rounded-full bg-cyan-950/40 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shrink-0">
               <MessageSquare className="w-5 h-5" />

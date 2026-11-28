@@ -32,6 +32,18 @@ public class ServiceRestartReceiver extends BroadcastReceiver {
             return;
         }
 
+        // Validate location permissions prior to restarting foreground service
+        boolean hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (!hasFine && !hasCoarse) {
+            Log.w(TAG, "Location permission missing on broadcast receive. Not restarting service.");
+            return;
+        }
+
         Log.d(TAG, "Active tracking session found for: " + employeeId + " - restarting LocationService.");
 
         try {

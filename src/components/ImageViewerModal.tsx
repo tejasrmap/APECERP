@@ -41,7 +41,15 @@ export default function ImageViewerModal({ isOpen, onClose, imageUrl, imageName 
           />
 
           {/* Modal Container */}
-          <div className="fixed inset-0 z-[101] flex flex-col items-center justify-between p-4 md:p-6 pointer-events-none">
+          <div 
+            className="fixed inset-0 z-[101] flex flex-col items-center justify-between p-4 md:p-6 pointer-events-none"
+            style={{
+              paddingTop: 'max(1rem, env(safe-area-inset-top, 0px))',
+              paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
+              paddingLeft: 'max(1rem, env(safe-area-inset-left, 0px))',
+              paddingRight: 'max(1rem, env(safe-area-inset-right, 0px))'
+            }}
+          >
             {/* Header controls */}
             <motion.div 
               initial={{ y: -20, opacity: 0 }}

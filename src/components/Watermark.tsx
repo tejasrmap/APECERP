@@ -4,7 +4,13 @@ export default function Watermark() {
   return (
     <>
       {/* Floating On-Screen Glass Pill Badge */}
-      <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-5 z-[60] pointer-events-none select-none">
+      <div 
+        className="fixed z-[60] pointer-events-none select-none"
+        style={{
+          bottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))',
+          right: 'calc(0.75rem + env(safe-area-inset-right, 0px))'
+        }}
+      >
         <div className="glass-card px-3 py-1.5 rounded-full border border-cyan-500/20 bg-slate-950/70 dark:bg-slate-950/80 backdrop-blur-md shadow-[0_4px_20px_rgba(0,0,0,0.4)] flex items-center gap-2 transition-all duration-300 hover:border-cyan-500/40">
           <span className="relative flex h-2 w-2">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>

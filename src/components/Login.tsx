@@ -507,7 +507,15 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen w-full bg-[#05070c] flex flex-col justify-center items-center p-4 relative overflow-hidden font-sans selection:bg-cyan-500/15 selection:text-cyan-400">
+    <div 
+      className="min-h-screen w-full bg-[#05070c] flex flex-col justify-center items-center p-4 relative overflow-hidden font-sans selection:bg-cyan-500/15 selection:text-cyan-400"
+      style={{
+        paddingTop: 'max(1rem, env(safe-area-inset-top, 0px))',
+        paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
+        paddingLeft: 'max(1rem, env(safe-area-inset-left, 0px))',
+        paddingRight: 'max(1rem, env(safe-area-inset-right, 0px))'
+      }}
+    >
       
       {/* Invisible Recaptcha Container */}
       <div id="recaptcha-container"></div>

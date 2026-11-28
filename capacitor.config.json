@@ -1,5 +1,8 @@
 {
   "appId": "com.apecpowersolutions.erp",
   "appName": "APEC ERP",
-  "webDir": "dist"
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
 }
