@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import SecureSessionLoader from './SecureSessionLoader';
 import { 
   Loader2, 
   AlertTriangle, 
@@ -71,55 +72,19 @@ export default function ProtectedRoute() {
     const isProlonged = loadingElapsedSeconds >= 5;
 
     return (
-      <div className="h-screen w-full bg-[#05070c] flex flex-col items-center justify-center p-4 select-none">
-        <div className="w-full max-w-sm flex flex-col items-center text-center space-y-4">
-          <div className="relative">
-            <div className="w-14 h-14 rounded-2xl bg-cyan-950/40 border border-cyan-500/30 flex items-center justify-center shadow-lg shadow-cyan-950/50">
-              <Loader2 className="w-7 h-7 animate-spin text-cyan-400" />
-            </div>
-            {isProlonged && (
-              <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
-              </span>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            <h3 className="text-sm font-semibold text-slate-200 tracking-wide font-mono">
-              {status === 'LOADING_PROFILE' ? 'Loading employee profile...' : 'Restoring secure session...'}
-            </h3>
-            <p className="text-xs text-slate-400">
-              {isProlonged 
-                ? 'Network latency detected. Verifying workforce credentials...' 
-                : 'Verifying session and permission credentials.'}
-            </p>
-          </div>
-
-          {/* Escape hatch appears if loading exceeds 8 seconds */}
-          {isProlonged && (
-            <div className="pt-2 flex items-center gap-2 animate-fadeIn">
-              <button
-                type="button"
-                onClick={handleRetry}
-                disabled={isRetrying}
-                className="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRetrying ? 'animate-spin' : ''}`} />
-                {isRetrying ? 'Retrying...' : 'Force Reload'}
-              </button>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Return to Login
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+      <SecureSessionLoader
+        isProlonged={isProlonged}
+        onRetry={handleRetry}
+        onLogout={handleLogout}
+        isRetrying={isRetrying}
+        subTitle={
+          status === 'LOADING_PROFILE' 
+            ? 'Loading workforce profile credentials and permissions...' 
+            : isProlonged 
+              ? 'Verifying authentication credentials and restoring workspace...' 
+              : 'Verifying session and permission credentials...'
+        }
+      />
     );
   }
 

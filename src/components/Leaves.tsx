@@ -1,28 +1,28 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Calendar, 
-  Clock, 
-  CheckCircle2, 
-  XCircle, 
-  Plus, 
-  Loader2, 
-  Search, 
-  User, 
-  AlertCircle, 
-  FileText, 
+import {
+  Calendar,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Plus,
+  Loader2,
+  Search,
+  User,
+  AlertCircle,
+  FileText,
   ChevronDown,
-  Eye, 
-  Trash2, 
-  Download, 
-  Filter, 
-  Paperclip, 
-  Building, 
-  Briefcase, 
-  X, 
-  Check, 
-  ArrowRight, 
-  ShieldCheck, 
+  Eye,
+  Trash2,
+  Download,
+  Filter,
+  Paperclip,
+  Building,
+  Briefcase,
+  X,
+  Check,
+  ArrowRight,
+  ShieldCheck,
   AlertTriangle,
   RotateCcw,
   SquarePen,
@@ -31,16 +31,16 @@ import {
   Mail,
   ChevronLeft
 } from 'lucide-react';
-import { 
-  collection, 
-  onSnapshot, 
-  addDoc, 
-  doc, 
-  updateDoc, 
-  deleteDoc, 
-  Timestamp, 
-  query, 
-  where 
+import {
+  collection,
+  onSnapshot,
+  addDoc,
+  doc,
+  updateDoc,
+  deleteDoc,
+  Timestamp,
+  query,
+  where
 } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
 import { db, auth } from '../firebase';
@@ -99,13 +99,13 @@ export const LEAVE_TYPES = [
 ];
 
 export default function Leaves() {
-  const { 
-    setFirestoreError, 
-    isDbActionLoading, 
-    setIsDbActionLoading, 
-    isAdmin, 
-    userProfile, 
-    userPermissions 
+  const {
+    setFirestoreError,
+    isDbActionLoading,
+    setIsDbActionLoading,
+    isAdmin,
+    userProfile,
+    userPermissions
   } = useOutletContext<any>();
 
   const activeEmail = (userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
@@ -114,10 +114,10 @@ export default function Leaves() {
   const isPhoneAdmin = ADMIN_PHONES.some(p => p.replace(/[\s+-]/g, '') === userPhone);
 
   const isUserAdmin = Boolean(
-    isAdmin || 
+    isAdmin ||
     isPhoneAdmin ||
     localStorage.getItem('apec_isAdmin') === 'true' ||
-    activeEmail === 'admin@apecpowersolutions.com' || 
+    activeEmail === 'admin@apecpowersolutions.com' ||
     activeEmail === 'managingdirector@apecpowersolutions.com' ||
     userProfile?.accessRole?.toLowerCase() === 'admin' ||
     userProfile?.roleType?.toLowerCase() === 'admin' ||
@@ -127,8 +127,8 @@ export default function Leaves() {
   );
 
   const isUserManager = Boolean(
-    isUserAdmin || 
-    userPermissions?.manageTeam || 
+    isUserAdmin ||
+    userPermissions?.manageTeam ||
     userPermissions?.manageSchedules
   );
 
@@ -971,13 +971,13 @@ export default function Leaves() {
       return today >= start && today <= end;
     }).length;
 
-    return { 
-      total: leavesList.length, 
-      pending, 
-      approved, 
-      rejected, 
-      cancelled, 
-      activeToday 
+    return {
+      total: leavesList.length,
+      pending,
+      approved,
+      rejected,
+      cancelled,
+      activeToday
     };
   }, [leavesList]);
 
@@ -1071,7 +1071,7 @@ export default function Leaves() {
         </div>
 
         <div className="relative z-10 flex items-center gap-3 w-full sm:w-auto">
-          <button 
+          <button
             type="button"
             onClick={handleExportCSV}
             className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-750 hover:border-slate-650 text-slate-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
@@ -1080,7 +1080,7 @@ export default function Leaves() {
             <span>Export CSV</span>
           </button>
 
-          <button 
+          <button
             type="button"
             onClick={() => {
               setFormError(null);
@@ -1098,13 +1098,12 @@ export default function Leaves() {
       {/* ── 4 DYNAMIC STATISTICS CARDS ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         {/* Pending Requests */}
-        <div 
+        <div
           onClick={() => setStatusTab('Pending')}
-          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${
-            statusTab === 'Pending' 
-              ? 'border-amber-500/60 ring-2 ring-amber-500/20 bg-amber-500/[0.04]' 
+          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${statusTab === 'Pending'
+              ? 'border-amber-500/60 ring-2 ring-amber-500/20 bg-amber-500/[0.04]'
               : 'border-slate-800/80 hover:border-amber-500/40'
-          }`}
+            }`}
         >
           <div className="flex items-center justify-between">
             <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 group-hover:scale-110 transition-transform">
@@ -1121,13 +1120,12 @@ export default function Leaves() {
         </div>
 
         {/* On Leave Today */}
-        <div 
+        <div
           onClick={() => setStatusTab('Approved')}
-          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${
-            statusTab === 'Approved' 
-              ? 'border-cyan-500/60 ring-2 ring-cyan-500/20 bg-cyan-500/[0.04]' 
+          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${statusTab === 'Approved'
+              ? 'border-cyan-500/60 ring-2 ring-cyan-500/20 bg-cyan-500/[0.04]'
               : 'border-slate-800/80 hover:border-cyan-500/40'
-          }`}
+            }`}
         >
           <div className="flex items-center justify-between">
             <div className="w-12 h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 group-hover:scale-110 transition-transform">
@@ -1144,13 +1142,12 @@ export default function Leaves() {
         </div>
 
         {/* Approved Requests */}
-        <div 
+        <div
           onClick={() => setStatusTab('Approved')}
-          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${
-            statusTab === 'Approved' 
-              ? 'border-emerald-500/60 ring-2 ring-emerald-500/20 bg-emerald-500/[0.04]' 
+          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${statusTab === 'Approved'
+              ? 'border-emerald-500/60 ring-2 ring-emerald-500/20 bg-emerald-500/[0.04]'
               : 'border-slate-800/80 hover:border-emerald-500/40'
-          }`}
+            }`}
         >
           <div className="flex items-center justify-between">
             <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 group-hover:scale-110 transition-transform">
@@ -1167,13 +1164,12 @@ export default function Leaves() {
         </div>
 
         {/* Rejected / Cancelled */}
-        <div 
+        <div
           onClick={() => setStatusTab('Rejected')}
-          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${
-            statusTab === 'Rejected' 
-              ? 'border-rose-500/60 ring-2 ring-rose-500/20 bg-rose-500/[0.04]' 
+          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${statusTab === 'Rejected'
+              ? 'border-rose-500/60 ring-2 ring-rose-500/20 bg-rose-500/[0.04]'
               : 'border-slate-800/80 hover:border-rose-500/40'
-          }`}
+            }`}
         >
           <div className="flex items-center justify-between">
             <div className="w-12 h-12 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:scale-110 transition-transform">
@@ -1203,16 +1199,14 @@ export default function Leaves() {
             key={tab.key}
             type="button"
             onClick={() => setStatusTab(tab.key as any)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
-              statusTab === tab.key 
-                ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 shadow-[0_0_12px_rgba(6,182,212,0.15)]' 
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${statusTab === tab.key
+                ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
-            }`}
+              }`}
           >
             <span>{tab.label}</span>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
-              statusTab === tab.key ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-800 text-slate-400'
-            }`}>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${statusTab === tab.key ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-800 text-slate-400'
+              }`}>
               {tab.count}
             </span>
           </button>
@@ -1233,7 +1227,7 @@ export default function Leaves() {
               className="w-full bg-slate-900/90 border border-slate-800 text-slate-200 rounded-xl py-2.5 pl-10 pr-4 text-xs focus:outline-none focus:border-cyan-500 transition-all placeholder:text-slate-500"
             />
             {searchTerm && (
-              <button 
+              <button
                 type="button"
                 onClick={() => setSearchTerm('')}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
@@ -1294,7 +1288,7 @@ export default function Leaves() {
           </span>
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-slate-500">From</span>
-            <input 
+            <input
               type="date"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
@@ -1303,7 +1297,7 @@ export default function Leaves() {
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-slate-500">To</span>
-            <input 
+            <input
               type="date"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
@@ -1334,8 +1328,8 @@ export default function Leaves() {
             </div>
             <p className="text-base font-bold text-slate-300">No leave requests found</p>
             <p className="text-xs text-slate-500 mt-1 max-w-sm">
-              {hasActiveFilters 
-                ? 'Try adjusting your filters or search keywords to view matching records.' 
+              {hasActiveFilters
+                ? 'Try adjusting your filters or search keywords to view matching records.'
                 : 'No employee leave applications have been submitted yet.'}
             </p>
             {hasActiveFilters ? (
@@ -1366,7 +1360,7 @@ export default function Leaves() {
                 const isApproved = leave.status === 'Approved';
                 const isRejected = leave.status === 'Rejected';
                 const isCancelled = leave.status === 'Cancelled';
-                
+
                 const isOwnRecord = Boolean(
                   (leave.employeeEmail && activeEmail && leave.employeeEmail.toLowerCase() === activeEmail) ||
                   (currentEmployee?.id && leave.employeeId === currentEmployee.id) ||
@@ -1379,7 +1373,7 @@ export default function Leaves() {
                 const canDelete = isUserAdmin || (isPending && isOwnRecord);
 
                 return (
-                  <div 
+                  <div
                     key={leave.id}
                     onClick={() => setViewingLeave(leave)}
                     className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 space-y-3 shadow-md active:bg-slate-900/60 transition-colors"
@@ -1387,10 +1381,10 @@ export default function Leaves() {
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         {leave.photoUrl ? (
-                          <img 
-                            src={leave.photoUrl} 
-                            alt={leave.employeeName} 
-                            className="w-10 h-10 rounded-full object-cover border border-slate-700 shrink-0" 
+                          <img
+                            src={leave.photoUrl}
+                            alt={leave.employeeName}
+                            className="w-10 h-10 rounded-full object-cover border border-slate-700 shrink-0"
                           />
                         ) : (
                           <div className="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-500/20 to-blue-500/10 border border-cyan-500/30 flex items-center justify-center text-xs font-black text-cyan-400 shrink-0 shadow-sm">
@@ -1403,12 +1397,11 @@ export default function Leaves() {
                         </div>
                       </div>
 
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 border ${
-                        isPending ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' :
-                        isApproved ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
-                        isRejected ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' :
-                        'bg-slate-800 text-slate-400 border-slate-700'
-                      }`}>
+                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 border ${isPending ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' :
+                          isApproved ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
+                            isRejected ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' :
+                              'bg-slate-800 text-slate-400 border-slate-700'
+                        }`}>
                         {leave.status}
                       </span>
                     </div>
@@ -1508,217 +1501,214 @@ export default function Leaves() {
             {/* Desktop Table (hidden md:block) */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-800/80 bg-slate-900/60 text-[10px] uppercase tracking-wider text-slate-400 font-black">
-                  <th className="p-4 px-6">Employee</th>
-                  <th className="p-4 px-6">Department</th>
-                  <th className="p-4 px-6">Leave Type</th>
-                  <th className="p-4 px-6">Duration</th>
-                  <th className="p-4 px-6 hidden lg:table-cell">Reason</th>
-                  <th className="p-4 px-6">Status</th>
-                  <th className="p-4 px-6 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/80 text-xs text-slate-300">
-                {paginatedLeaves.map((leave) => {
-                  const isPending = leave.status === 'Pending';
-                  const isApproved = leave.status === 'Approved';
-                  const isRejected = leave.status === 'Rejected';
-                  const isCancelled = leave.status === 'Cancelled';
-                  
-                  const isOwnRecord = Boolean(
-                    (leave.employeeEmail && activeEmail && leave.employeeEmail.toLowerCase() === activeEmail) ||
-                    (currentEmployee?.id && leave.employeeId === currentEmployee.id) ||
-                    (currentEmployee?.employeeId && leave.employeeCode === currentEmployee.employeeId)
-                  );
+                <thead>
+                  <tr className="border-b border-slate-800/80 bg-slate-900/60 text-[10px] uppercase tracking-wider text-slate-400 font-black">
+                    <th className="p-4 px-6">Employee</th>
+                    <th className="p-4 px-6">Department</th>
+                    <th className="p-4 px-6">Leave Type</th>
+                    <th className="p-4 px-6">Duration</th>
+                    <th className="p-4 px-6 hidden lg:table-cell">Reason</th>
+                    <th className="p-4 px-6">Status</th>
+                    <th className="p-4 px-6 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80 text-xs text-slate-300">
+                  {paginatedLeaves.map((leave) => {
+                    const isPending = leave.status === 'Pending';
+                    const isApproved = leave.status === 'Approved';
+                    const isRejected = leave.status === 'Rejected';
+                    const isCancelled = leave.status === 'Cancelled';
 
-                  const canEdit = isPending && (isUserAdmin || isOwnRecord);
-                  const canCancel = (isPending || isApproved) && (isUserAdmin || isOwnRecord);
-                  const canReview = isPending && isUserManager;
-                  
-                  // Administrators can delete any leave request (Pending, Rejected, Cancelled, and Approved).
-                  // Non-admin employees can only delete their own Pending leave requests.
-                  const canDelete = isUserAdmin || (isPending && isOwnRecord);
+                    const isOwnRecord = Boolean(
+                      (leave.employeeEmail && activeEmail && leave.employeeEmail.toLowerCase() === activeEmail) ||
+                      (currentEmployee?.id && leave.employeeId === currentEmployee.id) ||
+                      (currentEmployee?.employeeId && leave.employeeCode === currentEmployee.employeeId)
+                    );
 
-                  return (
-                    <tr 
-                      key={leave.id} 
-                      className="hover:bg-slate-900/40 transition-colors cursor-pointer group"
-                      onClick={() => setViewingLeave(leave)}
-                    >
-                      {/* Employee Column */}
-                      <td className="p-4 px-6">
-                        <div className="flex items-center gap-3">
-                          {leave.photoUrl ? (
-                            <img 
-                              src={leave.photoUrl} 
-                              alt={leave.employeeName} 
-                              className="w-9 h-9 rounded-full object-cover border border-slate-700 shrink-0" 
-                            />
-                          ) : (
-                            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-500/20 to-blue-500/10 border border-cyan-500/30 flex items-center justify-center text-xs font-black text-cyan-400 shrink-0 shadow-sm">
-                              {leave.employeeName?.slice(0, 2).toUpperCase()}
+                    const canEdit = isPending && (isUserAdmin || isOwnRecord);
+                    const canCancel = (isPending || isApproved) && (isUserAdmin || isOwnRecord);
+                    const canReview = isPending && isUserManager;
+
+                    // Administrators can delete any leave request (Pending, Rejected, Cancelled, and Approved).
+                    // Non-admin employees can only delete their own Pending leave requests.
+                    const canDelete = isUserAdmin || (isPending && isOwnRecord);
+
+                    return (
+                      <tr
+                        key={leave.id}
+                        className="hover:bg-slate-900/40 transition-colors cursor-pointer group"
+                        onClick={() => setViewingLeave(leave)}
+                      >
+                        {/* Employee Column */}
+                        <td className="p-4 px-6">
+                          <div className="flex items-center gap-3">
+                            {leave.photoUrl ? (
+                              <img
+                                src={leave.photoUrl}
+                                alt={leave.employeeName}
+                                className="w-9 h-9 rounded-full object-cover border border-slate-700 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-cyan-500/20 to-blue-500/10 border border-cyan-500/30 flex items-center justify-center text-xs font-black text-cyan-400 shrink-0 shadow-sm">
+                                {leave.employeeName?.slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-100 text-xs truncate group-hover:text-cyan-300 transition-colors">
+                                {leave.employeeName}
+                              </p>
+                              <p className="text-[10px] text-slate-400 font-mono leading-none mt-0.5 tracking-wide">
+                                {leave.employeeCode || 'APEC-MEMBER'}
+                              </p>
                             </div>
-                          )}
-                          <div className="min-w-0">
-                            <p className="font-bold text-slate-100 text-xs truncate group-hover:text-cyan-300 transition-colors">
-                              {leave.employeeName}
-                            </p>
-                            <p className="text-[10px] text-slate-400 font-mono leading-none mt-0.5 tracking-wide">
-                              {leave.employeeCode || 'APEC-MEMBER'}
-                            </p>
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* Department Column */}
-                      <td className="p-4 px-6">
-                        <span className="text-xs text-slate-300 font-medium block">
-                          {leave.department || 'Operations'}
-                        </span>
-                        <span className="text-[10px] text-slate-500 block">
-                          {leave.designation || 'Staff'}
-                        </span>
-                      </td>
+                        {/* Department Column */}
+                        <td className="p-4 px-6">
+                          <span className="text-xs text-slate-300 font-medium block">
+                            {leave.department || 'Operations'}
+                          </span>
+                          <span className="text-[10px] text-slate-500 block">
+                            {leave.designation || 'Staff'}
+                          </span>
+                        </td>
 
-                      {/* Leave Type */}
-                      <td className="p-4 px-6">
-                        <span className="font-bold text-slate-200 bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-750 text-[11px] inline-flex items-center gap-1.5">
-                          <span className={`w-1.5 h-1.5 rounded-full ${
-                            leave.leaveType === 'Sick' || leave.leaveType === 'Medical' ? 'bg-rose-400' :
-                            leave.leaveType === 'Emergency' ? 'bg-amber-400' :
-                            leave.leaveType === 'Annual' || leave.leaveType === 'Vacation' ? 'bg-cyan-400' :
-                            'bg-emerald-400'
-                          }`} />
-                          {leave.leaveType}
-                        </span>
-                      </td>
+                        {/* Leave Type */}
+                        <td className="p-4 px-6">
+                          <span className="font-bold text-slate-200 bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-750 text-[11px] inline-flex items-center gap-1.5">
+                            <span className={`w-1.5 h-1.5 rounded-full ${leave.leaveType === 'Sick' || leave.leaveType === 'Medical' ? 'bg-rose-400' :
+                                leave.leaveType === 'Emergency' ? 'bg-amber-400' :
+                                  leave.leaveType === 'Annual' || leave.leaveType === 'Vacation' ? 'bg-cyan-400' :
+                                    'bg-emerald-400'
+                              }`} />
+                            {leave.leaveType}
+                          </span>
+                        </td>
 
-                      {/* Duration */}
-                      <td className="p-4 px-6 font-medium text-xs">
-                        <div className="font-mono text-slate-200">
-                          {formatDateRange(leave.startDate, leave.endDate)}
-                        </div>
-                        <div className="text-[10px] font-bold text-cyan-400 mt-0.5">
-                          {leave.durationDays} Day{leave.durationDays === 1 ? '' : 's'}
-                        </div>
-                      </td>
+                        {/* Duration */}
+                        <td className="p-4 px-6 font-medium text-xs">
+                          <div className="font-mono text-slate-200">
+                            {formatDateRange(leave.startDate, leave.endDate)}
+                          </div>
+                          <div className="text-[10px] font-bold text-cyan-400 mt-0.5">
+                            {leave.durationDays} Day{leave.durationDays === 1 ? '' : 's'}
+                          </div>
+                        </td>
 
-                      {/* Reason */}
-                      <td className="p-4 px-6 hidden lg:table-cell text-xs max-w-xs truncate text-slate-400" title={leave.reason}>
-                        {leave.reason}
-                        {leave.attachmentUrl && (
-                          <Paperclip className="w-3.5 h-3.5 text-cyan-400 inline ml-1.5" />
-                        )}
-                      </td>
+                        {/* Reason */}
+                        <td className="p-4 px-6 hidden lg:table-cell text-xs max-w-xs truncate text-slate-400" title={leave.reason}>
+                          {leave.reason}
+                          {leave.attachmentUrl && (
+                            <Paperclip className="w-3.5 h-3.5 text-cyan-400 inline ml-1.5" />
+                          )}
+                        </td>
 
-                      {/* Status Badge */}
-                      <td className="p-4 px-6">
-                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
-                          leave.status === 'Approved' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' :
-                          leave.status === 'Rejected' ? 'bg-rose-500/10 text-rose-400 border-rose-500/30' :
-                          leave.status === 'Cancelled' ? 'bg-slate-500/10 text-slate-400 border-slate-600/30' :
-                          'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                        }`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${
-                            leave.status === 'Approved' ? 'bg-emerald-400' :
-                            leave.status === 'Rejected' ? 'bg-rose-400' :
-                            leave.status === 'Cancelled' ? 'bg-slate-400' :
-                            'bg-amber-400 animate-pulse'
-                          }`} />
-                          {leave.status}
-                        </span>
-                      </td>
+                        {/* Status Badge */}
+                        <td className="p-4 px-6">
+                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${leave.status === 'Approved' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' :
+                              leave.status === 'Rejected' ? 'bg-rose-500/10 text-rose-400 border-rose-500/30' :
+                                leave.status === 'Cancelled' ? 'bg-slate-500/10 text-slate-400 border-slate-600/30' :
+                                  'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                            }`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${leave.status === 'Approved' ? 'bg-emerald-400' :
+                                leave.status === 'Rejected' ? 'bg-rose-400' :
+                                  leave.status === 'Cancelled' ? 'bg-slate-400' :
+                                    'bg-amber-400 animate-pulse'
+                              }`} />
+                            {leave.status}
+                          </span>
+                        </td>
 
-                      {/* Action Menu */}
-                      <td className="p-4 px-6 text-center" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-center gap-1.5">
-                          {/* View Action */}
-                          <button
-                            type="button"
-                            onClick={() => setViewingLeave(leave)}
-                            title="View Leave Details"
-                            className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-cyan-400 transition-colors cursor-pointer border border-slate-700/60"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
+                        {/* Action Menu */}
+                        <td className="p-4 px-6 text-center" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-center gap-1.5">
+                            {/* View Action */}
+                            <button
+                              type="button"
+                              onClick={() => setViewingLeave(leave)}
+                              title="View Leave Details"
+                              className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-cyan-400 transition-colors cursor-pointer border border-slate-700/60"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
 
-                          {/* Approval Actions for Pending */}
-                          {canReview && (
-                            <>
+                            {/* Approval Actions for Pending */}
+                            {canReview && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setApprovingLeave(leave)}
+                                  title="Approve Request"
+                                  className="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500 hover:text-slate-950 transition-all cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRejectingLeave(leave);
+                                    setRejectionReasonInput('');
+                                  }}
+                                  title="Reject Request"
+                                  className="p-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-500 hover:text-white transition-all cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+
+                            {/* Edit Action */}
+                            {canEdit && (
                               <button
                                 type="button"
-                                onClick={() => setApprovingLeave(leave)}
-                                title="Approve Request"
-                                className="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500 hover:text-slate-950 transition-all cursor-pointer"
+                                onClick={() => openEditModal(leave)}
+                                title="Edit Leave"
+                                className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-amber-400 transition-colors cursor-pointer border border-slate-700/60"
                               >
-                                <Check className="w-3.5 h-3.5" />
+                                <SquarePen className="w-3.5 h-3.5" />
                               </button>
+                            )}
+
+                            {/* Cancel Action */}
+                            {canCancel && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setRejectingLeave(leave);
-                                  setRejectionReasonInput('');
+                                  setCancellingLeave(leave);
+                                  setCancellationReasonInput('');
                                 }}
-                                title="Reject Request"
-                                className="p-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-500 hover:text-white transition-all cursor-pointer"
+                                title="Cancel Leave"
+                                className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-amber-500/20 text-slate-400 hover:text-amber-400 transition-colors cursor-pointer border border-slate-700/60"
                               >
-                                <X className="w-3.5 h-3.5" />
+                                <Ban className="w-3.5 h-3.5" />
                               </button>
-                            </>
-                          )}
+                            )}
 
-                          {/* Edit Action */}
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(leave)}
-                              title="Edit Leave"
-                              className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-amber-400 transition-colors cursor-pointer border border-slate-700/60"
-                            >
-                              <SquarePen className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {/* Cancel Action */}
-                          {canCancel && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCancellingLeave(leave);
-                                setCancellationReasonInput('');
-                              }}
-                              title="Cancel Leave"
-                              className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-amber-500/20 text-slate-400 hover:text-amber-400 transition-colors cursor-pointer border border-slate-700/60"
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {/* Delete Action (Admin on all records; Staff on own pending) */}
-                          {canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDeletingLeave(leave);
-                                setDeletionReasonInput('');
-                              }}
-                              title="Delete Leave Request"
-                              className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-600/30 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer border border-slate-700/60"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
+                            {/* Delete Action (Admin on all records; Staff on own pending) */}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeletingLeave(leave);
+                                  setDeletionReasonInput('');
+                                }}
+                                title="Delete Leave Request"
+                                className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-600/30 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer border border-slate-700/60"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
 
         {/* ── PAGINATION BAR ── */}
         {filteredLeaves.length > 0 && totalPages > 1 && (
@@ -1755,7 +1745,7 @@ export default function Leaves() {
       <AnimatePresence>
         {isAddModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -1832,11 +1822,10 @@ export default function Leaves() {
                         key={t.value}
                         type="button"
                         onClick={() => setCreateLeaveType(t.value)}
-                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                          createLeaveType === t.value 
-                            ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 shadow-sm' 
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${createLeaveType === t.value
+                            ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 shadow-sm'
                             : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
+                          }`}
                       >
                         <p className="text-xs font-bold">{t.label}</p>
                         <p className="text-[10px] text-slate-500 truncate">{t.desc}</p>
@@ -1849,7 +1838,7 @@ export default function Leaves() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Start Date</label>
-                    <input 
+                    <input
                       type="date"
                       value={createStartDate}
                       onChange={(e) => setCreateStartDate(e.target.value)}
@@ -1859,7 +1848,7 @@ export default function Leaves() {
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">End Date</label>
-                    <input 
+                    <input
                       type="date"
                       value={createEndDate}
                       onChange={(e) => setCreateEndDate(e.target.value)}
@@ -1885,7 +1874,7 @@ export default function Leaves() {
                 {/* Reason Textarea */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Reason for Leave *</label>
-                  <textarea 
+                  <textarea
                     value={createReason}
                     onChange={(e) => setCreateReason(e.target.value)}
                     placeholder="Provide justification and specific context for this absence request..."
@@ -1925,7 +1914,7 @@ export default function Leaves() {
                         <Paperclip className="w-6 h-6 text-slate-500 hover:text-cyan-400 transition-colors" />
                         <span className="text-xs text-slate-300 font-semibold">Click to upload medical certificate or document</span>
                         <span className="text-[10px] text-slate-500">Supports PDF, JPEG, PNG</span>
-                        <input 
+                        <input
                           type="file"
                           accept="image/*,.pdf,.doc,.docx"
                           className="hidden"
@@ -1983,7 +1972,7 @@ export default function Leaves() {
       <AnimatePresence>
         {viewingLeave && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -2000,10 +1989,10 @@ export default function Leaves() {
               <div className="flex items-center justify-between pb-4 border-b border-slate-800">
                 <div className="flex items-center gap-3">
                   {viewingLeave.photoUrl ? (
-                    <img 
-                      src={viewingLeave.photoUrl} 
-                      alt={viewingLeave.employeeName} 
-                      className="w-12 h-12 rounded-full object-cover border border-slate-700" 
+                    <img
+                      src={viewingLeave.photoUrl}
+                      alt={viewingLeave.employeeName}
+                      className="w-12 h-12 rounded-full object-cover border border-slate-700"
                     />
                   ) : (
                     <div className="w-12 h-12 rounded-full bg-gradient-to-br from-cyan-500/20 to-blue-500/10 border border-cyan-500/30 flex items-center justify-center text-sm font-black text-cyan-400">
@@ -2024,12 +2013,11 @@ export default function Leaves() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
-                    viewingLeave.status === 'Approved' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' :
-                    viewingLeave.status === 'Rejected' ? 'bg-rose-500/10 text-rose-400 border-rose-500/30' :
-                    viewingLeave.status === 'Cancelled' ? 'bg-slate-500/10 text-slate-400 border-slate-600/30' :
-                    'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                  }`}>
+                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${viewingLeave.status === 'Approved' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' :
+                      viewingLeave.status === 'Rejected' ? 'bg-rose-500/10 text-rose-400 border-rose-500/30' :
+                        viewingLeave.status === 'Cancelled' ? 'bg-slate-500/10 text-slate-400 border-slate-600/30' :
+                          'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                    }`}>
                     {viewingLeave.status}
                   </span>
                   <button
@@ -2226,20 +2214,20 @@ export default function Leaves() {
                   (currentEmployee?.id && viewingLeave.employeeId === currentEmployee.id) ||
                   (currentEmployee?.employeeId && viewingLeave.employeeCode === currentEmployee.employeeId)
                 ))) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDeletingLeave(viewingLeave);
-                      setDeletionReasonInput('');
-                      setViewingLeave(null);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-slate-850 hover:bg-rose-600/30 text-slate-400 hover:text-rose-400 text-xs font-bold transition-all cursor-pointer border border-slate-750 flex items-center gap-1.5"
-                    title="Delete Leave Request"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete Request</span>
-                  </button>
-                )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeletingLeave(viewingLeave);
+                        setDeletionReasonInput('');
+                        setViewingLeave(null);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-slate-850 hover:bg-rose-600/30 text-slate-400 hover:text-rose-400 text-xs font-bold transition-all cursor-pointer border border-slate-750 flex items-center gap-1.5"
+                      title="Delete Leave Request"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Request</span>
+                    </button>
+                  )}
               </div>
             </motion.div>
           </div>
@@ -2250,7 +2238,7 @@ export default function Leaves() {
       <AnimatePresence>
         {editingLeave && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -2301,7 +2289,7 @@ export default function Leaves() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Start Date</label>
-                    <input 
+                    <input
                       type="date"
                       value={editStartDate}
                       onChange={(e) => setEditStartDate(e.target.value)}
@@ -2311,7 +2299,7 @@ export default function Leaves() {
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">End Date</label>
-                    <input 
+                    <input
                       type="date"
                       value={editEndDate}
                       onChange={(e) => setEditEndDate(e.target.value)}
@@ -2334,7 +2322,7 @@ export default function Leaves() {
                 {/* Reason */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Reason *</label>
-                  <textarea 
+                  <textarea
                     value={editReason}
                     onChange={(e) => setEditReason(e.target.value)}
                     required
@@ -2377,7 +2365,7 @@ export default function Leaves() {
       <AnimatePresence>
         {approvingLeave && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -2426,7 +2414,7 @@ export default function Leaves() {
       <AnimatePresence>
         {rejectingLeave && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -2451,7 +2439,7 @@ export default function Leaves() {
 
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Rejection Reason *</label>
-                <textarea 
+                <textarea
                   value={rejectionReasonInput}
                   onChange={(e) => setRejectionReasonInput(e.target.value)}
                   placeholder="State the reason for rejection (e.g., Critical project deadline, staffing shortage)..."
@@ -2487,7 +2475,7 @@ export default function Leaves() {
       <AnimatePresence>
         {cancellingLeave && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -2512,7 +2500,7 @@ export default function Leaves() {
 
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Cancellation Reason *</label>
-                <textarea 
+                <textarea
                   value={cancellationReasonInput}
                   onChange={(e) => setCancellationReasonInput(e.target.value)}
                   placeholder="Provide context for why this leave is being withdrawn/cancelled..."
@@ -2548,7 +2536,7 @@ export default function Leaves() {
       <AnimatePresence>
         {deletingLeave && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -2587,12 +2575,11 @@ export default function Leaves() {
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-slate-400">Current Status:</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                    deletingLeave.status === 'Approved' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' :
-                    deletingLeave.status === 'Rejected' ? 'bg-rose-500/10 text-rose-400 border-rose-500/30' :
-                    deletingLeave.status === 'Cancelled' ? 'bg-slate-500/10 text-slate-400 border-slate-600/30' :
-                    'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                  }`}>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${deletingLeave.status === 'Approved' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' :
+                      deletingLeave.status === 'Rejected' ? 'bg-rose-500/10 text-rose-400 border-rose-500/30' :
+                        deletingLeave.status === 'Cancelled' ? 'bg-slate-500/10 text-slate-400 border-slate-600/30' :
+                          'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                    }`}>
                     {deletingLeave.status}
                   </span>
                 </div>
@@ -2611,7 +2598,7 @@ export default function Leaves() {
               {/* Deletion Reason (Optional for Admin audit) */}
               <div className="space-y-1 text-left">
                 <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Deletion Reason / Audit Note (Optional)</label>
-                <input 
+                <input
                   type="text"
                   value={deletionReasonInput}
                   onChange={(e) => setDeletionReasonInput(e.target.value)}
@@ -2659,11 +2646,10 @@ export default function Leaves() {
             initial={{ opacity: 0, y: 40, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 40, scale: 0.9 }}
-            className={`fixed bottom-6 right-6 z-50 p-4 rounded-2xl shadow-2xl flex items-center gap-3 backdrop-blur-md border max-w-sm ${
-              toast.type === 'success' 
-                ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-300' 
+            className={`fixed top-4 left-4 right-4 sm:top-auto sm:left-auto sm:bottom-6 sm:right-6 sm:max-w-sm z-50 p-4 rounded-2xl shadow-2xl flex items-center gap-3 backdrop-blur-md border ${toast.type === 'success'
+                ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-300'
                 : 'bg-rose-950/90 border-rose-500/40 text-rose-300'
-            }`}
+              }`}
           >
             {toast.type === 'success' ? (
               <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />

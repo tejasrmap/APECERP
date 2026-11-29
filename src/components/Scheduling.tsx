@@ -715,8 +715,61 @@ export default function Scheduling() {
 
   if (loading) {
     return (
-      <div className="absolute inset-0 flex items-center justify-center bg-[#070a13]/50 backdrop-blur-sm z-30">
-        <Loader2 className="w-10 h-10 animate-spin text-cyan-400" />
+      <div className="space-y-6 pb-10 select-none animate-pulse">
+        {/* Header Panel Skeleton */}
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 p-4 lg:p-6 rounded-2xl glass-card border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.3)]">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <CalendarIcon className="w-5 h-5 text-cyan-400 animate-spin" />
+              <h3 className="text-xl font-bold text-slate-100 flex items-center gap-2">
+                Loading Schedule
+              </h3>
+            </div>
+            <p className="text-xs text-slate-400">
+              Preparing technician assignments, working hours, and dispatch schedules...
+            </p>
+          </div>
+          <div className="h-9 w-36 rounded-xl bg-slate-800/60 border border-slate-700/50" />
+        </div>
+
+        {/* Daily Planner Control Card Skeleton */}
+        <div className="p-5 lg:p-6 rounded-2xl glass-card border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.3)] space-y-6">
+          {/* Date Navigation & Summary Toolbar */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-900 pb-5">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div className="w-8 h-8 rounded-xl bg-slate-800/60" />
+              <div className="w-14 h-8 rounded-xl bg-slate-800/60" />
+              <div className="w-8 h-8 rounded-xl bg-slate-800/60" />
+              <div className="w-40 h-5 rounded-lg bg-slate-800/50 ml-2" />
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="w-28 h-8 rounded-xl bg-slate-800/60" />
+              <div className="w-36 h-8 rounded-xl bg-slate-800/60" />
+              <div className="w-32 h-10 rounded-xl bg-slate-800/60" />
+            </div>
+          </div>
+
+          {/* Skeletons of Technician rows */}
+          <div className="space-y-3">
+            {[1, 2, 3, 4].map((i) => (
+              <div 
+                key={i} 
+                className="flex flex-col sm:flex-row gap-3 sm:gap-4 sm:items-center p-3 rounded-2xl border border-slate-900 bg-slate-950/20"
+              >
+                <div className="w-full sm:w-[200px] flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-full bg-slate-800/80 shrink-0" />
+                  <div className="space-y-1.5 flex-1 min-w-0">
+                    <div className="w-24 h-3.5 bg-slate-800/80 rounded" />
+                    <div className="w-16 h-2.5 bg-slate-800/50 rounded" />
+                  </div>
+                </div>
+                <div className="flex-1 h-9 rounded-xl bg-slate-900/60 border border-slate-800/40 flex items-center px-4">
+                  <div className="w-28 h-4 rounded bg-cyan-500/20" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }

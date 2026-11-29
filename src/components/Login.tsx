@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Phone, Mail, ArrowRight, CheckCircle2, Loader2, Shield, Lock, KeyRound, X, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import SecureSessionLoader from './SecureSessionLoader';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -91,22 +92,7 @@ export default function Login() {
 
   if (status === 'INITIALIZING') {
     return (
-      <div className="min-h-[100dvh] w-full bg-[#05070c] flex flex-col items-center justify-center gap-4">
-        <div className="w-16 h-16 rounded-full bg-slate-900 border border-slate-700/80 flex items-center justify-center shadow-lg p-1">
-          <img 
-            src="/logo.jpeg" 
-            alt="APEC Logo" 
-            width="64"
-            height="64"
-            className="w-full h-full object-contain" 
-            onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/logo.png'; }} 
-          />
-        </div>
-        <div className="flex items-center gap-2.5 text-cyan-400 text-sm font-semibold tracking-wide">
-          <Loader2 className="w-5 h-5 animate-spin" />
-          Restoring secure session...
-        </div>
-      </div>
+      <SecureSessionLoader subTitle="Restoring your authenticated session and workspace..." />
     );
   }
 
