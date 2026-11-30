@@ -1,10 +1,18 @@
 package com.apecpowersolutions.erp;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.location.LocationManager;
+import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.Log;
+import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -67,6 +75,98 @@ public class NativeTrackingPlugin extends Plugin {
         } catch (Exception e) {
             Log.e(TAG, "Failed to stop LocationService", e);
             call.reject("Failed to stop location tracking: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getTrackingIntegrityStatus(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+            
+            boolean gpsEnabled = false;
+            boolean networkLocationEnabled = false;
+            if (lm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    gpsEnabled = lm.isLocationEnabled();
+                } else {
+                    gpsEnabled = lm.isProviderEnabled(LocationManager.GPS_PROVIDER);
+                }
+                networkLocationEnabled = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            }
+
+            // Permissions
+            boolean fineLocation = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            boolean coarseLocation = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            boolean bgLocation = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                bgLocation = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            }
+
+            String permStatus = "REVOKED";
+            if (fineLocation && bgLocation) {
+                permStatus = "BACKGROUND";
+            } else if (fineLocation) {
+                permStatus = "FINE";
+            } else if (coarseLocation) {
+                permStatus = "COARSE";
+            }
+
+            // SharedPreferences check
+            SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+            String empId = prefs.getString("employeeId", null);
+            boolean isTrackingActive = empId != null;
+            long lastLocationTime = prefs.getLong("last_bg_update_time", 0);
+            long lastHeartbeatTime = prefs.getLong("last_heartbeat_time", 0);
+
+            // Battery
+            int batteryLevel = -1;
+            BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
+            if (bm != null) {
+                batteryLevel = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("gpsEnabled", gpsEnabled);
+            ret.put("networkLocationEnabled", networkLocationEnabled);
+            ret.put("permissionStatus", permStatus);
+            ret.put("isTrackingActive", isTrackingActive);
+            ret.put("batteryLevel", batteryLevel);
+            ret.put("lastLocationTime", lastLocationTime);
+            ret.put("lastHeartbeatTime", lastHeartbeatTime);
+
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.e(TAG, "Error checking tracking integrity status", e);
+            call.reject("Error retrieving tracking integrity status: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void openLocationSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve();
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to open location settings", e);
+            call.reject("Failed to open location settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            Uri uri = Uri.fromParts("package", getContext().getPackageName(), null);
+            intent.setData(uri);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve();
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to open app settings", e);
+            call.reject("Failed to open app settings: " + e.getMessage());
         }
     }
 }

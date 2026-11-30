@@ -1,23 +1,33 @@
 package com.apecpowersolutions.erp;
 
+import android.Manifest;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.Looper;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 import com.google.android.gms.location.FusedLocationProviderClient;
 import com.google.android.gms.location.LocationCallback;
 import com.google.android.gms.location.LocationRequest;
@@ -46,14 +56,28 @@ public class LocationService extends Service {
     private static final long ALARM_INTERVAL_MS = 90_000L;
     public static final String ACTION_RESTART = "com.apecpowersolutions.erp.APEC_RESTART_SERVICE";
 
+    // Tracking Heartbeat Interval: every 60 seconds
+    private static final long HEARTBEAT_INTERVAL_MS = 60_000L;
+
     private FusedLocationProviderClient fusedLocationClient;
     private LocationCallback locationCallback;
     private HandlerThread serviceHandlerThread;
     private android.os.PowerManager.WakeLock wakeLock;
     private LocationManager androidLocationManager;
     private LocationListener androidLocationListener;
-    private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private BroadcastReceiver gpsStateReceiver;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Handler heartbeatHandler = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService networkExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private final Runnable heartbeatRunnable = new Runnable() {
+        @Override
+        public void run() {
+            sendHeartbeatToFirestore();
+            heartbeatHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS);
+        }
+    };
 
     @Override
     public void onCreate() {
@@ -73,9 +97,15 @@ public class LocationService extends Service {
             @Override
             public void onStatusChanged(String provider, int status, android.os.Bundle extras) {}
             @Override
-            public void onProviderEnabled(String provider) {}
+            public void onProviderEnabled(String provider) {
+                Log.d(TAG, "Location provider enabled: " + provider);
+                checkGpsStateAndReport();
+            }
             @Override
-            public void onProviderDisabled(String provider) {}
+            public void onProviderDisabled(String provider) {
+                Log.d(TAG, "Location provider disabled: " + provider);
+                checkGpsStateAndReport();
+            }
         };
 
         // Start a dedicated background thread for location callbacks
@@ -95,6 +125,18 @@ public class LocationService extends Service {
             }
         };
 
+        // Register BroadcastReceiver for GPS toggling in Android Settings
+        gpsStateReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (LocationManager.PROVIDERS_CHANGED_ACTION.equals(intent.getAction())) {
+                    Log.d(TAG, "PROVIDERS_CHANGED_ACTION broadcast received");
+                    checkGpsStateAndReport();
+                }
+            }
+        };
+        registerReceiver(gpsStateReceiver, new IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION));
+
         // Acquire PARTIAL_WAKE_LOCK so CPU stays awake when screen is off
         android.os.PowerManager powerManager = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
         if (powerManager != null) {
@@ -107,7 +149,6 @@ public class LocationService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // Enforce active session check: retrieve employeeId from SharedPreferences
         SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
         String empId = prefs.getString("employeeId", null);
         if (empId == null) {
@@ -122,29 +163,28 @@ public class LocationService extends Service {
                 .setContentTitle("APEC Shift Tracking Active")
                 .setContentText("Recording location for on-duty field operations.")
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setOngoing(true)       // Cannot be dismissed by user during active shift
+                .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setOnlyAlertOnce(true)
                 .build();
 
-        // Android 14+ requires runtime location permissions before startForeground with location type
-        boolean hasFineLocation = androidx.core.content.ContextCompat.checkSelfPermission(
-            this, android.Manifest.permission.ACCESS_FINE_LOCATION
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED;
-        boolean hasCoarseLocation = androidx.core.content.ContextCompat.checkSelfPermission(
-            this, android.Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        boolean hasFineLocation = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarseLocation = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED;
 
         if (!hasFineLocation && !hasCoarseLocation) {
             Log.e(TAG, "Location permissions missing. Stopping LocationService.");
+            recordInterruptionToFirestore("PERMISSION_REVOKED", "CRITICAL");
             cancelRestartAlarm();
             stopSelf();
             return START_NOT_STICKY;
         }
 
         try {
-            // Android 10 (Q)+ requires specifying foreground service type
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
             } else {
@@ -162,24 +202,65 @@ public class LocationService extends Service {
             Log.d(TAG, "WakeLock acquired.");
         }
 
-        // Schedule AlarmManager heartbeat to restart service if killed
+        // Schedule AlarmManager restart heartbeat
         scheduleRestartAlarm();
 
-        // Immediately fetch last known location to populate admin portal
+        // Immediately fetch last known location
         requestImmediateLocation();
+
+        // Check current GPS state on start
+        checkGpsStateAndReport();
 
         // Begin FusedLocation periodic updates
         startLocationUpdates();
 
-        // START_STICKY: system will restart service with null intent if killed
+        // Start independent tracking heartbeat timer (first tick at 5s, then every 60s)
+        heartbeatHandler.removeCallbacks(heartbeatRunnable);
+        heartbeatHandler.postDelayed(heartbeatRunnable, 5000L);
+
         return START_STICKY;
     }
 
-    /**
-     * Schedule a recurring AlarmManager alarm that fires every 90 seconds.
-     * If the service is alive, ServiceRestartReceiver will see it's running and skip.
-     * If the service was killed, ServiceRestartReceiver will restart it.
-     */
+    private void checkGpsStateAndReport() {
+        boolean isGpsEnabled = false;
+        if (androidLocationManager != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                isGpsEnabled = androidLocationManager.isLocationEnabled();
+            } else {
+                isGpsEnabled = androidLocationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+            }
+        }
+
+        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        boolean wasGpsDisabled = prefs.getBoolean("is_gps_disabled_reported", false);
+
+        if (!isGpsEnabled && !wasGpsDisabled) {
+            // GPS was just disabled!
+            Log.w(TAG, "CRITICAL: Location Services disabled during active shift!");
+            prefs.edit()
+                .putBoolean("is_gps_disabled_reported", true)
+                .putLong("gps_disabled_start_time", System.currentTimeMillis())
+                .apply();
+
+            updateNotification("⚠️ Location Services Disabled. Please enable GPS to resume tracking.");
+            recordInterruptionToFirestore("GPS_DISABLED", "CRITICAL");
+        } else if (isGpsEnabled && wasGpsDisabled) {
+            // GPS was restored!
+            Log.i(TAG, "Location Services restored. Resuming active tracking.");
+            long startTime = prefs.getLong("gps_disabled_start_time", System.currentTimeMillis());
+            long duration = Math.max(0, System.currentTimeMillis() - startTime);
+
+            prefs.edit()
+                .putBoolean("is_gps_disabled_reported", false)
+                .remove("gps_disabled_start_time")
+                .apply();
+
+            updateNotification("APEC Shift Tracking Active");
+            closeInterruptionInFirestore("GPS_DISABLED", duration);
+            startLocationUpdates();
+        }
+    }
+
     private void scheduleRestartAlarm() {
         AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return;
@@ -197,7 +278,6 @@ public class LocationService extends Service {
         long triggerAt = System.currentTimeMillis() + ALARM_INTERVAL_MS;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            // setAndAllowWhileIdle is inexact and does NOT require SCHEDULE_EXACT_ALARM permission, but still fires in Doze
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
         } else {
             alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
@@ -206,14 +286,10 @@ public class LocationService extends Service {
         Log.d(TAG, "Restart alarm scheduled in " + (ALARM_INTERVAL_MS / 1000) + "s.");
     }
 
-    /**
-     * Cancel any scheduled restart alarms from AlarmManager to prevent the service from starting up again.
-     */
     private void cancelRestartAlarm() {
         AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return;
 
-        // Cancel the 90-second watchdog alarm
         Intent restartIntent = new Intent(this, ServiceRestartReceiver.class);
         restartIntent.setAction(ACTION_RESTART);
         restartIntent.setPackage(getPackageName());
@@ -225,7 +301,6 @@ public class LocationService extends Service {
         alarmManager.cancel(pendingIntent);
         pendingIntent.cancel();
 
-        // Cancel the 2-second task removal watchdog alarm
         Intent taskRemovedIntent = new Intent(getApplicationContext(), ServiceRestartReceiver.class);
         taskRemovedIntent.setAction(ACTION_RESTART);
         taskRemovedIntent.setPackage(getPackageName());
@@ -263,11 +338,10 @@ public class LocationService extends Service {
 
     private void startLocationUpdates() {
         try {
-            // Request location every 60 seconds, accept updates as fast as every 30s
             LocationRequest locationRequest = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 60_000L)
                     .setMinUpdateIntervalMillis(30_000L)
-                    .setMinUpdateDistanceMeters(0) // Track even when stationary
-                    .setMaxUpdateDelayMillis(90_000L) // Max batching delay
+                    .setMinUpdateDistanceMeters(0)
+                    .setMaxUpdateDelayMillis(90_000L)
                     .build();
 
             fusedLocationClient.requestLocationUpdates(locationRequest, locationCallback, serviceHandlerThread.getLooper());
@@ -276,7 +350,6 @@ public class LocationService extends Service {
             Log.e(TAG, "Location permission missing for FusedLocation", e);
         }
 
-        // Start standard Android LocationManager updates as a robust parallel fallback (bypasses Google Play Services sleep/throttling)
         if (androidLocationManager != null) {
             try {
                 if (androidLocationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
@@ -311,9 +384,7 @@ public class LocationService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // Called when user swipes app from recents. Schedule alarm-based service restart watchdog.
         Log.d(TAG, "Task removed - scheduling alarm-based service restart watchdog.");
-        
         Intent restartIntent = new Intent(getApplicationContext(), ServiceRestartReceiver.class);
         restartIntent.setAction(ACTION_RESTART);
         restartIntent.setPackage(getPackageName());
@@ -328,7 +399,6 @@ public class LocationService extends Service {
 
         AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
         if (alarmManager != null) {
-            // Restart after 2 seconds
             alarmManager.set(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 2000, pendingIntent);
         }
         super.onTaskRemoved(rootIntent);
@@ -337,6 +407,13 @@ public class LocationService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        heartbeatHandler.removeCallbacks(heartbeatRunnable);
+
+        if (gpsStateReceiver != null) {
+            try {
+                unregisterReceiver(gpsStateReceiver);
+            } catch (Exception ignored) {}
+        }
         if (fusedLocationClient != null && locationCallback != null) {
             fusedLocationClient.removeLocationUpdates(locationCallback);
         }
@@ -356,7 +433,6 @@ public class LocationService extends Service {
             networkExecutor.shutdownNow();
         } catch (Exception ignored) {}
 
-        // Cancel notification
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager != null) {
             manager.cancel(NOTIFICATION_ID);
@@ -365,11 +441,9 @@ public class LocationService extends Service {
         SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
         String empId = prefs.getString("employeeId", null);
         if (empId != null) {
-            // Schedule restart so service comes back after unexpected onDestroy
             scheduleRestartAlarm();
             Log.d(TAG, "LocationService destroyed unexpectedly - restart alarm rescheduled.");
         } else {
-            // Cancel any pending alarms
             cancelRestartAlarm();
             Log.d(TAG, "LocationService destroyed intentionally - all alarms cancelled.");
         }
@@ -433,8 +507,24 @@ public class LocationService extends Service {
         final double longitude = location.getLongitude();
         final float accuracy = location.getAccuracy();
 
+        boolean mock = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            mock = location.isMock();
+        } else {
+            mock = location.isFromMockProvider();
+        }
+        final boolean isMock = mock;
+
+        // Cache last valid location in SharedPreferences for diagnostics and interruption events
+        prefs.edit()
+            .putString("last_valid_lat", String.valueOf(latitude))
+            .putString("last_valid_lng", String.valueOf(longitude))
+            .putFloat("last_valid_accuracy", accuracy)
+            .putLong("last_valid_loc_time", System.currentTimeMillis())
+            .putBoolean("last_valid_is_mock", isMock)
+            .apply();
+
         if (!bypassThrottle) {
-            // Throttle: only send if at least 50 seconds have passed since last update
             long now = System.currentTimeMillis();
             long lastUpdate = prefs.getLong("last_bg_update_time", 0);
             if (now - lastUpdate < 50_000L) {
@@ -482,6 +572,7 @@ public class LocationService extends Service {
                     locFields.put("longitude", new org.json.JSONObject().put("doubleValue", longitude));
                     locFields.put("accuracy", new org.json.JSONObject().put("doubleValue", accuracy));
                     locFields.put("address", new org.json.JSONObject().put("stringValue", "Background Telemetry (Foreground Service)"));
+                    locFields.put("isMock", new org.json.JSONObject().put("booleanValue", isMock));
 
                     org.json.JSONObject locationMap = new org.json.JSONObject();
                     locationMap.put("mapValue", new org.json.JSONObject().put("fields", locFields));
@@ -505,32 +596,344 @@ public class LocationService extends Service {
                         final String formattedTime = timeFormat.format(new Date());
                         updateNotification("Last update sent: " + formattedTime);
 
-                        // Sync any queued offline locations
                         sendOfflineQueue(projectId, apiKey, refreshToken, empId, empName, empEmail);
                     } else {
-                        String error = "";
-                        try {
-                            InputStream es = conn.getErrorStream();
-                            if (es != null) error = readStream(es);
-                        } catch (Exception ignored) {}
-                        Log.e(TAG, "Telemetry write failed: HTTP " + respCode + " - " + error);
-
-                        // Queue this location offline
+                        Log.e(TAG, "Telemetry write failed: HTTP " + respCode);
                         queueOfflineLocation(latitude, longitude, accuracy);
-
-                        SimpleDateFormat timeFormat = new SimpleDateFormat("hh:mm:ss a", Locale.getDefault());
-                        final String formattedTime = timeFormat.format(new Date());
-                        updateNotification("Reconnecting... (Last recorded: " + formattedTime + ")");
                     }
                 } catch (final Exception e) {
                     Log.e(TAG, "Telemetry network error", e);
-
-                    // Queue this location offline
                     queueOfflineLocation(latitude, longitude, accuracy);
+                }
+            }
+        });
+    }
 
-                    SimpleDateFormat timeFormat = new SimpleDateFormat("hh:mm:ss a", Locale.getDefault());
-                    final String formattedTime = timeFormat.format(new Date());
-                    updateNotification("Offline mode. Queued at: " + formattedTime);
+    /**
+     * Send tracking heartbeat independently of GPS coordinate fixes
+     */
+    private void sendHeartbeatToFirestore() {
+        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        final String empId = prefs.getString("employeeId", null);
+        final String empName = prefs.getString("userName", null);
+        final String empEmail = prefs.getString("userEmail", null);
+        final String apiKey = prefs.getString("apiKey", null);
+        final String refreshToken = prefs.getString("refreshToken", null);
+        final String projectId = prefs.getString("projectId", null);
+
+        if (empId == null || projectId == null) return;
+
+        boolean isGpsEnabled = false;
+        boolean isNetworkLocEnabled = false;
+        if (androidLocationManager != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                isGpsEnabled = androidLocationManager.isLocationEnabled();
+            } else {
+                isGpsEnabled = androidLocationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+            }
+            isNetworkLocEnabled = androidLocationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+        }
+
+        boolean finePerm = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean bgPerm = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            bgPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        String permStatus = "REVOKED";
+        if (finePerm && bgPerm) permStatus = "BACKGROUND";
+        else if (finePerm) permStatus = "FINE";
+        else if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) permStatus = "COARSE";
+
+        // Battery level
+        int battery = -1;
+        BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+        if (bm != null) {
+            battery = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        }
+
+        // Network status
+        boolean online = false;
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm != null) {
+            NetworkInfo activeNetwork = cm.getActiveNetworkInfo();
+            online = activeNetwork != null && activeNetwork.isConnectedOrConnecting();
+        }
+
+        final boolean fGpsEnabled = isGpsEnabled;
+        final boolean fNetLocEnabled = isNetworkLocEnabled;
+        final String fPermStatus = permStatus;
+        final int fBattery = battery;
+        final boolean fOnline = online;
+
+        // Determine classified tracking status
+        String trackingStatus = "ACTIVE";
+        if (!fOnline) {
+            trackingStatus = "DEVICE_OFFLINE";
+        } else if ("REVOKED".equals(fPermStatus)) {
+            trackingStatus = "PERMISSION_REVOKED";
+        } else if (!fGpsEnabled) {
+            trackingStatus = "GPS_DISABLED";
+        }
+
+        final String fTrackingStatus = trackingStatus;
+        final String lastLat = prefs.getString("last_valid_lat", null);
+        final String lastLng = prefs.getString("last_valid_lng", null);
+        final long lastLocTime = prefs.getLong("last_valid_loc_time", 0);
+        final boolean lastIsMock = prefs.getBoolean("last_valid_is_mock", false);
+
+        prefs.edit().putLong("last_heartbeat_time", System.currentTimeMillis()).apply();
+
+        networkExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String idToken = null;
+                    if (apiKey != null && refreshToken != null) {
+                        idToken = refreshIdToken(apiKey, refreshToken);
+                    }
+
+                    URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_heartbeats");
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    if (idToken != null) {
+                        conn.setRequestProperty("Authorization", "Bearer " + idToken);
+                    }
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+
+                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+                    sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                    String timestamp = sdf.format(new Date());
+
+                    org.json.JSONObject fields = new org.json.JSONObject();
+                    fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+                    fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
+                    fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
+                    fields.put("status", new org.json.JSONObject().put("stringValue", fTrackingStatus));
+                    fields.put("gpsEnabled", new org.json.JSONObject().put("booleanValue", fGpsEnabled));
+                    fields.put("networkLocationEnabled", new org.json.JSONObject().put("booleanValue", fNetLocEnabled));
+                    fields.put("permissionStatus", new org.json.JSONObject().put("stringValue", fPermStatus));
+                    fields.put("trackingServiceRunning", new org.json.JSONObject().put("booleanValue", true));
+                    fields.put("networkOnline", new org.json.JSONObject().put("booleanValue", fOnline));
+                    fields.put("batteryLevel", new org.json.JSONObject().put("integerValue", String.valueOf(fBattery)));
+                    fields.put("platform", new org.json.JSONObject().put("stringValue", "android"));
+                    fields.put("timestamp", new org.json.JSONObject().put("timestampValue", timestamp));
+
+                    if (lastLat != null && lastLng != null) {
+                        org.json.JSONObject locFields = new org.json.JSONObject();
+                        locFields.put("latitude", new org.json.JSONObject().put("doubleValue", Double.parseDouble(lastLat)));
+                        locFields.put("longitude", new org.json.JSONObject().put("doubleValue", Double.parseDouble(lastLng)));
+                        locFields.put("isMock", new org.json.JSONObject().put("booleanValue", lastIsMock));
+                        org.json.JSONObject locMap = new org.json.JSONObject();
+                        locMap.put("mapValue", new org.json.JSONObject().put("fields", locFields));
+                        fields.put("lastValidLocation", locMap);
+                        fields.put("lastValidLocationTime", new org.json.JSONObject().put("stringValue", sdf.format(new Date(lastLocTime))));
+                    }
+
+                    org.json.JSONObject body = new org.json.JSONObject();
+                    body.put("fields", fields);
+                    byte[] postData = body.toString().getBytes(StandardCharsets.UTF_8);
+
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(postData);
+                    }
+
+                    int code = conn.getResponseCode();
+                    Log.d(TAG, "Heartbeat write response: " + code);
+                } catch (Exception e) {
+                    Log.w(TAG, "Heartbeat write network error (will retry next interval): " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    /**
+     * Record tracking interruption event to Firestore
+     */
+    private void recordInterruptionToFirestore(final String eventType, final String severity) {
+        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        final String empId = prefs.getString("employeeId", null);
+        final String empName = prefs.getString("userName", null);
+        final String empEmail = prefs.getString("userEmail", null);
+        final String apiKey = prefs.getString("apiKey", null);
+        final String refreshToken = prefs.getString("refreshToken", null);
+        final String projectId = prefs.getString("projectId", null);
+
+        if (empId == null || projectId == null) return;
+
+        final String lastLat = prefs.getString("last_valid_lat", null);
+        final String lastLng = prefs.getString("last_valid_lng", null);
+
+        networkExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String idToken = null;
+                    if (apiKey != null && refreshToken != null) {
+                        idToken = refreshIdToken(apiKey, refreshToken);
+                    }
+
+                    URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_integrity_events");
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    if (idToken != null) {
+                        conn.setRequestProperty("Authorization", "Bearer " + idToken);
+                    }
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(8000);
+
+                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+                    sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                    String nowISO = sdf.format(new Date());
+
+                    org.json.JSONObject fields = new org.json.JSONObject();
+                    fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+                    fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
+                    fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
+                    fields.put("eventType", new org.json.JSONObject().put("stringValue", eventType));
+                    fields.put("severity", new org.json.JSONObject().put("stringValue", severity));
+                    fields.put("status", new org.json.JSONObject().put("stringValue", "OPEN"));
+                    fields.put("startTime", new org.json.JSONObject().put("stringValue", nowISO));
+                    fields.put("detectionTime", new org.json.JSONObject().put("stringValue", nowISO));
+                    fields.put("durationMs", new org.json.JSONObject().put("integerValue", "0"));
+                    fields.put("recoveryStatus", new org.json.JSONObject().put("stringValue", "PENDING"));
+                    fields.put("connectivityStatus", new org.json.JSONObject().put("stringValue", "ONLINE"));
+
+                    if (lastLat != null && lastLng != null) {
+                        org.json.JSONObject locFields = new org.json.JSONObject();
+                        locFields.put("latitude", new org.json.JSONObject().put("doubleValue", Double.parseDouble(lastLat)));
+                        locFields.put("longitude", new org.json.JSONObject().put("doubleValue", Double.parseDouble(lastLng)));
+                        org.json.JSONObject locMap = new org.json.JSONObject();
+                        locMap.put("mapValue", new org.json.JSONObject().put("fields", locFields));
+                        fields.put("lastValidGpsLocation", locMap);
+                    }
+
+                    org.json.JSONObject body = new org.json.JSONObject();
+                    body.put("fields", fields);
+                    byte[] postData = body.toString().getBytes(StandardCharsets.UTF_8);
+
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(postData);
+                    }
+
+                    int code = conn.getResponseCode();
+                    Log.d(TAG, "Recorded interruption event " + eventType + ": HTTP " + code);
+
+                    // Create admin alert as well
+                    createAdminAlert(projectId, idToken, empId, empName, empEmail, eventType, severity, nowISO);
+                } catch (Exception e) {
+                    Log.e(TAG, "Failed to record interruption to Firestore", e);
+                }
+            }
+        });
+    }
+
+    private void createAdminAlert(String projectId, String idToken, String empId, String empName, String empEmail, String eventType, String severity, String nowISO) {
+        try {
+            URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/admin_alerts");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json");
+            if (idToken != null) {
+                conn.setRequestProperty("Authorization", "Bearer " + idToken);
+            }
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+
+            String title = "GPS Disabled: " + (empName != null ? empName : empId);
+            String message = "Location services were disabled on employee's device during active shift duty.";
+            if ("PERMISSION_REVOKED".equals(eventType)) {
+                title = "Location Permission Revoked: " + (empName != null ? empName : empId);
+                message = "Location permissions were revoked or restricted on employee device.";
+            }
+
+            org.json.JSONObject fields = new org.json.JSONObject();
+            fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+            fields.put("employeeName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
+            fields.put("employeeEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
+            fields.put("alertType", new org.json.JSONObject().put("stringValue", eventType));
+            fields.put("severity", new org.json.JSONObject().put("stringValue", severity));
+            fields.put("title", new org.json.JSONObject().put("stringValue", title));
+            fields.put("message", new org.json.JSONObject().put("stringValue", message));
+            fields.put("status", new org.json.JSONObject().put("stringValue", "ACTIVE"));
+            fields.put("createdAt", new org.json.JSONObject().put("stringValue", nowISO));
+
+            org.json.JSONObject body = new org.json.JSONObject();
+            body.put("fields", fields);
+            byte[] postData = body.toString().getBytes(StandardCharsets.UTF_8);
+
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(postData);
+            }
+
+            conn.getResponseCode();
+        } catch (Exception ignored) {}
+    }
+
+    private void closeInterruptionInFirestore(final String eventType, final long durationMs) {
+        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        final String empId = prefs.getString("employeeId", null);
+        final String empName = prefs.getString("userName", null);
+        final String empEmail = prefs.getString("userEmail", null);
+        final String apiKey = prefs.getString("apiKey", null);
+        final String refreshToken = prefs.getString("refreshToken", null);
+        final String projectId = prefs.getString("projectId", null);
+
+        if (empId == null || projectId == null) return;
+
+        networkExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String idToken = null;
+                    if (apiKey != null && refreshToken != null) {
+                        idToken = refreshIdToken(apiKey, refreshToken);
+                    }
+
+                    // Record RESTORED event
+                    URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_integrity_events");
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    if (idToken != null) {
+                        conn.setRequestProperty("Authorization", "Bearer " + idToken);
+                    }
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(8000);
+
+                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+                    sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                    String nowISO = sdf.format(new Date());
+
+                    org.json.JSONObject fields = new org.json.JSONObject();
+                    fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+                    fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
+                    fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
+                    fields.put("eventType", new org.json.JSONObject().put("stringValue", "TRACKING_RESTORED"));
+                    fields.put("severity", new org.json.JSONObject().put("stringValue", "INFO"));
+                    fields.put("status", new org.json.JSONObject().put("stringValue", "CLOSED"));
+                    fields.put("startTime", new org.json.JSONObject().put("stringValue", nowISO));
+                    fields.put("recoveryTime", new org.json.JSONObject().put("stringValue", nowISO));
+                    fields.put("durationMs", new org.json.JSONObject().put("integerValue", String.valueOf(durationMs)));
+                    fields.put("recoveryStatus", new org.json.JSONObject().put("stringValue", "RESTORED_BY_USER"));
+                    fields.put("connectivityStatus", new org.json.JSONObject().put("stringValue", "ONLINE"));
+
+                    org.json.JSONObject body = new org.json.JSONObject();
+                    body.put("fields", fields);
+                    byte[] postData = body.toString().getBytes(StandardCharsets.UTF_8);
+
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(postData);
+                    }
+
+                    int code = conn.getResponseCode();
+                    Log.d(TAG, "Recorded recovery event: HTTP " + code);
+                } catch (Exception e) {
+                    Log.e(TAG, "Failed to record recovery to Firestore", e);
                 }
             }
         });
@@ -550,7 +953,6 @@ public class LocationService extends Service {
 
             queue.put(loc);
 
-            // Limit queue size to 100 locations to prevent memory/storage overflow (approx 1.5 hours of tracking)
             if (queue.length() > 100) {
                 queue.remove(0);
             }
@@ -630,11 +1032,10 @@ public class LocationService extends Service {
                     sentCount++;
                 } else {
                     Log.e(TAG, "Failed to send queued location " + i + ": HTTP " + respCode);
-                    break; // Stop processing the rest of the queue if this one failed (network might be down again)
+                    break;
                 }
             }
 
-            // Remove sent items from queue
             if (sentCount > 0) {
                 org.json.JSONArray newQueue = new org.json.JSONArray();
                 for (int i = sentCount; i < queue.length(); i++) {

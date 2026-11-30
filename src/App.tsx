@@ -29,6 +29,7 @@ const MyProfile    = lazy(() => import('./components/MyProfile'));
 const DailyReports = lazy(() => import('./components/DailyReports'));
 const Leads        = lazy(() => import('./components/Leads'));
 const PrivacyPolicy = lazy(() => import('./components/PrivacyPolicy'));
+const TrackingHealthMonitor = lazy(() => import('./components/TrackingHealthMonitor'));
 
 const PageLoader = () => (
   <div className="absolute inset-0 flex items-center justify-center bg-[#070a13]/50 z-30">
@@ -134,6 +135,11 @@ export default function App() {
           <Route path="leads" element={
             <ErrorBoundary moduleName="Leads">
               <Suspense fallback={<PageLoader />}><Leads /></Suspense>
+            </ErrorBoundary>
+          } />
+          <Route path="tracking-monitor" element={
+            <ErrorBoundary moduleName="Tracking Health Monitor">
+              <Suspense fallback={<PageLoader />}><TrackingHealthMonitor /></Suspense>
             </ErrorBoundary>
           } />
 

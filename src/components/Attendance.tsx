@@ -29,6 +29,8 @@ import { BackgroundGeolocationPlugin } from '@capacitor-community/background-geo
 import { triggerPunchInConfetti, triggerPunchOutConfetti } from '../utils/confetti';
 import SearchBar from './common/SearchBar';
 import ErrorBoundary from './common/ErrorBoundary';
+import TrackingStatusBanner from './common/TrackingStatusBanner';
+import { closeTrackingInterruption } from '../utils/trackingIntegrityEngine';
 
 const safeToDate = (ts: any): Date => {
   if (!ts) return new Date();
@@ -386,6 +388,19 @@ export default function Attendance() {
     }
     return { latitude: lat, longitude: lng };
   }, [activeProject]);
+
+  const isPunchedInToday = React.useMemo(() => {
+    if (!selectedUser || !Array.isArray(logs)) return false;
+    const todayStr = new Date().toDateString();
+    const targetEmpId = selectedUser.employeeId || 'APEC-MEMBER';
+    const userTodayLogs = logs.filter(l => {
+      if (!l || l.employeeId !== targetEmpId || !l.timestamp) return false;
+      const d = safeToDate(l.timestamp);
+      return !isNaN(d.getTime()) && d.toDateString() === todayStr;
+    }).sort((a, b) => safeToDate(b.timestamp).getTime() - safeToDate(a.timestamp).getTime());
+
+    return userTodayLogs.length > 0 && userTodayLogs[0].type === 'punch_in';
+  }, [logs, selectedUser]);
 
   // Start video stream
   const startCamera = async () => {
@@ -1150,6 +1165,10 @@ export default function Attendance() {
         );
       } else {
         stopBackgroundTracking();
+        closeTrackingInterruption({
+          employeeId: selectedUser.employeeId || 'APEC-MEMBER',
+          recoveryStatus: 'SHIFT_ENDED'
+        });
         if (bgTimerRef.current) {
           clearInterval(bgTimerRef.current);
           bgTimerRef.current = null;
@@ -1642,6 +1661,9 @@ export default function Attendance() {
                 Punch Out
               </button>
             </div>
+
+            {/* EMPLOYEE TRACKING INTEGRITY STATUS */}
+            <TrackingStatusBanner isPunchedIn={isPunchedInToday} employeeId={selectedUser?.employeeId} />
 
             {/* EMPLOYEE WORK SESSION */}
             <ErrorBoundary moduleName="Work Session Widget">

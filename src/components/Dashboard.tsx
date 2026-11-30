@@ -247,7 +247,10 @@ export default function Dashboard() {
     { name: 'Scheduling', icon: Calendar },
     { name: 'Leaves', icon: CalendarRange },
     { name: 'Workforce', icon: Users },
-    ...(hasPermission('viewLiveTracking') ? [{ name: 'Live Tracking', icon: Map }] : []),
+    ...(hasPermission('viewLiveTracking') ? [
+      { name: 'Live Tracking', icon: Map },
+      { name: 'Tracking Monitor', icon: ShieldAlert }
+    ] : []),
     ...(hasPermission('viewLocationHistory') ? [{ name: 'Location History', icon: History }] : []),
     ...(hasPermission('viewTeamControl') ? [
       { name: 'Team Control', icon: Shield },
@@ -268,6 +271,7 @@ export default function Dashboard() {
     if (path === '/dashboard/team-control') return 'Team Control';
     if (path === '/dashboard/roles') return 'Roles Control';
     if (path === '/dashboard/live-tracking') return 'Live Tracking';
+    if (path === '/dashboard/tracking-monitor') return 'Tracking Monitor';
     if (path === '/dashboard/location-history') return 'Location History';
     if (path === '/dashboard/attendance') return 'Attendance';
     if (path === '/dashboard/reports') return 'Reports';
@@ -284,6 +288,7 @@ export default function Dashboard() {
     if (tabName === 'Team Control') return '/dashboard/team-control';
     if (tabName === 'Roles Control') return '/dashboard/roles';
     if (tabName === 'Live Tracking') return '/dashboard/live-tracking';
+    if (tabName === 'Tracking Monitor') return '/dashboard/tracking-monitor';
     if (tabName === 'Location History') return '/dashboard/location-history';
     if (tabName === 'My Profile') return '/dashboard/my-profile';
     if (tabName === 'Daily Reports') return '/dashboard/daily-reports';

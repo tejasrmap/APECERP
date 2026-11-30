@@ -10,10 +10,11 @@ import {
   Search, 
   Map, 
   Navigation, 
-  Maximize2 
+  Maximize2,
+  ShieldAlert
 } from 'lucide-react';
 import { collection, onSnapshot, query, where, Timestamp } from 'firebase/firestore';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useNavigate } from 'react-router-dom';
 import { db } from '../firebase';
 import L from 'leaflet';
 import { resolveEmployeeHex } from './colorUtils';
@@ -86,6 +87,7 @@ interface ActiveEmployee {
 }
 
 export default function LiveTracking() {
+  const navigate = useNavigate();
   const { isAdmin } = useOutletContext<any>();
   const [searchTerm, setSearchTerm] = useState('');
   const [activeEmployees, setActiveEmployees] = useState<ActiveEmployee[]>([]);
@@ -688,9 +690,20 @@ export default function LiveTracking() {
               <Navigation className="w-4 h-4 text-cyan-400 animate-pulse" />
               Active Transmissions
             </h3>
-            <span className="px-2 py-0.5 rounded-full bg-cyan-950/40 border border-cyan-500/30 text-[9px] font-bold text-cyan-400 font-mono">
-              {filteredEmployees.length} Online
-            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard/tracking-monitor')}
+                className="px-2 py-0.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[9px] font-bold text-rose-300 flex items-center gap-1 transition-all"
+                title="Open GPS Compliance & Health Monitor"
+              >
+                <ShieldAlert className="w-3 h-3 text-rose-400" />
+                Integrity Monitor
+              </button>
+              <span className="px-2 py-0.5 rounded-full bg-cyan-950/40 border border-cyan-500/30 text-[9px] font-bold text-cyan-400 font-mono">
+                {filteredEmployees.length} Online
+              </span>
+            </div>
           </div>
 
           {/* Search bar */}
