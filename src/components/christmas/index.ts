@@ -10,3 +10,4 @@ export * from './SantaSleighAnimation';
 export * from './ChristmasCountdownModal';
 export * from './ChristmasCelebrationModal';
 export * from './ChristmasPunchToast';
+export * from './ChristmasCountdownPopup';

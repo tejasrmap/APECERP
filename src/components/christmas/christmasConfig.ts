@@ -12,18 +12,20 @@ export interface ChristmasConfig {
   santaHatEnabled: boolean;
   /** Hanging garlands, bells, and baubles along the header */
   headerGarlandEnabled: boolean;
-  /** Bottom-right festive Christmas tree and gifts */
+  /** Bottom-anchored festive Christmas tree and gifts */
   treeEnabled: boolean;
   /** 30-day countdown widget & modal */
   countdownEnabled: boolean;
   /** Periodic Santa sleigh flyover with gift drops */
   santaSleighEnabled: boolean;
-  /** Festive punch-in / punch-out toast & celebration on Christmas Day */
+  /** Festive punch-in / punch-out popup & celebration on Christmas Day */
   punchCelebrationEnabled: boolean;
   /** Audio effects (strictly false by default, user-activated only) */
   soundEnabled: boolean;
-  /** Periodic flyover interval in minutes (5 to 10 min window) */
-  santaIntervalMinutes: number;
+  /** Periodic flyover interval in seconds (55 to 65 seconds window) */
+  santaIntervalSeconds: number;
+  /** Auto-dismiss duration in milliseconds for the Christmas countdown popup (5-7 seconds) */
+  popupAutoDismissMs: number;
   /** Particle counts optimized for desktop vs mobile */
   snowParticleCountDesktop: number;
   snowParticleCountMobile: number;
@@ -39,7 +41,8 @@ export const CHRISTMAS_CONFIG: ChristmasConfig = {
   santaSleighEnabled: true,
   punchCelebrationEnabled: true,
   soundEnabled: false,
-  santaIntervalMinutes: 7,
-  snowParticleCountDesktop: 30,
-  snowParticleCountMobile: 15,
+  santaIntervalSeconds: 60,
+  popupAutoDismissMs: 6000,
+  snowParticleCountDesktop: 22,
+  snowParticleCountMobile: 10,
 };

@@ -13,33 +13,44 @@ interface Snowflake {
 }
 
 /**
- * APEC ERP — Continuous Global Crystal Snowfall Overlay
- * Uses hardware-accelerated CSS keyframe animations for high-performance 60fps rendering.
- * Purely decorative, pointer-events: none, non-intrusive.
+ * APEC ERP — Lightweight, Subtle Global Crystal Snowfall Overlay
+ * Specially optimized for Android mobile devices and desktop views.
+ * Uses lightweight GPU transforms, low opacity, slow drift, and pointer-events: none.
  */
 export const ChristmasSnowOverlay: React.FC = () => {
-  const { config, isFestiveSeason } = useChristmas();
+  const { config, isFestiveSeason, info } = useChristmas();
 
   // Generate randomized snowflakes once on mount to avoid re-renders
   const snowflakes = useMemo<Snowflake[]>(() => {
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    const count = isMobile ? config.snowParticleCountMobile : config.snowParticleCountDesktop;
+    // On Christmas Day, slightly increase density; otherwise keep subtle
+    const baseCount = isMobile ? config.snowParticleCountMobile : config.snowParticleCountDesktop;
+    const count = info.isChristmasDay ? Math.round(baseCount * 1.3) : baseCount;
 
     const list: Snowflake[] = [];
     for (let i = 0; i < count; i++) {
+      // Much smaller flakes on mobile (1.5px to 3.5px) vs desktop (2px to 4.5px)
+      const size = isMobile ? Math.random() * 2 + 1.5 : Math.random() * 2.5 + 2;
+      // Slower, serene fall (14s to 24s)
+      const duration = Math.random() * 10 + 14;
+      // Gentle opacity (0.15 to 0.42) so text, numbers, and inputs are never obscured
+      const opacity = Math.random() * 0.27 + 0.15;
+      // Subtle sway
+      const swayDistance = (Math.random() - 0.5) * (isMobile ? 20 : 35);
+
       list.push({
         id: i,
         left: Math.random() * 98,
-        size: Math.random() * 5 + 3, // 3px to 8px
-        duration: Math.random() * 7 + 7, // 7s to 14s fall time
-        delay: -(Math.random() * 15), // negative delay so snow is already falling
-        opacity: Math.random() * 0.5 + 0.3, // 0.3 to 0.8
-        swayDistance: (Math.random() - 0.5) * 40, // -20px to +20px
+        size,
+        duration,
+        delay: -(Math.random() * 20),
+        opacity,
+        swayDistance,
         type: i % 3 === 0 ? 'crystal' : i % 3 === 1 ? 'diamond' : 'circle',
       });
     }
     return list;
-  }, [config.snowParticleCountDesktop, config.snowParticleCountMobile]);
+  }, [config.snowParticleCountDesktop, config.snowParticleCountMobile, info.isChristmasDay]);
 
   if (!config.enabled || !config.snowEnabled || !isFestiveSeason) {
     return null;
@@ -52,9 +63,9 @@ export const ChristmasSnowOverlay: React.FC = () => {
       style={{ contain: 'strict' }}
     >
       <style>{`
-        @keyframes snowfall {
+        @keyframes snowfallSubtle {
           0% {
-            transform: translate3d(0, -20px, 0) rotate(0deg);
+            transform: translate3d(0, -15px, 0) rotate(0deg);
           }
           50% {
             transform: translate3d(var(--sway), 50vh, 0) rotate(180deg);
@@ -78,7 +89,7 @@ export const ChristmasSnowOverlay: React.FC = () => {
           style={{
             left: `${flake.left}%`,
             opacity: flake.opacity,
-            animation: `snowfall ${flake.duration}s linear infinite`,
+            animation: `snowfallSubtle ${flake.duration}s linear infinite`,
             animationDelay: `${flake.delay}s`,
             ['--sway' as any]: `${flake.swayDistance}px`,
             willChange: 'transform',
@@ -91,14 +102,13 @@ export const ChristmasSnowOverlay: React.FC = () => {
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="1.5"
-              className="text-cyan-200/90 drop-shadow-[0_0_2px_rgba(255,255,255,0.8)]"
+              strokeWidth="1.2"
+              className="text-cyan-100/80"
             >
               <line x1="12" y1="2" x2="12" y2="22" />
               <line x1="2" y1="12" x2="22" y2="12" />
               <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
               <line x1="19.07" y1="4.93" x2="4.93" y2="19.07" />
-              <circle cx="12" cy="12" r="1.5" fill="currentColor" />
             </svg>
           ) : flake.type === 'diamond' ? (
             <div
@@ -107,7 +117,7 @@ export const ChristmasSnowOverlay: React.FC = () => {
                 height: `${flake.size}px`,
                 transform: 'rotate(45deg)',
               }}
-              className="bg-white/80 border border-cyan-300/40 shadow-[0_0_4px_rgba(6,182,212,0.6)]"
+              className="bg-white/70"
             />
           ) : (
             <div
@@ -115,7 +125,7 @@ export const ChristmasSnowOverlay: React.FC = () => {
                 width: `${flake.size}px`,
                 height: `${flake.size}px`,
               }}
-              className="rounded-full bg-radial from-white via-cyan-100 to-transparent shadow-[0_0_3px_rgba(255,255,255,0.9)]"
+              className="rounded-full bg-white/75"
             />
           )}
         </div>
@@ -123,4 +133,5 @@ export const ChristmasSnowOverlay: React.FC = () => {
     </div>
   );
 };
+
 export default ChristmasSnowOverlay;

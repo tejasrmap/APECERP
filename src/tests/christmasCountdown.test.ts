@@ -1,4 +1,5 @@
 import { getChristmasInfo, getPunchToastMessage } from '../components/christmas/christmasDateUtils';
+import { CHRISTMAS_CONFIG } from '../components/christmas/christmasConfig';
 
 let passed = 0;
 let failed = 0;
@@ -132,6 +133,38 @@ console.log('\n[Suite 4: Punch-In & Punch-Out Toast Generation]');
   const toastDec25In = getPunchToastMessage(infoDec25, 'punch_in');
   assert(toastDec25In.title.includes('Merry Christmas!'), 'Christmas Day punch toast displays Merry Christmas greeting');
   assert(toastDec25In.message.includes('Have a wonderful and productive day!'), 'Christmas Day punch-in message verified');
+}
+
+// Suite 5: Festive Popup & Celebration Configuration
+console.log('\n[Suite 5: Festive Popup & Celebration Configuration]');
+{
+  // Popup Auto-dismiss duration is between 5 and 7 seconds (5000ms - 7000ms)
+  assert(
+    CHRISTMAS_CONFIG.popupAutoDismissMs >= 5000 && CHRISTMAS_CONFIG.popupAutoDismissMs <= 7000,
+    `Popup auto-dismiss duration (${CHRISTMAS_CONFIG.popupAutoDismissMs}ms) is within the required 5-7 second range`
+  );
+
+  // Santa flyover interval is approximately 60 seconds
+  assert(
+    CHRISTMAS_CONFIG.santaIntervalSeconds === 60,
+    'Santa flyover interval is configured to 60 seconds'
+  );
+
+  // Mobile snowfall optimization
+  assert(
+    CHRISTMAS_CONFIG.snowParticleCountMobile <= 12,
+    `Mobile snowflake density is reduced to ${CHRISTMAS_CONFIG.snowParticleCountMobile} particles for smooth 60fps performance`
+  );
+  assert(
+    CHRISTMAS_CONFIG.snowParticleCountDesktop >= 20,
+    'Desktop snowflake density provides rich ambient presence'
+  );
+
+  // Today dynamic title & message
+  const todayInfo = getChristmasInfo(new Date(2026, 10, 30));
+  const todayMessage = getPunchToastMessage(todayInfo, 'punch_in');
+  assert(todayMessage.title === '🎄 25 Days Until Christmas!', 'Current date produces "🎄 25 Days Until Christmas!"');
+  assert(todayMessage.message === 'Attendance successfully verified and recorded.', 'Attendance success message confirmed');
 }
 
 console.log(`\n--- ALL CHRISTMAS COUNTDOWN TESTS FINISHED: ${passed} passed, ${failed} failed ---`);
