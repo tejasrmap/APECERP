@@ -12,14 +12,23 @@ interface DroppedGift {
  * Periodically glides across the upper screen, parachuting down decorative gift parcels
  * with sparkle effects. Purely decorative and pointer-events: none.
  */
-export const SantaSleighAnimation: React.FC = () => {
-  const { config, isFestiveSeason, isSantaFlying } = useChristmas();
+export const SantaSleighAnimation: React.FC = React.memo(() => {
+  const { config, isFestiveSeason, isSantaFlying, lifecycleState, performanceTier } = useChristmas();
   const [activeFlight, setActiveFlight] = useState(false);
   const [droppedGifts, setDroppedGifts] = useState<DroppedGift[]>([]);
   const [showSurprisePill, setShowSurprisePill] = useState(false);
 
+  // Stop flight immediately if backgrounded or downgraded to low tier
   useEffect(() => {
-    if (isSantaFlying && !activeFlight) {
+    if (!lifecycleState.isForeground || performanceTier === 'low') {
+      setActiveFlight(false);
+      setDroppedGifts([]);
+      setShowSurprisePill(false);
+    }
+  }, [lifecycleState.isForeground, performanceTier]);
+
+  useEffect(() => {
+    if (isSantaFlying && !activeFlight && lifecycleState.isForeground && performanceTier !== 'low') {
       setActiveFlight(true);
       setDroppedGifts([]);
       setShowSurprisePill(false);
@@ -51,9 +60,9 @@ export const SantaSleighAnimation: React.FC = () => {
         clearTimeout(endFlightTimer);
       };
     }
-  }, [isSantaFlying, activeFlight]);
+  }, [isSantaFlying, activeFlight, lifecycleState.isForeground, performanceTier]);
 
-  if (!config.enabled || !config.santaSleighEnabled || !isFestiveSeason || !activeFlight) {
+  if (!config.enabled || !config.santaSleighEnabled || !isFestiveSeason || !activeFlight || !lifecycleState.isForeground || performanceTier === 'low') {
     return null;
   }
 
@@ -219,5 +228,5 @@ export const SantaSleighAnimation: React.FC = () => {
       )}
     </div>
   );
-};
+});
 export default SantaSleighAnimation;

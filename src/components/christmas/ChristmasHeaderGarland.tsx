@@ -6,12 +6,14 @@ import { useChristmas } from './ChristmasContext';
  * Refined for mobile to have shortened strings, reduced quantity and sizes,
  * and zero interference with navigation buttons, hamburger menu, or countdown badges.
  */
-export const ChristmasHeaderGarland: React.FC = () => {
-  const { config, isFestiveSeason } = useChristmas();
+export const ChristmasHeaderGarland: React.FC = React.memo(() => {
+  const { config, isFestiveSeason, lifecycleState, performanceTier } = useChristmas();
 
   if (!config.enabled || !config.headerGarlandEnabled || !isFestiveSeason) {
     return null;
   }
+
+  const isLowTier = performanceTier === 'low' || !lifecycleState.isForeground;
 
   return (
     <div
@@ -50,7 +52,7 @@ export const ChristmasHeaderGarland: React.FC = () => {
         {/* Ornament 1: Ruby Glass Bauble (desktop/tablet only) */}
         <div
           className="garland-item hidden sm:flex flex-col items-center origin-top"
-          style={{ animation: 'swingSubtleA 3.6s ease-in-out infinite' }}
+          style={{ animation: isLowTier ? 'none' : 'swingSubtleA 3.6s ease-in-out infinite' }}
         >
           <div className="w-[1px] h-2.5 sm:h-3.5 bg-amber-400/50" />
           <div className="w-3 sm:w-3.5 h-3 sm:h-3.5 rounded-full bg-gradient-to-br from-rose-400 to-rose-800 border border-rose-300/40 relative shadow-sm">
@@ -61,7 +63,7 @@ export const ChristmasHeaderGarland: React.FC = () => {
         {/* Ornament 2: Small Golden Bell (Compact on mobile) */}
         <div
           className="garland-item flex flex-col items-center origin-top"
-          style={{ animation: 'swingSubtleB 4s ease-in-out infinite', animationDelay: '0.3s' }}
+          style={{ animation: isLowTier ? 'none' : 'swingSubtleB 4s ease-in-out infinite', animationDelay: '0.3s' }}
         >
           <div className="w-[1px] h-1.5 sm:h-3 bg-amber-300/50" />
           <svg className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 text-amber-400/90" viewBox="0 0 24 24" fill="currentColor">
@@ -72,7 +74,7 @@ export const ChristmasHeaderGarland: React.FC = () => {
         {/* Ornament 3: Ice Cyan Crystal Ball (Desktop only) */}
         <div
           className="garland-item hidden md:flex flex-col items-center origin-top"
-          style={{ animation: 'swingSubtleA 3.8s ease-in-out infinite', animationDelay: '0.8s' }}
+          style={{ animation: isLowTier ? 'none' : 'swingSubtleA 3.8s ease-in-out infinite', animationDelay: '0.8s' }}
         >
           <div className="w-[1px] h-4 bg-cyan-300/50" />
           <div className="w-3 h-3 rounded-full bg-gradient-to-br from-cyan-300 to-cyan-700 border border-cyan-200/40 relative shadow-sm">
@@ -83,7 +85,7 @@ export const ChristmasHeaderGarland: React.FC = () => {
         {/* Ornament 4: Small Amber Glitter Bauble */}
         <div
           className="garland-item flex flex-col items-center origin-top"
-          style={{ animation: 'swingSubtleA 4.2s ease-in-out infinite', animationDelay: '0.6s' }}
+          style={{ animation: isLowTier ? 'none' : 'swingSubtleA 4.2s ease-in-out infinite', animationDelay: '0.6s' }}
         >
           <div className="w-[1px] h-1.5 sm:h-2.5 bg-amber-400/50" />
           <div className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full bg-gradient-to-br from-amber-300 to-amber-700 border border-amber-300/40 relative shadow-sm">
@@ -94,7 +96,7 @@ export const ChristmasHeaderGarland: React.FC = () => {
         {/* Ornament 5: Festive Emerald Bauble (Desktop only) */}
         <div
           className="garland-item hidden sm:flex flex-col items-center origin-top"
-          style={{ animation: 'swingSubtleB 3.7s ease-in-out infinite', animationDelay: '1.1s' }}
+          style={{ animation: isLowTier ? 'none' : 'swingSubtleB 3.7s ease-in-out infinite', animationDelay: '1.1s' }}
         >
           <div className="w-[1px] h-3.5 bg-emerald-300/50" />
           <div className="w-3 h-3 rounded-full bg-gradient-to-br from-emerald-300 to-emerald-800 border border-emerald-300/40 relative shadow-sm">
@@ -105,6 +107,6 @@ export const ChristmasHeaderGarland: React.FC = () => {
       </div>
     </div>
   );
-};
+});
 
 export default ChristmasHeaderGarland;

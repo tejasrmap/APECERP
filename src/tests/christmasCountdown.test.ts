@@ -167,6 +167,17 @@ console.log('\n[Suite 5: Festive Popup & Celebration Configuration]');
   assert(todayMessage.message === 'Attendance successfully verified and recorded.', 'Attendance success message confirmed');
 }
 
+// ============================================================================
+// SUITE 6: Android Performance & Lifecycle Adaptability
+// ============================================================================
+console.log('\n[Suite 6: Android Performance & Lifecycle Adaptability]');
+{
+  assert(CHRISTMAS_CONFIG.snowParticleCountMobile >= 5 && CHRISTMAS_CONFIG.snowParticleCountMobile <= 8, 'Mobile snowflake density is strictly between 5 and 8');
+  assert(CHRISTMAS_CONFIG.adaptivePerformance === true, 'Adaptive performance mode is enabled');
+  assert(typeof CHRISTMAS_CONFIG.lowPowerMode === 'boolean', 'Low power mode configuration is present');
+  assert(typeof CHRISTMAS_CONFIG.emergencyKillSwitch === 'boolean', 'Emergency kill switch configuration is present');
+}
+
 console.log(`\n--- ALL CHRISTMAS COUNTDOWN TESTS FINISHED: ${passed} passed, ${failed} failed ---`);
 if (failed > 0) {
   process.exit(1);

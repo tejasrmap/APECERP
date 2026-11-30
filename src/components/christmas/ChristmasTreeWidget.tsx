@@ -4,18 +4,21 @@ import { Sparkles } from 'lucide-react';
 
 /**
  * APEC ERP — Christmas Tree Widget with Gifts
- * Substantially enlarged and anchored directly to the bottom viewport edge,
- * giving the visual presence of standing firmly on the ground.
- * Features twinkling fairy lights, glowing golden star, and wrapped gifts.
- * Tapping it opens the Countdown / Christmas Cheer modal.
+ * Substantially enlarged and anchored directly to the bottom viewport edge.
+ * Highly optimized for Android mobile devices (OnePlus Nord 2):
+ * - Eliminates expensive continuous SVG drop-shadow filter re-rasterization.
+ * - Twinkle lights use pure opacity transforms (no GPU-thrashing drop-shadow filters).
+ * - Pauses completely when app is backgrounded or in low-power mode.
  */
-export const ChristmasTreeWidget: React.FC = () => {
-  const { config, isFestiveSeason, info, openCountdown, openCelebration } = useChristmas();
+export const ChristmasTreeWidget: React.FC = React.memo(() => {
+  const { config, isFestiveSeason, info, openCountdown, openCelebration, lifecycleState, performanceTier } = useChristmas();
   const [isHovered, setIsHovered] = useState(false);
 
   if (!config.enabled || !config.treeEnabled || !isFestiveSeason) {
     return null;
   }
+
+  const isLowTier = performanceTier === 'low' || !lifecycleState.isForeground;
 
   const handleClick = () => {
     if (info.isChristmasDay) {
@@ -41,49 +44,44 @@ export const ChristmasTreeWidget: React.FC = () => {
       aria-label="Christmas Tree - Tap for festive countdown"
     >
       <style>{`
-        @keyframes twinkleA {
-          0%, 100% { opacity: 0.35; transform: scale(0.85); }
-          50% { opacity: 1; transform: scale(1.25); filter: drop-shadow(0 0 3px currentColor); }
+        @keyframes treeTwinkleA {
+          0%, 100% { opacity: 0.35; }
+          50% { opacity: 1; }
         }
-        @keyframes twinkleB {
-          0%, 100% { opacity: 1; transform: scale(1.15); filter: drop-shadow(0 0 3px currentColor); }
-          50% { opacity: 0.25; transform: scale(0.75); }
+        @keyframes treeTwinkleB {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.3; }
         }
-        @keyframes starGlow {
-          0%, 100% { filter: drop-shadow(0 0 4px #fbbf24) drop-shadow(0 0 10px #f59e0b); }
-          50% { filter: drop-shadow(0 0 8px #fef08a) drop-shadow(0 0 18px #fbbf24); }
-        }
-        @keyframes treeBreath {
-          0%, 100% { transform: scale(1); }
-          50% { transform: scale(1.02); }
+        @keyframes starTwinkle {
+          0%, 100% { opacity: 0.85; }
+          50% { opacity: 1; }
         }
         @media (prefers-reduced-motion: reduce) {
-          .tree-anim {
+          .tree-lights-anim {
             animation: none !important;
           }
         }
       `}</style>
 
       {/* Floating Pill on Hover */}
-      <div className={`absolute -top-7 right-2 whitespace-nowrap bg-slate-900/95 backdrop-blur-md border border-amber-500/35 text-amber-300 text-[10px] sm:text-xs font-semibold px-2.5 py-0.5 rounded-full shadow-xl transition-all duration-200 pointer-events-none flex items-center gap-1.5 ${
+      <div className={`absolute -top-7 right-2 whitespace-nowrap bg-slate-900/95 border border-amber-500/35 text-amber-300 text-[10px] sm:text-xs font-semibold px-2.5 py-0.5 rounded-full shadow-lg transition-all duration-200 pointer-events-none flex items-center gap-1.5 ${
         isHovered ? 'opacity-100 -translate-y-1' : 'opacity-0 translate-y-1'
       }`}>
         <Sparkles className="w-3 h-3 text-amber-400" />
         {info.isChristmasDay ? 'Merry Christmas!' : `${info.daysRemaining}d to Christmas`}
       </div>
 
-      {/* Substantially Enlarged Tree Canvas (w-24 h-32 on mobile, w-32 h-44 on desktop) */}
-      <div className="relative w-24 h-32 sm:w-32 sm:h-44 md:w-36 md:h-48 transition-transform duration-300 group-hover:scale-105 active:scale-95 origin-bottom">
+      {/* Enlarged Tree Canvas (w-24 h-32 on mobile, w-32 h-44 on desktop) */}
+      <div className="relative w-24 h-32 sm:w-32 sm:h-44 md:w-36 md:h-48 transition-transform duration-200 group-hover:scale-105 active:scale-95 origin-bottom">
         
-        {/* Soft Warm Golden/Emerald Ambient Glow Anchored Near Tree */}
-        <div className="absolute inset-x-2 bottom-0 top-8 bg-gradient-to-t from-emerald-500/15 via-amber-500/10 to-transparent rounded-full blur-xl pointer-events-none" />
+        {/* Static, lightweight warm ambient presence near tree base (no blur-xl filter) */}
+        <div className="absolute inset-x-2 bottom-0 top-12 bg-emerald-950/20 rounded-full pointer-events-none" />
 
         <svg
           viewBox="0 0 120 160"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          className="w-full h-full drop-shadow-[0_10px_25px_rgba(0,0,0,0.65)] tree-anim"
-          style={{ animation: 'treeBreath 4s ease-in-out infinite' }}
+          className="w-full h-full"
         >
           <defs>
             {/* Tree Branch Gradients */}
@@ -157,26 +155,41 @@ export const ChristmasTreeWidget: React.FC = () => {
             fill="none"
           />
 
-          {/* Twinkling Fairy Lights (Group A) */}
-          <g style={{ animation: `twinkleA ${info.isChristmasDay ? '1.2s' : '1.6s'} ease-in-out infinite` }}>
-            <circle cx="58" cy="40" r="3.2" fill="#f43f5e" />
-            <circle cx="42" cy="74" r="3" fill="#fbbf24" />
-            <circle cx="76" cy="80" r="3.2" fill="#38bdf8" />
-            <circle cx="34" cy="115" r="3.2" fill="#34d399" />
-            <circle cx="70" cy="122" r="3.2" fill="#f43f5e" />
+          {/* Low-frequency Twinkling Fairy Lights (Group A) */}
+          <g
+            className="tree-lights-anim"
+            style={{
+              animation: isLowTier ? 'none' : 'treeTwinkleA 2.5s ease-in-out infinite',
+            }}
+          >
+            <circle cx="58" cy="40" r="3" fill="#f43f5e" />
+            <circle cx="42" cy="74" r="2.8" fill="#fbbf24" />
+            <circle cx="76" cy="80" r="3" fill="#38bdf8" />
+            <circle cx="34" cy="115" r="3" fill="#34d399" />
+            <circle cx="70" cy="122" r="3" fill="#f43f5e" />
           </g>
 
-          {/* Twinkling Fairy Lights (Group B) */}
-          <g style={{ animation: `twinkleB ${info.isChristmasDay ? '1.5s' : '2.1s'} ease-in-out infinite` }}>
-            <circle cx="68" cy="48" r="3" fill="#fbbf24" />
-            <circle cx="56" cy="68" r="3.2" fill="#ec4899" />
-            <circle cx="62" cy="102" r="3.4" fill="#fbbf24" />
-            <circle cx="86" cy="118" r="3" fill="#38bdf8" />
-            <circle cx="48" cy="128" r="3.2" fill="#a855f7" />
+          {/* Low-frequency Twinkling Fairy Lights (Group B) */}
+          <g
+            className="tree-lights-anim"
+            style={{
+              animation: isLowTier ? 'none' : 'treeTwinkleB 3.2s ease-in-out infinite',
+            }}
+          >
+            <circle cx="68" cy="48" r="2.8" fill="#fbbf24" />
+            <circle cx="56" cy="68" r="3" fill="#ec4899" />
+            <circle cx="62" cy="102" r="3.2" fill="#fbbf24" />
+            <circle cx="86" cy="118" r="2.8" fill="#38bdf8" />
+            <circle cx="48" cy="128" r="3" fill="#a855f7" />
           </g>
 
           {/* Golden Star at Apex */}
-          <g style={{ animation: 'starGlow 2.5s ease-in-out infinite' }}>
+          <g
+            className="tree-lights-anim"
+            style={{
+              animation: isLowTier ? 'none' : 'starTwinkle 3s ease-in-out infinite',
+            }}
+          >
             <polygon
               points="60,10 63,18 71,18 64,23 67,31 60,26 53,31 56,23 49,18 57,18"
               fill="#fbbf24"
@@ -206,6 +219,6 @@ export const ChristmasTreeWidget: React.FC = () => {
       </div>
     </div>
   );
-};
+});
 
 export default ChristmasTreeWidget;

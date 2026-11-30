@@ -17,42 +17,50 @@ interface Snowflake {
  * Specially optimized for Android mobile devices and desktop views.
  * Uses lightweight GPU transforms, low opacity, slow drift, and pointer-events: none.
  */
-export const ChristmasSnowOverlay: React.FC = () => {
-  const { config, isFestiveSeason, info } = useChristmas();
+export const ChristmasSnowOverlay: React.FC = React.memo(() => {
+  const { config, isFestiveSeason, info, lifecycleState, performanceTier } = useChristmas();
+
+  // If app is in background or low-power/degraded mode, stop rendering snowflakes completely
+  const shouldRender = config.enabled &&
+    config.snowEnabled &&
+    isFestiveSeason &&
+    lifecycleState.isForeground &&
+    performanceTier !== 'low';
 
   // Generate randomized snowflakes once on mount to avoid re-renders
   const snowflakes = useMemo<Snowflake[]>(() => {
+    if (!shouldRender) return [];
+
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    // On Christmas Day, slightly increase density; otherwise keep subtle
-    const baseCount = isMobile ? config.snowParticleCountMobile : config.snowParticleCountDesktop;
-    const count = info.isChristmasDay ? Math.round(baseCount * 1.3) : baseCount;
+    // Strictly 5-6 flakes on mobile, 14 on desktop
+    const count = isMobile ? Math.min(6, config.snowParticleCountMobile) : config.snowParticleCountDesktop;
 
     const list: Snowflake[] = [];
     for (let i = 0; i < count; i++) {
-      // Much smaller flakes on mobile (1.5px to 3.5px) vs desktop (2px to 4.5px)
-      const size = isMobile ? Math.random() * 2 + 1.5 : Math.random() * 2.5 + 2;
-      // Slower, serene fall (14s to 24s)
-      const duration = Math.random() * 10 + 14;
-      // Gentle opacity (0.15 to 0.42) so text, numbers, and inputs are never obscured
-      const opacity = Math.random() * 0.27 + 0.15;
-      // Subtle sway
-      const swayDistance = (Math.random() - 0.5) * (isMobile ? 20 : 35);
+      // Much smaller flakes on mobile (1.5px to 3.0px) vs desktop (2px to 4px)
+      const size = isMobile ? Math.random() * 1.5 + 1.5 : Math.random() * 2 + 2;
+      // Slower fall (16s to 24s)
+      const duration = Math.random() * 8 + 16;
+      // Gentle opacity (0.12 to 0.35) so UI elements are never obscured
+      const opacity = Math.random() * 0.23 + 0.12;
+      // Very small sway on mobile
+      const swayDistance = (Math.random() - 0.5) * (isMobile ? 14 : 26);
 
       list.push({
         id: i,
-        left: Math.random() * 98,
+        left: Math.random() * 96 + 2,
         size,
         duration,
         delay: -(Math.random() * 20),
         opacity,
         swayDistance,
-        type: i % 3 === 0 ? 'crystal' : i % 3 === 1 ? 'diamond' : 'circle',
+        type: i % 2 === 0 ? 'circle' : 'diamond',
       });
     }
     return list;
-  }, [config.snowParticleCountDesktop, config.snowParticleCountMobile, info.isChristmasDay]);
+  }, [shouldRender, config.snowParticleCountDesktop, config.snowParticleCountMobile]);
 
-  if (!config.enabled || !config.snowEnabled || !isFestiveSeason) {
+  if (!shouldRender || snowflakes.length === 0) {
     return null;
   }
 
@@ -132,6 +140,6 @@ export const ChristmasSnowOverlay: React.FC = () => {
       ))}
     </div>
   );
-};
+});
 
 export default ChristmasSnowOverlay;

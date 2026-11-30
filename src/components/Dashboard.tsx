@@ -32,6 +32,7 @@ import { collection, query, where, onSnapshot, getDocs, limit } from 'firebase/f
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { useAuth } from '../context/AuthContext';
+import ErrorBoundary from './common/ErrorBoundary';
 import {
   SantaHat,
   ChristmasSnowOverlay,
@@ -624,13 +625,15 @@ export default function Dashboard() {
         )}
       </AnimatePresence>
 
-      {/* ── GLOBAL CHRISTMAS 2026 FESTIVE EXPERIENCE ── */}
-      <ChristmasSnowOverlay />
-      <ChristmasTreeWidget />
-      <SantaSleighAnimation />
-      <ChristmasCountdownModal />
-      <ChristmasCelebrationModal />
-      <ChristmasPunchToast />
+      {/* ── GLOBAL CHRISTMAS 2026 FESTIVE EXPERIENCE (Error-Isolated) ── */}
+      <ErrorBoundary moduleName="Christmas Festive Experience" fallback={null}>
+        <ChristmasSnowOverlay />
+        <ChristmasTreeWidget />
+        <SantaSleighAnimation />
+        <ChristmasCountdownModal />
+        <ChristmasCelebrationModal />
+        <ChristmasPunchToast />
+      </ErrorBoundary>
 
     </div>
   );

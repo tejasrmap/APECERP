@@ -272,7 +272,7 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
 });
 
 export default function Attendance() {
-  const { triggerPunchCelebration } = useChristmas();
+  const { triggerPunchCelebration, isFestiveSeason } = useChristmas();
   const outletCtx = useOutletContext<any>() || {};
   const setFirestoreError = outletCtx.setFirestoreError || (() => {});
   const isDbActionLoading = outletCtx.isDbActionLoading || false;
@@ -800,7 +800,10 @@ export default function Attendance() {
       const empName = selectedUser.name;
       const empEmail = selectedUser.email;
       startBackgroundTracking(empId, empName, empEmail);
-      startPeriodicLocationTimer(empId, empName, empEmail);
+      // Only run web JS timer if not running native Android foreground service
+      if (!Capacitor.isNativePlatform()) {
+        startPeriodicLocationTimer(empId, empName, empEmail);
+      }
     }
     return () => {
       if (bgTimerRef.current) {
@@ -1136,18 +1139,19 @@ export default function Attendance() {
 
       setPunchSuccess({ type: punchType, time: now, duration: durationStr });
 
-      // Trigger celebratory confetti on punch in and punch out
-      if (punchType === 'punch_in') {
-        triggerPunchInConfetti();
-      } else {
-        triggerPunchOutConfetti();
-      }
-
-      // Trigger festive Christmas punch toast or December 25 celebration
+      // Trigger celebratory confetti (single coordinated engine: festive popup during Christmas, standard otherwise)
       try {
-        triggerPunchCelebration(punchType);
+        if (isFestiveSeason) {
+          triggerPunchCelebration(punchType);
+        } else {
+          if (punchType === 'punch_in') {
+            triggerPunchInConfetti();
+          } else {
+            triggerPunchOutConfetti();
+          }
+        }
       } catch (festiveErr) {
-        console.warn('Christmas punch celebration trigger non-fatal error:', festiveErr);
+        console.warn('Punch celebration trigger non-fatal error:', festiveErr);
       }
 
       // Handle mobile background location tracking hooks
@@ -1168,11 +1172,14 @@ export default function Attendance() {
           selectedUser.name,
           selectedUser.email
         );
-        startPeriodicLocationTimer(
-          selectedUser.employeeId || 'APEC-MEMBER',
-          selectedUser.name,
-          selectedUser.email
-        );
+        // Only run web JS timer on non-native platforms to prevent GPS chip contention & CPU load
+        if (!Capacitor.isNativePlatform()) {
+          startPeriodicLocationTimer(
+            selectedUser.employeeId || 'APEC-MEMBER',
+            selectedUser.name,
+            selectedUser.email
+          );
+        }
       } else {
         stopBackgroundTracking();
         closeTrackingInterruption({

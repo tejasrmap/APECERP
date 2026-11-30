@@ -11,14 +11,21 @@ import { X, Sparkles, CheckCircle2 } from 'lucide-react';
  * that displays following a successful attendance punch during the countdown.
  * Automatically triggers festive Christmas confetti and auto-dismisses after 6 seconds.
  */
-export const ChristmasCountdownPopup: React.FC = () => {
-  const { activePunchToast, dismissPunchToast, info } = useChristmas();
+export const ChristmasCountdownPopup: React.FC = React.memo(() => {
+  const { activePunchToast, dismissPunchToast, info, lifecycleState } = useChristmas();
   const confettiTriggeredRef = useRef<boolean>(false);
   const popupRef = useRef<HTMLDivElement>(null);
 
-  // Trigger festive Christmas confetti when the popup appears
+  // Auto-dismiss if backgrounded
   useEffect(() => {
-    if (activePunchToast && !confettiTriggeredRef.current) {
+    if (!lifecycleState.isForeground && activePunchToast) {
+      dismissPunchToast();
+    }
+  }, [lifecycleState.isForeground, activePunchToast, dismissPunchToast]);
+
+  // Trigger festive Christmas confetti when the popup appears (single burst)
+  useEffect(() => {
+    if (activePunchToast && !confettiTriggeredRef.current && lifecycleState.isForeground) {
       confettiTriggeredRef.current = true;
 
       // Calculate origin coordinates based on popup position
@@ -36,7 +43,7 @@ export const ChristmasCountdownPopup: React.FC = () => {
     if (!activePunchToast) {
       confettiTriggeredRef.current = false;
     }
-  }, [activePunchToast]);
+  }, [activePunchToast, lifecycleState.isForeground]);
 
   return (
     <AnimatePresence>
@@ -51,24 +58,16 @@ export const ChristmasCountdownPopup: React.FC = () => {
           aria-live="polite"
         >
           <motion.div
-            initial={{ opacity: 0, y: -30, scale: 0.94 }}
+            initial={{ opacity: 0, y: -25, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -20, scale: 0.96 }}
-            transition={{ type: 'spring', damping: 24, stiffness: 300, mass: 0.8 }}
-            className="relative overflow-hidden rounded-2xl bg-[#091122]/95 backdrop-blur-xl border border-amber-500/40 p-4 sm:p-5 shadow-[0_16px_40px_rgba(251,191,36,0.22),0_0_30px_rgba(6,182,212,0.12)] text-slate-100"
+            exit={{ opacity: 0, y: -15, scale: 0.98 }}
+            transition={{ duration: 0.25, ease: 'easeOut' }}
+            className="relative overflow-hidden rounded-2xl bg-[#091122]/98 border border-amber-500/40 p-4 sm:p-5 shadow-[0_12px_32px_rgba(0,0,0,0.6)] text-slate-100"
           >
             <style>{`
-              @keyframes festiveGlow {
-                0%, 100% { opacity: 0.4; transform: scale(1); }
-                50% { opacity: 0.85; transform: scale(1.08); }
-              }
               @keyframes timerProgress {
                 0% { width: 100%; }
                 100% { width: 0%; }
-              }
-              @keyframes sparkleFloat {
-                0%, 100% { transform: translateY(0px) rotate(0deg); opacity: 0.7; }
-                50% { transform: translateY(-4px) rotate(15deg); opacity: 1; }
               }
               @media (prefers-reduced-motion: reduce) {
                 .festive-anim {
@@ -77,21 +76,11 @@ export const ChristmasCountdownPopup: React.FC = () => {
               }
             `}</style>
 
-            {/* Ambient Radial Background Glow */}
-            <div
-              className="absolute -top-12 -left-12 w-36 h-36 bg-amber-500/15 rounded-full blur-2xl pointer-events-none festive-anim"
-              style={{ animation: 'festiveGlow 3.5s ease-in-out infinite' }}
-            />
-            <div
-              className="absolute -bottom-12 -right-12 w-36 h-36 bg-emerald-500/15 rounded-full blur-2xl pointer-events-none festive-anim"
-              style={{ animation: 'festiveGlow 3.5s ease-in-out infinite 1.7s' }}
-            />
-
-            {/* Corner Decorative Sparkles */}
-            <div className="absolute top-2 right-10 text-amber-400/50 pointer-events-none festive-anim" style={{ animation: 'sparkleFloat 3s ease-in-out infinite' }}>
+            {/* Corner Decorative Sparkles (Static) */}
+            <div className="absolute top-2 right-10 text-amber-400/50 pointer-events-none text-xs">
               ✦
             </div>
-            <div className="absolute bottom-3 left-4 text-cyan-300/40 text-xs pointer-events-none festive-anim" style={{ animation: 'sparkleFloat 2.6s ease-in-out infinite 0.8s' }}>
+            <div className="absolute bottom-3 left-4 text-cyan-300/40 text-xs pointer-events-none">
               ❄
             </div>
             <div className="absolute top-3 left-14 text-emerald-300/40 text-[10px] pointer-events-none">
@@ -157,6 +146,6 @@ export const ChristmasCountdownPopup: React.FC = () => {
       )}
     </AnimatePresence>
   );
-};
+});
 
 export default ChristmasCountdownPopup;

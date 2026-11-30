@@ -4,6 +4,7 @@ import { Phone, Mail, ArrowRight, CheckCircle2, Loader2, Shield, Lock, KeyRound,
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import SecureSessionLoader from './SecureSessionLoader';
+import ErrorBoundary from './common/ErrorBoundary';
 import { SantaHat, ChristmasSnowOverlay } from './christmas';
 
 export default function Login() {
@@ -124,8 +125,10 @@ export default function Login() {
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_30%,#05070c_80%)]" />
       </div>
 
-      {/* Global Christmas Crystal Snowfall */}
-      <ChristmasSnowOverlay />
+      {/* Global Christmas Crystal Snowfall (Isolated) */}
+      <ErrorBoundary fallback={null}>
+        <ChristmasSnowOverlay />
+      </ErrorBoundary>
 
       <motion.div
         initial={{ opacity: 0, y: 15 }}

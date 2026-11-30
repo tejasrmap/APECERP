@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { CHRISTMAS_CONFIG, ChristmasConfig } from './christmasConfig';
 import { getChristmasInfo, getPunchToastMessage, ChristmasInfo } from './christmasDateUtils';
+import { animationLifecycle, AnimationLifecycleState, PerformanceTier } from '../../utils/animationLifecycleManager';
+import { cleanupConfetti } from '../../utils/confetti';
 
 export interface ChristmasContextValue {
   config: ChristmasConfig;
@@ -11,6 +13,8 @@ export interface ChristmasContextValue {
   celebrationPunchType: 'punch_in' | 'punch_out' | 'general' | null;
   isSantaFlying: boolean;
   activePunchToast: { title: string; message: string; icon: string } | null;
+  lifecycleState: AnimationLifecycleState;
+  performanceTier: PerformanceTier;
   openCountdown: () => void;
   closeCountdown: () => void;
   openCelebration: (punchType?: 'punch_in' | 'punch_out' | 'general') => void;
@@ -18,6 +22,7 @@ export interface ChristmasContextValue {
   triggerPunchCelebration: (punchType: 'punch_in' | 'punch_out') => void;
   triggerSantaSleigh: () => void;
   dismissPunchToast: () => void;
+  setEmergencyDisabled: (disabled: boolean) => void;
 }
 
 const ChristmasContext = createContext<ChristmasContextValue | null>(null);
@@ -30,10 +35,24 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
   const [celebrationPunchType, setCelebrationPunchType] = useState<'punch_in' | 'punch_out' | 'general' | null>(null);
   const [isSantaFlying, setIsSantaFlying] = useState(false);
   const [activePunchToast, setActivePunchToast] = useState<{ title: string; message: string; icon: string } | null>(null);
+  const [lifecycleState, setLifecycleState] = useState<AnimationLifecycleState>(() => animationLifecycle.getState());
 
   // Timers refs for cleanup and duplicate protection
   const toastTimerRef = useRef<any>(null);
   const santaResetTimerRef = useRef<any>(null);
+
+  // Subscribe to Global Animation & Lifecycle Manager
+  useEffect(() => {
+    const unsub = animationLifecycle.subscribe((state) => {
+      setLifecycleState(state);
+      if (!state.isForeground) {
+        // App backgrounded: immediately cancel animations & cleanup
+        setIsSantaFlying(false);
+        cleanupConfetti();
+      }
+    });
+    return unsub;
+  }, []);
 
   // Update date calculation once per minute or after midnight
   useEffect(() => {
@@ -44,12 +63,17 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const isFestiveSeason = useMemo(() => {
+    if (lifecycleState.isEmergencyDisabled) return false;
     return config.enabled && info.isCountdownActive;
-  }, [config.enabled, info.isCountdownActive]);
+  }, [config.enabled, info.isCountdownActive, lifecycleState.isEmergencyDisabled]);
 
-  // Trigger Santa sleigh flight with overlap prevention
+  // Trigger Santa sleigh flight with overlap prevention and lifecycle guards
   const triggerSantaSleigh = useCallback(() => {
     if (!config.enabled || !config.santaSleighEnabled) return;
+    if (!lifecycleState.isForeground || lifecycleState.performanceTier === 'low') return;
+    // Don't trigger Santa if another modal/toast is actively celebrating
+    if (isCountdownOpen || isCelebrationOpen || activePunchToast !== null) return;
+
     setIsSantaFlying((prev) => {
       if (prev) return prev; // Prevent overlapping flights
       if (santaResetTimerRef.current) clearTimeout(santaResetTimerRef.current);
@@ -58,15 +82,18 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
       }, 10500); // Flight animation lasts 9.5s + 1s buffer
       return true;
     });
-  }, [config.enabled, config.santaSleighEnabled]);
+  }, [config.enabled, config.santaSleighEnabled, lifecycleState.isForeground, lifecycleState.performanceTier, isCountdownOpen, isCelebrationOpen, activePunchToast]);
 
-  // Periodic Santa flyover approximately every 60 seconds (randomized between 55 and 65 seconds)
+  // Periodic Santa flyover approximately every 60 seconds (only if foreground and healthy)
   useEffect(() => {
     if (!isFestiveSeason || !config.santaSleighEnabled) return;
+    if (!lifecycleState.isForeground || lifecycleState.performanceTier === 'low') return;
 
     // Initial festive flight after 15 seconds of app launch
     const initialFlightTimeout = setTimeout(() => {
-      triggerSantaSleigh();
+      if (animationLifecycle.getState().isForeground) {
+        triggerSantaSleigh();
+      }
     }, 15000);
 
     // Schedule subsequent flights randomized between 55 and 65 seconds
@@ -74,7 +101,9 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
     const scheduleNextFlight = () => {
       const intervalMs = (55 + Math.random() * 10) * 1000;
       flightTimeout = setTimeout(() => {
-        triggerSantaSleigh();
+        if (animationLifecycle.getState().isForeground) {
+          triggerSantaSleigh();
+        }
         scheduleNextFlight();
       }, intervalMs);
     };
@@ -86,7 +115,7 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
       if (flightTimeout) clearTimeout(flightTimeout);
       if (santaResetTimerRef.current) clearTimeout(santaResetTimerRef.current);
     };
-  }, [isFestiveSeason, config.santaSleighEnabled, triggerSantaSleigh]);
+  }, [isFestiveSeason, config.santaSleighEnabled, lifecycleState.isForeground, lifecycleState.performanceTier, triggerSantaSleigh]);
 
   const openCountdown = useCallback(() => {
     setIsCountdownOpen(true);
@@ -118,6 +147,7 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
   // Trigger countdown popup following verified punch
   const triggerPunchCelebration = useCallback((punchType: 'punch_in' | 'punch_out') => {
     if (!config.enabled || !config.punchCelebrationEnabled || !info.isCountdownActive) return;
+    if (lifecycleState.isEmergencyDisabled) return;
 
     if (info.isChristmasDay) {
       // On December 25, trigger full festive celebration overlay!
@@ -140,13 +170,18 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
         toastTimerRef.current = null;
       }, dismissDuration);
     }
-  }, [config.enabled, config.punchCelebrationEnabled, config.popupAutoDismissMs, info, openCelebration]);
+  }, [config.enabled, config.punchCelebrationEnabled, config.popupAutoDismissMs, info, lifecycleState.isEmergencyDisabled, openCelebration]);
+
+  const setEmergencyDisabled = useCallback((disabled: boolean) => {
+    animationLifecycle.setEmergencyDisabled(disabled);
+  }, []);
 
   // Clean up all timers on unmount
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (santaResetTimerRef.current) clearTimeout(santaResetTimerRef.current);
+      cleanupConfetti();
     };
   }, []);
 
@@ -159,6 +194,8 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
     celebrationPunchType,
     isSantaFlying,
     activePunchToast,
+    lifecycleState,
+    performanceTier: lifecycleState.performanceTier,
     openCountdown,
     closeCountdown,
     openCelebration,
@@ -166,6 +203,7 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
     triggerPunchCelebration,
     triggerSantaSleigh,
     dismissPunchToast,
+    setEmergencyDisabled,
   }), [
     config,
     info,
@@ -175,6 +213,7 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
     celebrationPunchType,
     isSantaFlying,
     activePunchToast,
+    lifecycleState,
     openCountdown,
     closeCountdown,
     openCelebration,
@@ -182,6 +221,7 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
     triggerPunchCelebration,
     triggerSantaSleigh,
     dismissPunchToast,
+    setEmergencyDisabled,
   ]);
 
   return (

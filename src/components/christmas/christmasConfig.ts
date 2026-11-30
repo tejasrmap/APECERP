@@ -26,9 +26,15 @@ export interface ChristmasConfig {
   santaIntervalSeconds: number;
   /** Auto-dismiss duration in milliseconds for the Christmas countdown popup (5-7 seconds) */
   popupAutoDismissMs: number;
-  /** Particle counts optimized for desktop vs mobile */
+  /** Particle counts optimized for desktop vs mobile (strictly 5-8 on mobile) */
   snowParticleCountDesktop: number;
   snowParticleCountMobile: number;
+  /** Adaptive performance mode for mobile Android devices */
+  adaptivePerformance: boolean;
+  /** Low power fallback mode for constrained hardware */
+  lowPowerMode: boolean;
+  /** Emergency master killswitch */
+  emergencyKillSwitch: boolean;
 }
 
 export const CHRISTMAS_CONFIG: ChristmasConfig = {
@@ -43,6 +49,9 @@ export const CHRISTMAS_CONFIG: ChristmasConfig = {
   soundEnabled: false,
   santaIntervalSeconds: 60,
   popupAutoDismissMs: 6000,
-  snowParticleCountDesktop: 22,
-  snowParticleCountMobile: 10,
+  snowParticleCountDesktop: 20,
+  snowParticleCountMobile: 6, // 6 flakes on mobile (within 5-8 requirement)
+  adaptivePerformance: true,
+  lowPowerMode: false,
+  emergencyKillSwitch: false,
 };

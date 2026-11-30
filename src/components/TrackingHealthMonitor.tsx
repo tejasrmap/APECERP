@@ -1069,7 +1069,7 @@ export default function TrackingHealthMonitor() {
               {/* Modal Footer */}
               <div className="p-4 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between">
                 <span className="text-[11px] text-slate-500">
-                  APEC Compliance Monitoring Engine v1.0.17
+                  APEC Compliance Monitoring Engine v1.0.18
                 </span>
                 <button
                   type="button"
