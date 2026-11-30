@@ -539,6 +539,7 @@ public class LocationService extends Service {
         networkExecutor.execute(new Runnable() {
             @Override
             public void run() {
+                HttpURLConnection conn = null;
                 try {
                     String idToken = null;
                     if (apiKey != null && refreshToken != null) {
@@ -546,7 +547,7 @@ public class LocationService extends Service {
                     }
 
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/telemetry");
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setRequestProperty("Content-Type", "application/json");
                     if (idToken != null) {
@@ -604,6 +605,10 @@ public class LocationService extends Service {
                 } catch (final Exception e) {
                     Log.e(TAG, "Telemetry network error", e);
                     queueOfflineLocation(latitude, longitude, accuracy);
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Exception ignored) {}
+                    }
                 }
             }
         });
@@ -687,6 +692,7 @@ public class LocationService extends Service {
         networkExecutor.execute(new Runnable() {
             @Override
             public void run() {
+                HttpURLConnection conn = null;
                 try {
                     String idToken = null;
                     if (apiKey != null && refreshToken != null) {
@@ -694,7 +700,7 @@ public class LocationService extends Service {
                     }
 
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_heartbeats");
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setRequestProperty("Content-Type", "application/json");
                     if (idToken != null) {
@@ -745,6 +751,10 @@ public class LocationService extends Service {
                     Log.d(TAG, "Heartbeat write response: " + code);
                 } catch (Exception e) {
                     Log.w(TAG, "Heartbeat write network error (will retry next interval): " + e.getMessage());
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Exception ignored) {}
+                    }
                 }
             }
         });
@@ -754,7 +764,7 @@ public class LocationService extends Service {
      * Record tracking interruption event to Firestore
      */
     private void recordInterruptionToFirestore(final String eventType, final String severity) {
-        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        final SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
         final String empId = prefs.getString("employeeId", null);
         final String empName = prefs.getString("userName", null);
         final String empEmail = prefs.getString("userEmail", null);
@@ -770,6 +780,7 @@ public class LocationService extends Service {
         networkExecutor.execute(new Runnable() {
             @Override
             public void run() {
+                HttpURLConnection conn = null;
                 try {
                     String idToken = null;
                     if (apiKey != null && refreshToken != null) {
@@ -777,7 +788,7 @@ public class LocationService extends Service {
                     }
 
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_integrity_events");
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setRequestProperty("Content-Type", "application/json");
                     if (idToken != null) {
@@ -823,19 +834,40 @@ public class LocationService extends Service {
                     int code = conn.getResponseCode();
                     Log.d(TAG, "Recorded interruption event " + eventType + ": HTTP " + code);
 
+                    // If successfully recorded, parse generated document ID to enable direct native PATCH on recovery
+                    if (code == 200 || code == 201) {
+                        try {
+                            String resp = readStream(conn.getInputStream());
+                            org.json.JSONObject respObj = new org.json.JSONObject(resp);
+                            String docPath = respObj.optString("name", "");
+                            if (docPath.contains("/")) {
+                                String docId = docPath.substring(docPath.lastIndexOf('/') + 1);
+                                prefs.edit().putString("last_open_interruption_doc_id", docId).apply();
+                                Log.d(TAG, "Saved open interruption docId for recovery: " + docId);
+                            }
+                        } catch (Exception parseEx) {
+                            Log.w(TAG, "Could not parse interruption docId: " + parseEx.getMessage());
+                        }
+                    }
+
                     // Create admin alert as well
                     createAdminAlert(projectId, idToken, empId, empName, empEmail, eventType, severity, nowISO);
                 } catch (Exception e) {
                     Log.e(TAG, "Failed to record interruption to Firestore", e);
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Exception ignored) {}
+                    }
                 }
             }
         });
     }
 
     private void createAdminAlert(String projectId, String idToken, String empId, String empName, String empEmail, String eventType, String severity, String nowISO) {
+        HttpURLConnection conn = null;
         try {
             URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/admin_alerts");
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
             if (idToken != null) {
@@ -871,32 +903,82 @@ public class LocationService extends Service {
             }
 
             conn.getResponseCode();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+            }
+        }
     }
 
     private void closeInterruptionInFirestore(final String eventType, final long durationMs) {
-        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        final SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
         final String empId = prefs.getString("employeeId", null);
         final String empName = prefs.getString("userName", null);
         final String empEmail = prefs.getString("userEmail", null);
         final String apiKey = prefs.getString("apiKey", null);
         final String refreshToken = prefs.getString("refreshToken", null);
         final String projectId = prefs.getString("projectId", null);
+        final String openDocId = prefs.getString("last_open_interruption_doc_id", null);
 
         if (empId == null || projectId == null) return;
 
         networkExecutor.execute(new Runnable() {
             @Override
             public void run() {
-                try {
-                    String idToken = null;
-                    if (apiKey != null && refreshToken != null) {
-                        idToken = refreshIdToken(apiKey, refreshToken);
-                    }
+                String idToken = null;
+                if (apiKey != null && refreshToken != null) {
+                    idToken = refreshIdToken(apiKey, refreshToken);
+                }
 
-                    // Record RESTORED event
+                SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+                sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                String nowISO = sdf.format(new Date());
+
+                // 1. Direct PATCH to close the original open interruption document
+                if (openDocId != null) {
+                    HttpURLConnection patchConn = null;
+                    try {
+                        URL patchUrl = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_integrity_events/" + openDocId + "?updateMask.fieldPaths=status&updateMask.fieldPaths=recoveryTime&updateMask.fieldPaths=durationMs&updateMask.fieldPaths=recoveryStatus");
+                        patchConn = (HttpURLConnection) patchUrl.openConnection();
+                        patchConn.setRequestProperty("X-HTTP-Method-Override", "PATCH");
+                        patchConn.setRequestMethod("POST");
+                        patchConn.setRequestProperty("Content-Type", "application/json");
+                        if (idToken != null) {
+                            patchConn.setRequestProperty("Authorization", "Bearer " + idToken);
+                        }
+                        patchConn.setDoOutput(true);
+                        patchConn.setConnectTimeout(8000);
+
+                        org.json.JSONObject patchFields = new org.json.JSONObject();
+                        patchFields.put("status", new org.json.JSONObject().put("stringValue", "CLOSED"));
+                        patchFields.put("recoveryTime", new org.json.JSONObject().put("stringValue", nowISO));
+                        patchFields.put("durationMs", new org.json.JSONObject().put("integerValue", String.valueOf(durationMs)));
+                        patchFields.put("recoveryStatus", new org.json.JSONObject().put("stringValue", "RESTORED_BY_USER"));
+
+                        org.json.JSONObject patchBody = new org.json.JSONObject();
+                        patchBody.put("fields", patchFields);
+                        byte[] patchData = patchBody.toString().getBytes(StandardCharsets.UTF_8);
+                        try (OutputStream pos = patchConn.getOutputStream()) {
+                            pos.write(patchData);
+                        }
+                        int pCode = patchConn.getResponseCode();
+                        Log.d(TAG, "PATCH open interruption " + openDocId + " HTTP " + pCode);
+                        prefs.edit().remove("last_open_interruption_doc_id").apply();
+                    } catch (Exception pe) {
+                        Log.w(TAG, "PATCH open interruption error: " + pe.getMessage());
+                    } finally {
+                        if (patchConn != null) {
+                            try { patchConn.disconnect(); } catch (Exception ignored) {}
+                        }
+                    }
+                }
+
+                // 2. Record RESTORED event
+                HttpURLConnection conn = null;
+                try {
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_integrity_events");
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setRequestProperty("Content-Type", "application/json");
                     if (idToken != null) {
@@ -904,10 +986,6 @@ public class LocationService extends Service {
                     }
                     conn.setDoOutput(true);
                     conn.setConnectTimeout(8000);
-
-                    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-                    sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-                    String nowISO = sdf.format(new Date());
 
                     org.json.JSONObject fields = new org.json.JSONObject();
                     fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
@@ -934,6 +1012,10 @@ public class LocationService extends Service {
                     Log.d(TAG, "Recorded recovery event: HTTP " + code);
                 } catch (Exception e) {
                     Log.e(TAG, "Failed to record recovery to Firestore", e);
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Exception ignored) {}
+                    }
                 }
             }
         });
@@ -990,49 +1072,53 @@ public class LocationService extends Service {
 
                 URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/telemetry");
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Content-Type", "application/json");
-                if (idToken != null) {
-                    conn.setRequestProperty("Authorization", "Bearer " + idToken);
-                }
-                conn.setDoOutput(true);
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
+                try {
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    if (idToken != null) {
+                        conn.setRequestProperty("Authorization", "Bearer " + idToken);
+                    }
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
 
-                org.json.JSONObject fields = new org.json.JSONObject();
-                fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
-                fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
-                fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
-                fields.put("type", new org.json.JSONObject().put("stringValue", "telemetry"));
-                fields.put("photoUrl", new org.json.JSONObject().put("nullValue", org.json.JSONObject.NULL));
+                    org.json.JSONObject fields = new org.json.JSONObject();
+                    fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+                    fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
+                    fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
+                    fields.put("type", new org.json.JSONObject().put("stringValue", "telemetry"));
+                    fields.put("photoUrl", new org.json.JSONObject().put("nullValue", org.json.JSONObject.NULL));
 
-                org.json.JSONObject locFields = new org.json.JSONObject();
-                locFields.put("latitude", new org.json.JSONObject().put("doubleValue", latitude));
-                locFields.put("longitude", new org.json.JSONObject().put("doubleValue", longitude));
-                locFields.put("accuracy", new org.json.JSONObject().put("doubleValue", accuracy));
-                locFields.put("address", new org.json.JSONObject().put("stringValue", "Offline Telemetry (Sync)"));
+                    org.json.JSONObject locFields = new org.json.JSONObject();
+                    locFields.put("latitude", new org.json.JSONObject().put("doubleValue", latitude));
+                    locFields.put("longitude", new org.json.JSONObject().put("doubleValue", longitude));
+                    locFields.put("accuracy", new org.json.JSONObject().put("doubleValue", accuracy));
+                    locFields.put("address", new org.json.JSONObject().put("stringValue", "Offline Telemetry (Sync)"));
 
-                org.json.JSONObject locationMap = new org.json.JSONObject();
-                locationMap.put("mapValue", new org.json.JSONObject().put("fields", locFields));
-                fields.put("location", locationMap);
+                    org.json.JSONObject locationMap = new org.json.JSONObject();
+                    locationMap.put("mapValue", new org.json.JSONObject().put("fields", locFields));
+                    fields.put("location", locationMap);
 
-                fields.put("timestamp", new org.json.JSONObject().put("timestampValue", sdf.format(new Date(timestampMs))));
+                    fields.put("timestamp", new org.json.JSONObject().put("timestampValue", sdf.format(new Date(timestampMs))));
 
-                org.json.JSONObject requestBody = new org.json.JSONObject();
-                requestBody.put("fields", fields);
-                String jsonBody = requestBody.toString();
+                    org.json.JSONObject requestBody = new org.json.JSONObject();
+                    requestBody.put("fields", fields);
+                    String jsonBody = requestBody.toString();
 
-                byte[] postData = jsonBody.getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(postData);
-                }
+                    byte[] postData = jsonBody.getBytes(StandardCharsets.UTF_8);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(postData);
+                    }
 
-                int respCode = conn.getResponseCode();
-                if (respCode == 200 || respCode == 201) {
-                    sentCount++;
-                } else {
-                    Log.e(TAG, "Failed to send queued location " + i + ": HTTP " + respCode);
-                    break;
+                    int respCode = conn.getResponseCode();
+                    if (respCode == 200 || respCode == 201) {
+                        sentCount++;
+                    } else {
+                        Log.e(TAG, "Failed to send queued location " + i + ": HTTP " + respCode);
+                        break;
+                    }
+                } finally {
+                    conn.disconnect();
                 }
             }
 
@@ -1050,9 +1136,10 @@ public class LocationService extends Service {
     }
 
     private String refreshIdToken(String apiKey, String refreshToken) {
+        HttpURLConnection conn = null;
         try {
             URL url = new URL("https://securetoken.googleapis.com/v1/token?key=" + apiKey);
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
             conn.setDoOutput(true);
@@ -1073,6 +1160,10 @@ public class LocationService extends Service {
             }
         } catch (Exception e) {
             Log.e(TAG, "Token refresh exception", e);
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+            }
         }
         return null;
     }

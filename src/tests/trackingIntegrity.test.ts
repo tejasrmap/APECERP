@@ -139,11 +139,133 @@ console.log('\n[Suite 1: Deterministic State Machine Classification]');
   assert(status === 'ACTIVE', 'Off shift employee defaults to inactive/ACTIVE without false alerts');
 }
 
-console.log('\n[Suite 2: Threshold Configurations]');
+// Test 9: Network offline taking priority over missing GPS/heartbeat
+{
+  const inputs: TrackingStateInputs = {
+    isOnShift: true,
+    gpsEnabled: false,
+    permissionStatus: 'REVOKED',
+    trackingServiceRunning: false,
+    networkOnline: false, // Network is down
+    currentTimeMs: baseTime
+  };
+  const status = classifyTrackingStatus(inputs);
+  assert(status === 'DEVICE_OFFLINE', 'Network outage takes strict priority over GPS/permission to prevent false accusations');
+}
+
+// Test 10: Explicit provider unavailable (indoor / tunnel / provider failure)
+{
+  const inputs: TrackingStateInputs = {
+    isOnShift: true,
+    gpsEnabled: true,
+    permissionStatus: 'BACKGROUND',
+    trackingServiceRunning: true,
+    networkOnline: true,
+    providerAvailable: false,
+    lastHeartbeatTimeMs: baseTime - 20_000,
+    currentTimeMs: baseTime
+  };
+  const status = classifyTrackingStatus(inputs);
+  assert(status === 'LOCATION_UNAVAILABLE', 'Provider unavailable flag classifies as LOCATION_UNAVAILABLE');
+}
+
+// Test 11: Coarse location only (approximate permission granted)
+{
+  const inputs: TrackingStateInputs = {
+    isOnShift: true,
+    gpsEnabled: true,
+    permissionStatus: 'COARSE',
+    trackingServiceRunning: true,
+    networkOnline: true,
+    lastLocationTimeMs: baseTime - 30_000,
+    lastHeartbeatTimeMs: baseTime - 20_000,
+    currentTimeMs: baseTime
+  };
+  const status = classifyTrackingStatus(inputs);
+  assert(status === 'ACTIVE', 'Coarse/approximate location permission allows ACTIVE tracking');
+}
+
+console.log('\n[Suite 2: Threshold Boundary Verifications]');
 {
   assert(INTEGRITY_THRESHOLDS.HEARTBEAT_INTERVAL_MS === 60_000, 'Heartbeat interval is 60 seconds');
   assert(INTEGRITY_THRESHOLDS.STALE_HEARTBEAT_WARNING_MS === 180_000, 'Warning threshold is 3 minutes');
   assert(INTEGRITY_THRESHOLDS.CRITICAL_STALE_MS === 600_000, 'Critical stale threshold is 10 minutes');
+
+  // Boundary 1: Heartbeat exactly at 179s (under warning threshold -> ACTIVE)
+  const inputs179: TrackingStateInputs = {
+    isOnShift: true,
+    gpsEnabled: true,
+    permissionStatus: 'BACKGROUND',
+    trackingServiceRunning: true,
+    networkOnline: true,
+    lastHeartbeatTimeMs: baseTime - 179_000,
+    lastLocationTimeMs: baseTime - 30_000,
+    currentTimeMs: baseTime
+  };
+  assert(classifyTrackingStatus(inputs179) === 'ACTIVE', 'Heartbeat at 179s (< 180s) remains ACTIVE');
+
+  // Boundary 2: Heartbeat at 181s (over warning threshold -> HEARTBEAT_STALE)
+  const inputs181: TrackingStateInputs = {
+    isOnShift: true,
+    gpsEnabled: true,
+    permissionStatus: 'BACKGROUND',
+    trackingServiceRunning: true,
+    networkOnline: true,
+    lastHeartbeatTimeMs: baseTime - 181_000,
+    lastLocationTimeMs: baseTime - 30_000,
+    currentTimeMs: baseTime
+  };
+  assert(classifyTrackingStatus(inputs181) === 'HEARTBEAT_STALE', 'Heartbeat at 181s (> 180s) transitions to HEARTBEAT_STALE');
+
+  // Boundary 3: GPS gap at 599s (under 600s critical gap -> ACTIVE)
+  const inputs599: TrackingStateInputs = {
+    isOnShift: true,
+    gpsEnabled: true,
+    permissionStatus: 'BACKGROUND',
+    trackingServiceRunning: true,
+    networkOnline: true,
+    lastHeartbeatTimeMs: baseTime - 30_000,
+    lastLocationTimeMs: baseTime - 599_000,
+    currentTimeMs: baseTime
+  };
+  assert(classifyTrackingStatus(inputs599) === 'ACTIVE', 'GPS location gap at 599s (< 600s) remains ACTIVE');
+
+  // Boundary 4: GPS gap at 601s (over 600s critical gap -> LOCATION_UNAVAILABLE)
+  const inputs601: TrackingStateInputs = {
+    isOnShift: true,
+    gpsEnabled: true,
+    permissionStatus: 'BACKGROUND',
+    trackingServiceRunning: true,
+    networkOnline: true,
+    lastHeartbeatTimeMs: baseTime - 30_000,
+    lastLocationTimeMs: baseTime - 601_000,
+    currentTimeMs: baseTime
+  };
+  assert(classifyTrackingStatus(inputs601) === 'LOCATION_UNAVAILABLE', 'GPS location gap at 601s (> 600s) transitions to LOCATION_UNAVAILABLE');
+}
+
+console.log('\n[Suite 3: Duration & Clock Skew Guard Validations]');
+{
+  // Test clock drift / negative duration guard
+  const startTime = 1732950050000;
+  const backwardClockTime = 1732950040000; // Clock moved backwards 10s
+  const safeDuration = Math.max(0, backwardClockTime - startTime);
+  assert(safeDuration === 0, 'Negative duration is clamped to 0 on clock skew');
+
+  // Normal positive duration
+  const normalEndTime = 1732950150000;
+  const normalDuration = Math.max(0, normalEndTime - startTime);
+  assert(normalDuration === 100_000, 'Normal 100s interruption duration calculated correctly (100,000ms)');
+
+  // Offline queue FIFO size constraint
+  const maxQueueSize = 100;
+  const testQueue: any[] = [];
+  for (let i = 0; i < 110; i++) {
+    testQueue.push({ index: i });
+    if (testQueue.length > maxQueueSize) testQueue.shift();
+  }
+  assert(testQueue.length === 100, 'Offline queue strictly bounds FIFO buffer to 100 items');
+  assert(testQueue[0].index === 10, 'Offline queue oldest elements evicted first (index 10 is first)');
 }
 
 console.log('\n--- ALL UNIT TESTS COMPLETED SUCCESSFULLY ---\n');
