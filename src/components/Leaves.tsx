@@ -1757,7 +1757,7 @@ export default function Leaves() {
               initial={{ opacity: 0, scale: 0.95, y: 15 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 15 }}
-              className="relative z-10 w-full max-w-xl bg-[#0c1427] border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl overflow-y-auto max-h-[90vh]"
+              className="relative z-10 w-full max-w-xl bg-[#0c1427] border border-slate-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 sm:p-8 shadow-2xl overflow-y-auto max-h-[90vh]"
             >
               <div className="flex items-center justify-between pb-4 border-b border-slate-800">
                 <div className="flex items-center gap-3">
@@ -1984,7 +1984,7 @@ export default function Leaves() {
               initial={{ opacity: 0, scale: 0.95, y: 15 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 15 }}
-              className="relative z-10 w-full max-w-2xl bg-[#0c1427] border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl overflow-y-auto max-h-[90vh] space-y-6"
+              className="relative z-10 w-full max-w-2xl bg-[#0c1427] border border-slate-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 sm:p-8 shadow-2xl overflow-y-auto max-h-[90vh] space-y-6"
             >
               {/* Header */}
               <div className="flex items-center justify-between pb-4 border-b border-slate-800">
@@ -2250,7 +2250,7 @@ export default function Leaves() {
               initial={{ opacity: 0, scale: 0.95, y: 15 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 15 }}
-              className="relative z-10 w-full max-w-xl bg-[#0c1427] border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl overflow-y-auto max-h-[90vh]"
+              className="relative z-10 w-full max-w-xl bg-[#0c1427] border border-slate-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 sm:p-8 shadow-2xl overflow-y-auto max-h-[90vh]"
             >
               <div className="flex items-center justify-between pb-4 border-b border-slate-800">
                 <div className="flex items-center gap-3">
@@ -2377,7 +2377,7 @@ export default function Leaves() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative z-10 w-full max-w-md bg-[#0c1427] border border-emerald-500/30 rounded-3xl p-6 shadow-2xl space-y-4"
+              className="relative z-10 w-full max-w-md bg-[#0c1427] border border-emerald-500/30 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl space-y-4"
             >
               <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mx-auto">
                 <CheckCircle2 className="w-6 h-6" />
@@ -2426,7 +2426,7 @@ export default function Leaves() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative z-10 w-full max-w-md bg-[#0c1427] border border-rose-500/30 rounded-3xl p-6 shadow-2xl space-y-4"
+              className="relative z-10 w-full max-w-md bg-[#0c1427] border border-rose-500/30 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl space-y-4"
             >
               <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400 mx-auto">
                 <XCircle className="w-6 h-6" />
@@ -2487,7 +2487,7 @@ export default function Leaves() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative z-10 w-full max-w-md bg-[#0c1427] border border-slate-700 rounded-3xl p-6 shadow-2xl space-y-4"
+              className="relative z-10 w-full max-w-md bg-[#0c1427] border border-slate-700 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl space-y-4"
             >
               <div className="w-12 h-12 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 mx-auto">
                 <Ban className="w-6 h-6" />
@@ -2548,7 +2548,7 @@ export default function Leaves() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative z-10 w-full max-w-md bg-[#0c1427] border border-rose-500/40 rounded-3xl p-6 shadow-2xl space-y-4 text-center"
+              className="relative z-10 w-full max-w-md bg-[#0c1427] border border-rose-500/40 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl space-y-4 text-center"
             >
               <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400 mx-auto">
                 <Trash2 className="w-6 h-6" />
