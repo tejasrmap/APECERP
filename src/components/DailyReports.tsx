@@ -803,7 +803,7 @@ export default function DailyReports() {
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="max-w-3xl mx-auto glass-card p-8 rounded-3xl space-y-6"
+              className="max-w-3xl mx-auto glass-card p-4 sm:p-8 rounded-2xl sm:rounded-3xl space-y-6"
             >
               <div className="border-b border-slate-800 pb-3 flex justify-between items-center">
                 <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider">
@@ -1084,30 +1084,30 @@ export default function DailyReports() {
             >
               
               {/* Filters Panel */}
-              <div className="p-6 rounded-[2rem] glass-card space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="p-4 sm:p-6 rounded-2xl sm:rounded-[2rem] glass-card space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400">
                     Search & Query Filters
                   </h3>
                   
                   {/* Date range inputs */}
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 w-full sm:w-auto">
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">From:</span>
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider shrink-0 w-10 sm:w-auto">From:</span>
                       <input 
                         type="date"
                         value={startDateStr}
                         onChange={(e) => setStartDateStr(e.target.value)}
-                        className="bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-xl px-4 py-2 text-xs shadow-sm text-slate-200 focus:outline-none font-mono"
+                        className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-xl px-3 sm:px-4 py-2 text-xs shadow-sm text-slate-200 focus:outline-none font-mono"
                       />
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">To:</span>
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider shrink-0 w-10 sm:w-auto">To:</span>
                       <input 
                         type="date"
                         value={endDateStr}
                         onChange={(e) => setEndDateStr(e.target.value)}
-                        className="bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-xl px-4 py-2 text-xs shadow-sm text-slate-200 focus:outline-none font-mono"
+                        className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-xl px-3 sm:px-4 py-2 text-xs shadow-sm text-slate-200 focus:outline-none font-mono"
                       />
                     </div>
                   </div>
@@ -1269,7 +1269,7 @@ export default function DailyReports() {
               </div>
 
               {/* Main Directory Table / Cards */}
-              <div className="glass-card rounded-[2rem] p-6 space-y-6">
+              <div className="glass-card rounded-2xl sm:rounded-[2rem] p-4 sm:p-6 space-y-6">
                 <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider mb-4 border-b border-slate-900 pb-3 font-mono">
                   Registered Progress Logs ({filteredReports.length})
                 </h4>

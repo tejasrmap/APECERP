@@ -445,20 +445,20 @@ export default function Dashboard() {
       <main className="flex-1 flex flex-col min-w-0 z-10 relative overflow-hidden h-full">
         {/* Header */}
         <header 
-          className="border-b border-slate-800 bg-slate-900/70 backdrop-blur-md flex items-center justify-between px-4 lg:px-8 shrink-0 relative z-20"
+          className="border-b border-slate-800 bg-slate-900/70 backdrop-blur-md flex items-center justify-between px-3 sm:px-4 lg:px-8 shrink-0 relative z-20 min-h-[3.5rem] sm:min-h-[4rem]"
           style={{
             paddingTop: 'env(safe-area-inset-top, 0px)',
-            minHeight: 'calc(4rem + env(safe-area-inset-top, 0px))'
           }}
         >
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button 
               onClick={() => setIsSidebarOpen(true)}
-              className="lg:hidden p-2.5 rounded-xl bg-slate-900/60 border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors active:scale-95 duration-200 cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
+              className="lg:hidden p-2 rounded-xl bg-slate-900/60 border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors active:scale-95 duration-200 cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
+              aria-label="Open navigation menu"
             >
-              <Menu className="w-5.5 h-5.5" />
+              <Menu className="w-5 h-5" />
             </button>
-            <h2 className="text-lg lg:text-xl font-bold text-slate-100 tracking-tight">
+            <h2 className="text-base sm:text-lg lg:text-xl font-bold text-slate-100 tracking-tight truncate max-w-[190px] xs:max-w-[260px] sm:max-w-none">
               {activeTab === 'Workforce' ? 'Communication Center' : activeTab}
             </h2>
           </div>
@@ -576,7 +576,7 @@ export default function Dashboard() {
               navigate('/dashboard/workforce');
               setActiveToast(null);
             }}
-            className="fixed z-[100] bottom-4 left-3 right-3 sm:bottom-6 sm:right-6 sm:left-auto sm:max-w-sm bg-[#0e1422]/95 backdrop-blur-md border border-cyan-500/30 p-3.5 sm:p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group pointer-events-auto"
+            className="fixed z-40 bottom-4 left-3 right-3 sm:bottom-6 sm:right-6 sm:left-auto sm:max-w-sm bg-[#0e1422]/95 backdrop-blur-md border border-cyan-500/30 p-3.5 sm:p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group pointer-events-auto"
           >
             <div className="w-10 h-10 rounded-full bg-cyan-950/40 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shrink-0">
               <MessageSquare className="w-5 h-5" />

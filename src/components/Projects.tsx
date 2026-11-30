@@ -417,7 +417,7 @@ export default function Projects() {
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
-            className="max-w-xl glass-card p-6 rounded-[2rem] shadow-sm"
+            className="max-w-xl glass-card p-4 sm:p-6 rounded-2xl sm:rounded-[2rem] shadow-sm"
           >
             <h4 className="text-sm font-bold text-slate-100 mb-4">
               {editingProjectId ? 'Edit APEC Installation' : 'Register New APEC Installation'}
@@ -431,17 +431,17 @@ export default function Projects() {
                   onChange={(e) => setNewProjectName(e.target.value)}
                   placeholder="e.g. Grid Substation Hubli"
                   required
-                  className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-2xl py-3.5 px-4 focus:outline-none focus:border-cyan-500 transition-all text-sm shadow-sm"
+                  className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-xl sm:rounded-2xl py-3 sm:py-3.5 px-4 focus:outline-none focus:border-cyan-500 transition-all text-sm shadow-sm"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-400 uppercase ml-1 tracking-wider">Status</label>
                   <div className="relative">
                     <button
                       type="button"
                       onClick={() => setIsStatusDropdownOpen(!isStatusDropdownOpen)}
-                      className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-2xl py-3.5 px-4 focus:outline-none focus:border-cyan-500 text-sm cursor-pointer flex justify-between items-center text-left transition-all shadow-sm"
+                      className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-xl sm:rounded-2xl py-3 sm:py-3.5 px-4 focus:outline-none focus:border-cyan-500 text-sm cursor-pointer flex justify-between items-center text-left transition-all shadow-sm"
                     >
                       <span className="text-slate-100">{newProjectStatus}</span>
                       <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform ${isStatusDropdownOpen ? 'rotate-180' : ''}`} />
@@ -485,12 +485,12 @@ export default function Projects() {
                     value={newProjectSite}
                     onChange={(e) => setNewProjectSite(e.target.value)}
                     placeholder="e.g. Site A"
-                    className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-2xl py-3.5 px-4 focus:outline-none focus:border-cyan-500 transition-all text-sm shadow-sm"
+                    className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-xl sm:rounded-2xl py-3 sm:py-3.5 px-4 focus:outline-none focus:border-cyan-500 transition-all text-sm shadow-sm"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-400 uppercase ml-1 tracking-wider">Latitude</label>
                   <input
@@ -498,7 +498,7 @@ export default function Projects() {
                     value={newProjectLat}
                     onChange={(e) => setNewProjectLat(e.target.value)}
                     placeholder="e.g. 15.3647 (Optional)"
-                    className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-2xl py-3.5 px-4 focus:outline-none focus:border-cyan-500 transition-all text-sm shadow-sm"
+                    className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-xl sm:rounded-2xl py-3 sm:py-3.5 px-4 focus:outline-none focus:border-cyan-500 transition-all text-sm shadow-sm"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -508,7 +508,7 @@ export default function Projects() {
                     value={newProjectLng}
                     onChange={(e) => setNewProjectLng(e.target.value)}
                     placeholder="e.g. 75.1240 (Optional)"
-                    className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-2xl py-3.5 px-4 focus:outline-none focus:border-cyan-500 transition-all text-sm shadow-sm"
+                    className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-xl sm:rounded-2xl py-3 sm:py-3.5 px-4 focus:outline-none focus:border-cyan-500 transition-all text-sm shadow-sm"
                   />
                 </div>
               </div>

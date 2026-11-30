@@ -1615,20 +1615,20 @@ export default function Scheduling() {
                   initial={{ opacity: 0, scale: 0.95, y: 10 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                  className="relative w-full max-w-lg glass-card p-6 rounded-2xl shadow-2xl border border-white/10 z-10 space-y-6 text-slate-100"
+                  className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto glass-card p-4 sm:p-6 rounded-2xl shadow-2xl border border-white/10 z-10 space-y-5 sm:space-y-6 text-slate-100"
                 >
                   {/* Modal Header */}
                   <div className="flex justify-between items-start">
                     <div>
                       <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-widest font-mono">Shift Details</span>
-                      <h4 className="text-lg font-bold mt-1 text-slate-100 flex items-center gap-2">
-                        <MapPin className="w-5 h-5 text-cyan-400" />
-                        {shift.projectName}
+                      <h4 className="text-base sm:text-lg font-bold mt-1 text-slate-100 flex items-center gap-2">
+                        <MapPin className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-cyan-400 shrink-0" />
+                        <span className="truncate">{shift.projectName}</span>
                       </h4>
                     </div>
                     <button 
                       onClick={() => setSelectedShiftForDetails(null)}
-                      className="p-1 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-all cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-all cursor-pointer shrink-0"
                     >
                       <X className="w-5 h-5" />
                     </button>
@@ -1716,8 +1716,8 @@ export default function Scheduling() {
                   {/* Edit Controls for Admins */}
                   {isScheduler && (
                     <div className="pt-2 border-t border-slate-900 space-y-4">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="space-y-1">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                        <div className="space-y-1 w-full sm:w-auto">
                           <span className="text-[9.5px] font-semibold text-slate-400 uppercase tracking-wider block">Manual Status Override</span>
                           <div className="relative">
                             <select
@@ -1727,7 +1727,7 @@ export default function Scheduling() {
                                 await handleUpdateStatus(shift.id, newStat);
                                 setSelectedShiftForDetails(prev => prev ? { ...prev, status: newStat } : null);
                               }}
-                              className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-cyan-500 cursor-pointer min-w-[130px]"
+                              className="w-full sm:w-auto bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-cyan-500 cursor-pointer min-w-[130px]"
                             >
                               <option value="Scheduled">Scheduled</option>
                               <option value="On Time">On Time</option>
@@ -1737,13 +1737,13 @@ export default function Scheduling() {
                           </div>
                         </div>
 
-                        <div className="sm:text-right pt-2 sm:pt-0">
+                        <div className="pt-2 sm:pt-0 w-full sm:w-auto">
                           <button
                             onClick={async () => {
                               setSelectedShiftForDetails(null);
                               await handleDeleteShift(shift.id);
                             }}
-                            className="px-3.5 py-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 hover:border-rose-500/30 text-rose-400 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ml-auto"
+                            className="w-full sm:w-auto px-3.5 py-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 hover:border-rose-500/30 text-rose-400 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                             Cancel Dispatch Shift

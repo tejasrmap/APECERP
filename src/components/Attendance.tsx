@@ -329,6 +329,7 @@ export default function Attendance() {
 
   // Google Play prominent location disclosure modal state
   const [showProminentDisclosure, setShowProminentDisclosure] = useState(false);
+  const [expandedLocationLogId, setExpandedLocationLogId] = useState<string | null>(null);
 
   // Geofencing related states and memo hooks
   const [projectsList, setProjectsList] = useState<any[]>([]);
@@ -1871,9 +1872,13 @@ export default function Attendance() {
 
                           {/* Location address */}
                           <div className="pt-1 flex flex-col gap-0.5 text-[10px] text-slate-450 leading-relaxed font-mono">
-                            <div className="flex items-start gap-1">
-                              <MapPin className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
-                              <span className="truncate flex-1" title={log.location?.address}>
+                            <div 
+                              onClick={() => setExpandedLocationLogId(expandedLocationLogId === log.id ? null : log.id)}
+                              className="flex items-start gap-1 cursor-pointer group/loc"
+                              title="Click to expand/collapse full address"
+                            >
+                              <MapPin className="w-3 h-3 text-slate-500 group-hover/loc:text-cyan-400 shrink-0 mt-0.5 transition-colors" />
+                              <span className={`flex-1 transition-all ${expandedLocationLogId === log.id ? 'break-words text-slate-300' : 'truncate'} group-hover/loc:text-slate-300`}>
                                 {log.location?.address || 'Unknown coordinates'}
                               </span>
                             </div>

@@ -297,11 +297,11 @@ export default function Leads() {
           <h3 className="text-base font-semibold text-slate-100 uppercase tracking-wider">Leads Pipeline</h3>
           <p className="text-xs text-slate-400 mt-1">Submit opportunities and track client conversions</p>
         </div>
-        <div className="flex gap-1.5 bg-slate-900/60 p-1 rounded-2xl border border-slate-800 shadow-[inset_0_2px_4px_rgba(0,0,0,0.1)]">
+        <div className="flex gap-1.5 bg-slate-900/60 p-1 rounded-2xl border border-slate-800 shadow-[inset_0_2px_4px_rgba(0,0,0,0.1)] w-full sm:w-auto overflow-x-auto max-w-full">
           {isAdmin && (
             <button
               onClick={() => setActiveTab('all-leads')}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
+              className={`px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap flex-1 sm:flex-none text-center ${
                 activeTab === 'all-leads' 
                   ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/20 shadow-md' 
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -312,7 +312,7 @@ export default function Leads() {
           )}
           <button
             onClick={() => setActiveTab('submit')}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
+            className={`px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap flex-1 sm:flex-none text-center ${
               activeTab === 'submit' 
                 ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/20 shadow-md' 
                 : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -322,7 +322,7 @@ export default function Leads() {
           </button>
           <button
             onClick={() => setActiveTab('my-leads')}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
+            className={`px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap flex-1 sm:flex-none text-center ${
               activeTab === 'my-leads' 
                 ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/20 shadow-md' 
                 : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -510,9 +510,24 @@ export default function Leads() {
               className="h-full flex flex-col space-y-4"
             >
               {leadsLoading ? (
-                <div className="flex-1 flex items-center justify-center py-20 text-slate-400">
-                  <Clock className="w-6 h-6 animate-spin text-cyan-400 mr-3" />
-                  <span>Loading submissions...</span>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {[1, 2, 3, 4, 5, 6].map((i) => (
+                    <div key={i} className="glass-card p-5 rounded-[2rem] border border-slate-800/80 animate-pulse space-y-4">
+                      <div className="flex justify-between items-center">
+                        <div className="h-4 w-32 bg-slate-800 rounded"></div>
+                        <div className="h-5 w-16 bg-slate-800 rounded-full"></div>
+                      </div>
+                      <div className="space-y-2">
+                        <div className="h-3 w-3/4 bg-slate-800/70 rounded"></div>
+                        <div className="h-3 w-1/2 bg-slate-800/70 rounded"></div>
+                      </div>
+                      <div className="h-12 bg-slate-900/60 rounded-xl border border-slate-800/40"></div>
+                      <div className="pt-2 border-t border-slate-800/60 flex justify-between">
+                        <div className="h-2.5 w-24 bg-slate-800/60 rounded"></div>
+                        <div className="h-2.5 w-16 bg-slate-800/60 rounded"></div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : myLeads.length === 0 ? (
                 <div className="glass-card p-12 rounded-[2rem] text-center border border-slate-800/80 text-slate-500 text-sm">
@@ -664,9 +679,19 @@ export default function Leads() {
 
               {/* Data Table */}
               {leadsLoading ? (
-                <div className="flex justify-center py-20 text-slate-400">
-                  <Clock className="w-6 h-6 animate-spin text-cyan-400 mr-3" />
-                  <span>Loading Pipeline Database...</span>
+                <div className="space-y-3">
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className="glass-card p-4 rounded-2xl border border-slate-800/80 animate-pulse space-y-3">
+                      <div className="flex justify-between items-center">
+                        <div className="h-4 w-40 bg-slate-800 rounded"></div>
+                        <div className="h-4 w-20 bg-slate-800 rounded"></div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-900/50">
+                        <div className="h-8 bg-slate-800/60 rounded"></div>
+                        <div className="h-8 bg-slate-800/60 rounded"></div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : filteredAllLeads.length === 0 ? (
                 <div className="glass-card p-12 rounded-[2rem] text-center border border-slate-800 text-slate-550 text-sm">
