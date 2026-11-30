@@ -79,11 +79,13 @@ export default function TrackingHealthMonitor() {
       const map: Record<string, any> = {};
       snap.docs.forEach((d) => {
         const data = d.data();
-        const empId = data.employeeId;
-        // Keep newest heartbeat per employee
-        if (empId && !map[empId]) {
-          map[empId] = { id: d.id, ...data };
-        }
+        const keys = [data.employeeId, data.userId, data.userEmail?.toLowerCase(), d.id].filter(Boolean);
+        // Keep newest heartbeat per employee key
+        keys.forEach(k => {
+          if (!map[k]) {
+            map[k] = { id: d.id, ...data };
+          }
+        });
       });
       setHeartbeats(map);
       setLoading(false);
@@ -150,10 +152,12 @@ export default function TrackingHealthMonitor() {
       const map: Record<string, any> = {};
       snap.docs.forEach((d) => {
         const data = d.data();
-        const empId = data.employeeId;
-        if (empId && !map[empId]) {
-          map[empId] = { id: d.id, ...data };
-        }
+        const keys = [data.employeeId, data.userId, data.userEmail?.toLowerCase(), d.id].filter(Boolean);
+        keys.forEach(k => {
+          if (!map[k]) {
+            map[k] = { id: d.id, ...data };
+          }
+        });
       });
       setLatestTelemetry(map);
     }, (err) => {
@@ -170,8 +174,8 @@ export default function TrackingHealthMonitor() {
 
     return teamList.map((member: any) => {
       const empId = member.employeeId || member.id;
-      const hb = heartbeats[empId];
-      const tel = latestTelemetry[empId];
+      const hb = heartbeats[empId] || (member.id && heartbeats[member.id]) || (member.email && heartbeats[member.email.toLowerCase()]);
+      const tel = latestTelemetry[empId] || (member.id && latestTelemetry[member.id]) || (member.email && latestTelemetry[member.email.toLowerCase()]);
 
       // Check shift
       const shift = schedulesList.find((s: any) =>
@@ -1060,7 +1064,7 @@ export default function TrackingHealthMonitor() {
               {/* Modal Footer */}
               <div className="p-4 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between">
                 <span className="text-[11px] text-slate-500">
-                  APEC Compliance Monitoring Engine v1.0.14
+                  APEC Compliance Monitoring Engine v1.0.15
                 </span>
                 <button
                   type="button"

@@ -1,0 +1,598 @@
+/**
+ * APEC ERP - Live Tracking & Telemetry Engine
+ * 
+ * Provides unified coordinate validation, identity resolution,
+ * telemetry aggregation, geofence calculation, and resilient state handling
+ * across Live Tracking, Tracking Health Monitor, and field telemetry.
+ */
+
+import { LocationCoordinates } from '../types/trackingIntegrity';
+
+export interface ValidatedCoordinates {
+  latitude: number;
+  longitude: number;
+  accuracy?: number;
+  timestamp?: Date;
+}
+
+export interface EmployeeProfile {
+  id: string; // document id
+  employeeId?: string;
+  email?: string;
+  name?: string;
+  role?: string;
+  designation?: string;
+  branch?: string;
+  department?: string;
+  phone?: string;
+  avatar?: string;
+  photoUrl?: string | null;
+  [key: string]: any;
+}
+
+export type LiveConnectionState =
+  | 'CONNECTING'
+  | 'CONNECTED'
+  | 'DEGRADED'
+  | 'OFFLINE'
+  | 'NO_DATA'
+  | 'ERROR';
+
+export type TechnicianTrackingStatus =
+  | 'LIVE'               // GPS or heartbeat < 3 mins
+  | 'STALE'              // 3 to 10 mins
+  | 'OFFLINE'            // Device offline or > 10 mins
+  | 'GPS_DISABLED'       // GPS hardware toggled off
+  | 'PERMISSION_REVOKED' // Location permission revoked
+  | 'INTERRUPTED'        // Background service killed
+  | 'NO_FIX';            // Clocked in or transmitting, but coordinates invalid / no GPS fix
+
+export interface LiveTrackingRecord {
+  id: string; // Primary key (team id or employeeId or email)
+  employeeId: string;
+  name: string;
+  email: string;
+  phone?: string;
+  photoUrl: string | null;
+  branch: string;
+  role: string;
+  avatar?: string;
+
+  // Shift & Attendance
+  isOnShift: boolean;
+  isClockedIn: boolean;
+  clockInTime?: Date | null;
+  shiftTitle?: string | null;
+  assignedProjectName?: string | null;
+  assignedProjectId?: string | null;
+
+  // Tracking & Diagnostics
+  trackingStatus: TechnicianTrackingStatus;
+  isVerifiedOnSite: boolean;
+  siteDistanceMeters?: number | null;
+  activeSiteName?: string | null;
+
+  // Location
+  latitude: number | null;
+  longitude: number | null;
+  hasValidLocation: boolean;
+  accuracy?: number;
+  lastTrackedTime: Date | null;
+  lastHeartbeatTime: Date | null;
+  address?: string;
+
+  // Route & Hardware
+  routePoints: { latitude: number; longitude: number; timestamp: Date }[];
+  batteryLevel?: number;
+  isCharging?: boolean;
+  networkOnline?: boolean;
+  deviceStatus?: string;
+  interruptionReason?: string;
+}
+
+export interface LiveTrackingAggregateResult {
+  records: LiveTrackingRecord[];
+  summary: {
+    totalMonitored: number;
+    activeTransmissions: number;
+    onSiteCount: number;
+    offSiteCount: number;
+    liveCount: number;
+    staleCount: number;
+    offlineCount: number;
+    gpsIssueCount: number;
+    validCoordsCount: number;
+    missingCoordsCount: number;
+  };
+}
+
+/**
+ * Validates coordinate bounds. Rejects null, undefined, NaN, out-of-range, and (0,0) null-island.
+ */
+export function isValidCoordinate(lat: any, lng: any): boolean {
+  if (lat === null || lat === undefined || lng === null || lng === undefined) {
+    return false;
+  }
+  const nLat = typeof lat === 'number' ? lat : parseFloat(lat);
+  const nLng = typeof lng === 'number' ? lng : parseFloat(lng);
+
+  if (isNaN(nLat) || isNaN(nLng)) {
+    return false;
+  }
+  if (nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) {
+    return false;
+  }
+  // Reject Null Island (0, 0)
+  if (Math.abs(nLat) < 0.0001 && Math.abs(nLng) < 0.0001) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Haversine formula to compute great-circle distance in meters between two coordinates.
+ */
+export function calculateHaversineDistanceMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const R = 6371e3; // Earth radius in meters
+  const phi1 = (lat1 * Math.PI) / 180;
+  const phi2 = (lat2 * Math.PI) / 180;
+  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
+  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+    Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+  return R * c;
+}
+
+/**
+ * Safely parses any Firestore Timestamp, ISO string, milliseconds, or Date into a native Date object.
+ */
+export function parseTimestamp(val: any): Date | null {
+  if (!val) return null;
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+  if (typeof val?.toDate === 'function') {
+    try {
+      const d = val.toDate();
+      return isNaN(d.getTime()) ? null : d;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof val === 'number') {
+    // If seconds instead of milliseconds
+    const ms = val < 10000000000 ? val * 1000 : val;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof val?.seconds === 'number') {
+    const d = new Date(val.seconds * 1000);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof val === 'string') {
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  return null;
+}
+
+/**
+ * Robustly matches an incoming telemetry, heartbeat, or attendance record to an EmployeeProfile.
+ * Prevents dropping employees due to email casing, missing email, or mismatched document IDs.
+ */
+export function resolveEmployeeIdentity(
+  raw: {
+    employeeId?: string | null;
+    email?: string | null;
+    userEmail?: string | null;
+    userId?: string | null;
+    id?: string | null;
+    phone?: string | null;
+    userName?: string | null;
+    name?: string | null;
+  },
+  teamList: EmployeeProfile[]
+): EmployeeProfile | null {
+  if (!teamList || teamList.length === 0) return null;
+
+  const rawEmpId = (raw.employeeId || '').trim().toLowerCase();
+  const rawEmail = (raw.email || raw.userEmail || '').trim().toLowerCase();
+  const rawUserId = (raw.userId || raw.id || '').trim();
+  const rawPhone = (raw.phone || '').trim().replace(/\D/g, '');
+  const rawName = (raw.userName || raw.name || '').trim().toLowerCase();
+
+  // 1. Match by employeeId
+  if (rawEmpId) {
+    const match = teamList.find(t => (t.employeeId || '').trim().toLowerCase() === rawEmpId);
+    if (match) return match;
+  }
+
+  // 2. Match by email
+  if (rawEmail) {
+    const match = teamList.find(t => (t.email || '').trim().toLowerCase() === rawEmail);
+    if (match) return match;
+  }
+
+  // 3. Match by team document ID or userId
+  if (rawUserId) {
+    const match = teamList.find(t => t.id === rawUserId || t.userId === rawUserId);
+    if (match) return match;
+  }
+
+  // 4. Match by phone digits if available
+  if (rawPhone && rawPhone.length >= 7) {
+    const match = teamList.find(t => {
+      const tPhone = (t.phone || '').replace(/\D/g, '');
+      return tPhone && tPhone.endsWith(rawPhone);
+    });
+    if (match) return match;
+  }
+
+  // 5. Fallback match by exact name if unambiguous
+  if (rawName && rawName.length > 2) {
+    const candidates = teamList.filter(t => (t.name || '').trim().toLowerCase() === rawName);
+    if (candidates.length === 1) return candidates[0];
+  }
+
+  return null;
+}
+
+/**
+ * Aggregates all tracking sources into a unified, authoritative LiveTrackingRecord list.
+ */
+export function aggregateLiveTrackingData(params: {
+  teamList: EmployeeProfile[];
+  projectsList: any[];
+  schedulesList: any[];
+  attendanceList: any[];
+  telemetryList: any[];
+  heartbeatsMap: Record<string, any>;
+  integrityEventsList: any[];
+  currentTimeMs?: number;
+}): LiveTrackingAggregateResult {
+  const {
+    teamList,
+    projectsList,
+    schedulesList,
+    attendanceList,
+    telemetryList,
+    heartbeatsMap,
+    integrityEventsList,
+    currentTimeMs = Date.now()
+  } = params;
+
+  const todayStr = new Date(currentTimeMs).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+  // 1. Group telemetry chronologically per employee
+  // Map both by employeeId and email to guarantee lookup
+  const telemetryByEmp: { [key: string]: any[] } = {};
+
+  telemetryList.forEach(item => {
+    const matchedProfile = resolveEmployeeIdentity(item, teamList);
+    const key = matchedProfile?.id || item.employeeId || item.userEmail?.toLowerCase() || item.userId;
+    if (!key) return;
+
+    if (!telemetryByEmp[key]) telemetryByEmp[key] = [];
+    telemetryByEmp[key].push(item);
+  });
+
+  // Sort each employee's telemetry items ascending by timestamp
+  Object.keys(telemetryByEmp).forEach(k => {
+    telemetryByEmp[k].sort((a, b) => {
+      const aTime = parseTimestamp(a.timestamp)?.getTime() || 0;
+      const bTime = parseTimestamp(b.timestamp)?.getTime() || 0;
+      return aTime - bTime;
+    });
+  });
+
+  // 2. Index attendance records of today
+  const attendanceByEmp: { [key: string]: any } = {};
+  attendanceList.forEach(att => {
+    const attDate = att.date || (att.punchIn ? new Date(parseTimestamp(att.punchIn) || 0).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : '');
+    if (attDate === todayStr || !attDate) {
+      const matchedProfile = resolveEmployeeIdentity(att, teamList);
+      const key = matchedProfile?.id || att.employeeId || att.userEmail?.toLowerCase();
+      if (key) {
+        attendanceByEmp[key] = att;
+      }
+    }
+  });
+
+  // 3. Build comprehensive records for all team members (or active transmitters)
+  const records: LiveTrackingRecord[] = [];
+
+  // Track which team members are processed
+  const processedKeys = new Set<string>();
+
+  teamList.forEach(member => {
+    const memberKey = member.id;
+    processedKeys.add(memberKey);
+
+    const empId = member.employeeId || member.id;
+    const email = (member.email || '').toLowerCase();
+
+    // Retrieve telemetry items for this member
+    const empTelemetry = telemetryByEmp[memberKey] || 
+                         (member.employeeId ? telemetryByEmp[member.employeeId] : null) || 
+                         (email ? telemetryByEmp[email] : null) || 
+                         [];
+
+    // Retrieve heartbeat
+    const hb = heartbeatsMap[empId] || (member.id ? heartbeatsMap[member.id] : null) || (email ? heartbeatsMap[email] : null);
+
+    // Retrieve today's schedule
+    const shift = schedulesList.find(s =>
+      s.date === todayStr &&
+      ((s.technicianEmail && s.technicianEmail.toLowerCase() === email) ||
+       s.technicianId === member.id ||
+       s.technicianId === member.employeeId)
+    );
+    const project = shift ? projectsList.find(p => p.id === shift.projectId) : null;
+
+    // Retrieve attendance
+    const attendance = attendanceByEmp[memberKey] || 
+                       (member.employeeId ? attendanceByEmp[member.employeeId] : null) || 
+                       (email ? attendanceByEmp[email] : null);
+
+    // Determine shift & clock-in status
+    const manualPunches = empTelemetry.filter(i => i.type === 'punch_in' || i.type === 'punch_out');
+    const latestTelemetryPunch = manualPunches.length > 0 ? manualPunches[manualPunches.length - 1] : null;
+
+    let isClockedIn = false;
+    let clockInTime: Date | null = null;
+
+    if (attendance?.punchIn && !attendance.punchOut) {
+      isClockedIn = true;
+      clockInTime = parseTimestamp(attendance.punchIn);
+    } else if (latestTelemetryPunch && latestTelemetryPunch.type === 'punch_in') {
+      isClockedIn = true;
+      clockInTime = parseTimestamp(latestTelemetryPunch.timestamp);
+    }
+
+    const isOnShift = !!shift || isClockedIn;
+
+    // Determine latest location and timestamp
+    const latestTelemetryItem = empTelemetry.length > 0 ? empTelemetry[empTelemetry.length - 1] : null;
+
+    const hbLocation = hb?.lastValidLocation;
+    const telLocation = latestTelemetryItem?.location;
+
+    let resolvedLat: number | null = null;
+    let resolvedLng: number | null = null;
+    let resolvedAccuracy: number | undefined = undefined;
+    let resolvedAddress: string | undefined = undefined;
+    let lastTrackedDate: Date | null = null;
+
+    // Telemetry location takes precedence if fresher than heartbeat
+    const telTime = parseTimestamp(latestTelemetryItem?.timestamp);
+    const hbTime = parseTimestamp(hb?.timestamp || hb?.lastValidLocationTime);
+
+    if (telLocation && isValidCoordinate(telLocation.latitude, telLocation.longitude)) {
+      resolvedLat = Number(telLocation.latitude);
+      resolvedLng = Number(telLocation.longitude);
+      resolvedAccuracy = telLocation.accuracy;
+      resolvedAddress = telLocation.address || 'Field Telemetry';
+      lastTrackedDate = telTime;
+    } else if (hbLocation && isValidCoordinate(hbLocation.latitude, hbLocation.longitude)) {
+      resolvedLat = Number(hbLocation.latitude);
+      resolvedLng = Number(hbLocation.longitude);
+      resolvedAccuracy = hbLocation.accuracy;
+      resolvedAddress = hbLocation.address || 'Heartbeat Location';
+      lastTrackedDate = hbTime;
+    }
+
+    const hasValidLocation = isValidCoordinate(resolvedLat, resolvedLng);
+
+    // Build route points from telemetry
+    const routePoints = empTelemetry
+      .filter(i => i.location && isValidCoordinate(i.location.latitude, i.location.longitude))
+      .map(i => ({
+        latitude: Number(i.location.latitude),
+        longitude: Number(i.location.longitude),
+        timestamp: parseTimestamp(i.timestamp) || new Date()
+      }));
+
+    // Check open integrity interruption event
+    const openEvent = integrityEventsList.find(
+      e => (e.employeeId === empId || e.employeeId === member.id) && e.status === 'OPEN'
+    );
+
+    // Evaluate hardware signals
+    const gpsEnabled = hb ? hb.gpsEnabled : (openEvent?.eventType === 'GPS_DISABLED' ? false : true);
+    const permissionStatus = hb ? hb.permissionStatus : 'FINE';
+    const trackingServiceRunning = hb ? hb.trackingServiceRunning : (openEvent?.eventType === 'TRACKING_SERVICE_STOPPED' ? false : true);
+    const networkOnline = hb ? hb.networkOnline : true;
+
+    // Evaluate tracking status
+    let trackingStatus: TechnicianTrackingStatus = 'OFFLINE';
+    const lastLocAgeMs = lastTrackedDate ? (currentTimeMs - lastTrackedDate.getTime()) : null;
+    const lastHbAgeMs = hbTime ? (currentTimeMs - hbTime.getTime()) : null;
+
+    if (!networkOnline || openEvent?.eventType === 'NETWORK_OFFLINE') {
+      trackingStatus = 'OFFLINE';
+    } else if (!gpsEnabled || openEvent?.eventType === 'GPS_DISABLED') {
+      trackingStatus = 'GPS_DISABLED';
+    } else if (permissionStatus === 'REVOKED' || permissionStatus === 'RESTRICTED' || openEvent?.eventType === 'PERMISSION_REVOKED') {
+      trackingStatus = 'PERMISSION_REVOKED';
+    } else if (!trackingServiceRunning || openEvent?.eventType === 'TRACKING_SERVICE_STOPPED') {
+      trackingStatus = 'INTERRUPTED';
+    } else {
+      // Determine freshness
+      const mostRecentMs = Math.min(
+        lastLocAgeMs !== null ? lastLocAgeMs : Infinity,
+        lastHbAgeMs !== null ? lastHbAgeMs : Infinity
+      );
+
+      if (mostRecentMs <= 180_000) {
+        // Less than 3 minutes
+        trackingStatus = hasValidLocation ? 'LIVE' : (isOnShift ? 'NO_FIX' : 'LIVE');
+      } else if (mostRecentMs <= 600_000) {
+        // 3 to 10 minutes
+        trackingStatus = 'STALE';
+      } else {
+        // More than 10 minutes or no telemetry at all
+        trackingStatus = isOnShift && hasValidLocation ? 'STALE' : 'OFFLINE';
+      }
+    }
+
+    // Geofence & On-site calculation
+    let isVerifiedOnSite = false;
+    let siteDistanceMeters: number | null = null;
+    let activeSiteName = project?.name || latestTelemetryPunch?.geofenceStatus?.assignedProjectName || null;
+
+    if (hasValidLocation && resolvedLat !== null && resolvedLng !== null) {
+      // Check distance to assigned project
+      if (project && isValidCoordinate(project.latitude, project.longitude)) {
+        const pLat = Number(project.latitude);
+        const pLng = Number(project.longitude);
+        const dist = calculateHaversineDistanceMeters(resolvedLat, resolvedLng, pLat, pLng);
+        siteDistanceMeters = Math.round(dist);
+        if (dist <= 500) {
+          isVerifiedOnSite = true;
+        }
+      }
+
+      // If not on-site at assigned project, check all projects
+      if (!isVerifiedOnSite) {
+        for (const p of projectsList) {
+          if (isValidCoordinate(p.latitude, p.longitude)) {
+            const pLat = Number(p.latitude);
+            const pLng = Number(p.longitude);
+            const dist = calculateHaversineDistanceMeters(resolvedLat, resolvedLng, pLat, pLng);
+            if (dist <= 500) {
+              isVerifiedOnSite = true;
+              activeSiteName = p.name;
+              siteDistanceMeters = Math.round(dist);
+              break;
+            }
+          }
+        }
+      }
+    } else {
+      isVerifiedOnSite = latestTelemetryPunch?.geofenceStatus?.isVerifiedOnSite || false;
+    }
+
+    records.push({
+      id: memberKey,
+      employeeId: empId,
+      name: member.name || 'Staff Member',
+      email: member.email || '',
+      phone: member.phone,
+      photoUrl: member.photoUrl || latestTelemetryPunch?.photoUrl || null,
+      branch: member.branch || member.department || 'Vijayawada',
+      role: member.role || member.designation || 'Technician',
+      avatar: member.avatar,
+
+      isOnShift,
+      isClockedIn,
+      clockInTime,
+      shiftTitle: shift ? `${shift.startTime || '09:00'} - ${shift.endTime || '18:00'}` : (isClockedIn ? 'Clocked In' : null),
+      assignedProjectName: project?.name || activeSiteName,
+      assignedProjectId: project?.id,
+
+      trackingStatus,
+      isVerifiedOnSite,
+      siteDistanceMeters,
+      activeSiteName,
+
+      latitude: resolvedLat,
+      longitude: resolvedLng,
+      hasValidLocation,
+      accuracy: resolvedAccuracy,
+      lastTrackedTime: lastTrackedDate,
+      lastHeartbeatTime: hbTime,
+      address: resolvedAddress,
+
+      routePoints,
+      batteryLevel: hb?.batteryLevel !== undefined && hb?.batteryLevel !== -1 ? hb.batteryLevel : undefined,
+      isCharging: hb?.isCharging,
+      networkOnline,
+      deviceStatus: networkOnline ? (trackingStatus === 'LIVE' ? 'Active Stream' : 'Idle') : 'Offline',
+      interruptionReason: openEvent?.eventType
+    });
+  });
+
+  // Calculate summaries
+  let activeTransmissions = 0;
+  let onSiteCount = 0;
+  let offSiteCount = 0;
+  let liveCount = 0;
+  let staleCount = 0;
+  let offlineCount = 0;
+  let gpsIssueCount = 0;
+  let validCoordsCount = 0;
+  let missingCoordsCount = 0;
+
+  records.forEach(r => {
+    // Active transmission is someone who is LIVE or STALE or clocked in
+    if (r.trackingStatus === 'LIVE' || r.trackingStatus === 'STALE' || r.isClockedIn) {
+      activeTransmissions++;
+    }
+
+    if (r.isVerifiedOnSite) {
+      onSiteCount++;
+    } else if (r.isOnShift || r.isClockedIn || r.trackingStatus === 'LIVE' || r.trackingStatus === 'STALE') {
+      offSiteCount++;
+    }
+
+    if (r.trackingStatus === 'LIVE') liveCount++;
+    else if (r.trackingStatus === 'STALE') staleCount++;
+    else if (r.trackingStatus === 'GPS_DISABLED' || r.trackingStatus === 'PERMISSION_REVOKED' || r.trackingStatus === 'NO_FIX') {
+      gpsIssueCount++;
+    } else {
+      offlineCount++;
+    }
+
+    if (r.hasValidLocation) validCoordsCount++;
+    else missingCoordsCount++;
+  });
+
+  return {
+    records,
+    summary: {
+      totalMonitored: records.length,
+      activeTransmissions,
+      onSiteCount,
+      offSiteCount,
+      liveCount,
+      staleCount,
+      offlineCount,
+      gpsIssueCount,
+      validCoordsCount,
+      missingCoordsCount
+    }
+  };
+}
+
+/**
+ * Diagnostic Report Generator for System Health Export
+ */
+export function generateDiagnosticsReport(state: {
+  connectionState: LiveConnectionState;
+  activeDataSource: string;
+  latencyMs: number;
+  retryCount: number;
+  lastSyncTime: Date | null;
+  summary: LiveTrackingAggregateResult['summary'];
+}): string {
+  const payload = {
+    system: 'APEC ERP - Live Tracking & Telemetry System',
+    timestamp: new Date().toISOString(),
+    connection: {
+      state: state.connectionState,
+      dataSource: state.activeDataSource,
+      latencyMs: state.latencyMs,
+      retryCount: state.retryCount,
+      lastSync: state.lastSyncTime ? state.lastSyncTime.toISOString() : null
+    },
+    metrics: state.summary
+  };
+  return JSON.stringify(payload, null, 2);
+}
