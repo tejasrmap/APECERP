@@ -10,7 +10,7 @@ import {
   Loader2,
   AlertCircle,
   CheckCircle2,
-  Map,
+  Map as MapIcon,
   Video,
   VideoOff,
   RefreshCw,
@@ -28,6 +28,49 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation';
 import { triggerPunchInConfetti, triggerPunchOutConfetti } from '../utils/confetti';
 import SearchBar from './common/SearchBar';
+import ErrorBoundary from './common/ErrorBoundary';
+
+const safeToDate = (ts: any): Date => {
+  if (!ts) return new Date();
+  if (ts instanceof Date) return isNaN(ts.getTime()) ? new Date() : ts;
+  if (typeof ts === 'string' || typeof ts === 'number') {
+    const d = new Date(ts);
+    return isNaN(d.getTime()) ? new Date() : d;
+  }
+  if (typeof ts === 'object') {
+    if (typeof ts.toDate === 'function') {
+      try {
+        const d = ts.toDate();
+        return isNaN(d.getTime()) ? new Date() : d;
+      } catch {
+        return new Date();
+      }
+    }
+    if (ts.seconds !== undefined) {
+      return new Date(ts.seconds * 1000);
+    }
+  }
+  return new Date();
+};
+
+const safeDateToISO = (ts: any): string => {
+  if (!ts) return new Date().toISOString();
+  if (typeof ts === 'string') {
+    const d = new Date(ts);
+    return !isNaN(d.getTime()) ? d.toISOString() : new Date().toISOString();
+  }
+  const d = safeToDate(ts);
+  return !isNaN(d.getTime()) ? d.toISOString() : new Date().toISOString();
+};
+
+const safeFormatDateOnly = (ts: any): string => {
+  if (!ts) return '';
+  if (typeof ts === 'string') {
+    return ts.split('T')[0] || '';
+  }
+  const d = safeToDate(ts);
+  return !isNaN(d.getTime()) ? d.toISOString().split('T')[0] : '';
+};
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
 
@@ -102,47 +145,62 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
       progressPercent: 0
     };
     
-    if (!selectedUser || !logs) return defaultData;
-    const todayStr = new Date().toDateString();
-    
-    const todayLogs = logs.filter(l => 
-      l.employeeId === (selectedUser.employeeId || 'APEC-MEMBER') && 
-      new Date(l.timestamp).toDateString() === todayStr
-    ).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+    try {
+      if (!selectedUser || !Array.isArray(logs)) return defaultData;
+      const todayStr = new Date().toDateString();
+      const targetEmpId = selectedUser.employeeId || 'APEC-MEMBER';
+      
+      const todayLogs = logs.filter(l => {
+        if (!l || l.employeeId !== targetEmpId || !l.timestamp) return false;
+        const d = safeToDate(l.timestamp);
+        return !isNaN(d.getTime()) && d.toDateString() === todayStr;
+      }).sort((a, b) => {
+        const timeA = safeToDate(a.timestamp).getTime();
+        const timeB = safeToDate(b.timestamp).getTime();
+        return timeB - timeA;
+      });
 
-    if (todayLogs.length === 0) return defaultData;
+      if (todayLogs.length === 0) return defaultData;
 
-    const latestLog = todayLogs[0];
-    const isWorking = latestLog.type === 'punch_in';
-    
-    let totalMs = 0;
-    let currentSessionStartMs: number | null = null;
-    
-    const ascLogs = [...todayLogs].reverse();
-    for (let i = 0; i < ascLogs.length; i++) {
-      if (ascLogs[i].type === 'punch_in') {
-        currentSessionStartMs = new Date(ascLogs[i].timestamp).getTime();
-      } else if (ascLogs[i].type === 'punch_out' && currentSessionStartMs) {
-        totalMs += (new Date(ascLogs[i].timestamp).getTime() - currentSessionStartMs);
-        currentSessionStartMs = null;
+      const latestLog = todayLogs[0];
+      const isWorking = latestLog.type === 'punch_in';
+      
+      let totalMs = 0;
+      let currentSessionStartMs: number | null = null;
+      
+      const ascLogs = [...todayLogs].reverse();
+      for (let i = 0; i < ascLogs.length; i++) {
+        const itemDate = safeToDate(ascLogs[i].timestamp);
+        if (isNaN(itemDate.getTime())) continue;
+
+        if (ascLogs[i].type === 'punch_in') {
+          currentSessionStartMs = itemDate.getTime();
+        } else if (ascLogs[i].type === 'punch_out' && currentSessionStartMs) {
+          totalMs += (itemDate.getTime() - currentSessionStartMs);
+          currentSessionStartMs = null;
+        }
       }
-    }
-    
-    if (isWorking && currentSessionStartMs) {
-      totalMs += (currentTime.getTime() - currentSessionStartMs);
-    }
-    
-    const hrs = Math.floor(totalMs / 3600000).toString().padStart(2, '0');
-    const mins = Math.floor((totalMs % 3600000) / 60000).toString().padStart(2, '0');
-    const secs = Math.floor((totalMs % 60000) / 1000).toString().padStart(2, '0');
-    
-    const progressPercent = Math.min(Math.round((totalMs / 32400000) * 100), 100);
+      
+      if (isWorking && currentSessionStartMs) {
+        totalMs += Math.max(0, currentTime.getTime() - currentSessionStartMs);
+      }
+      
+      const totalSeconds = Math.max(0, Math.floor(totalMs / 1000));
+      const hrs = Math.floor(totalSeconds / 3600).toString().padStart(2, '0');
+      const mins = Math.floor((totalSeconds % 3600) / 60).toString().padStart(2, '0');
+      const secs = Math.floor(totalSeconds % 60).toString().padStart(2, '0');
+      
+      const progressPercent = Math.min(Math.round((totalMs / 32400000) * 100), 100);
 
-    return {
-      isWorking,
-      durationStr: `${hrs}:${mins}:${secs}`,
-      progressPercent
-    };
+      return {
+        isWorking,
+        durationStr: `${hrs}:${mins}:${secs}`,
+        progressPercent: isNaN(progressPercent) ? 0 : progressPercent
+      };
+    } catch (err) {
+      console.error('WorkSession calculation error:', err);
+      return defaultData;
+    }
   }, [logs, selectedUser, currentTime]);
 
   return (
@@ -211,7 +269,12 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
 });
 
 export default function Attendance() {
-  const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, userProfile } = useOutletContext<any>();
+  const outletCtx = useOutletContext<any>() || {};
+  const setFirestoreError = outletCtx.setFirestoreError || (() => {});
+  const isDbActionLoading = outletCtx.isDbActionLoading || false;
+  const setIsDbActionLoading = outletCtx.setIsDbActionLoading || (() => {});
+  const isAdmin = Boolean(outletCtx.isAdmin);
+  const userProfile = outletCtx.userProfile || null;
 
   const activeEmail = userProfile?.email || auth?.currentUser?.email || 'admin@apecpowersolutions.com';
   const isUserAdmin = isAdmin ||
@@ -288,13 +351,14 @@ export default function Attendance() {
   }, [selectedUser, schedules]);
 
   const activeLeave = React.useMemo(() => {
-    if (!selectedUser || leavesList.length === 0) return null;
+    if (!selectedUser || !Array.isArray(leavesList) || leavesList.length === 0) return null;
     const todayStr = getLocalDateString();
     return leavesList.find(l => {
-      if (l.status !== 'Approved') return false;
-      const start = new Date(l.startDate);
-      const end = new Date(l.endDate);
-      const check = new Date(todayStr);
+      if (!l || l.status !== 'Approved') return false;
+      const start = safeToDate(l.startDate);
+      const end = safeToDate(l.endDate);
+      const check = safeToDate(todayStr);
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) return false;
       start.setHours(0,0,0,0);
       end.setHours(23,59,59,999);
       check.setHours(0,0,0,0);
@@ -326,6 +390,10 @@ export default function Attendance() {
   // Start video stream
   const startCamera = async () => {
     setCameraError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraError('Camera access is not supported in this browser environment or requires an HTTPS connection.');
+      return;
+    }
     try {
       const constraints = {
         video: {
@@ -645,40 +713,64 @@ export default function Attendance() {
 
     setIsFallbackMode(false);
     
+    // Safety timeout to prevent infinite loading state
+    const fallbackTimer = setTimeout(() => {
+      setIsLogsLoading(false);
+    }, 5000);
+
     // Non-admin users should only query their own attendance logs to satisfy Firestore security rules
     const attendanceRef = collection(db, 'attendance');
-    const q = (!isUserAdmin && activeEmail)
-      ? query(attendanceRef, where('userEmail', '==', activeEmail))
-      : query(attendanceRef);
+    let q: any;
+    try {
+      q = (!isUserAdmin && activeEmail)
+        ? query(attendanceRef, where('userEmail', '==', activeEmail))
+        : query(attendanceRef);
+    } catch (qErr) {
+      console.warn('Could not construct scoped attendance query, falling back to base collection:', qErr);
+      q = query(attendanceRef);
+    }
 
-    const unsub = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(doc => {
-        const data = doc.data();
-        let tsString = new Date().toISOString();
-        if (data.timestamp) {
-          if (data.timestamp.toDate) tsString = data.timestamp.toDate().toISOString();
-          else if (data.timestamp.seconds) tsString = new Date(data.timestamp.seconds * 1000).toISOString();
+    let unsub = () => {};
+    try {
+      unsub = onSnapshot(q, (snapshot) => {
+        clearTimeout(fallbackTimer);
+        const list = snapshot.docs.map(doc => {
+          const data = doc.data() || {};
+          const tsString = safeDateToISO(data.timestamp);
+          return {
+            id: doc.id,
+            ...data,
+            timestamp: tsString
+          };
+        });
+        // Sort desc safely
+        list.sort((a: any, b: any) => safeToDate(b.timestamp).getTime() - safeToDate(a.timestamp).getTime());
+        setLogs(list);
+        setIsLogsLoading(false);
+      }, (err) => {
+        clearTimeout(fallbackTimer);
+        console.error('Attendance listener error:', err);
+        setIsFallbackMode(true);
+        // Safe local storage fallback
+        try {
+          const localLogs = JSON.parse(localStorage.getItem('apec_attendance_logs') || '[]');
+          setLogs(Array.isArray(localLogs) ? localLogs : []);
+        } catch {
+          setLogs([]);
         }
-        return {
-          id: doc.id,
-          ...data,
-          timestamp: tsString
-        };
+        setIsLogsLoading(false);
       });
-      // Sort desc
-      list.sort((a: any, b: any) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      setLogs(list);
-      setIsLogsLoading(false);
-    }, (err) => {
-      console.error('Attendance listener error:', err);
+    } catch (listenerErr) {
+      clearTimeout(fallbackTimer);
+      console.error('Failed to attach attendance onSnapshot listener:', listenerErr);
       setIsFallbackMode(true);
-      // Try local storage fallback
-      const localLogs = JSON.parse(localStorage.getItem('apec_attendance_logs') || '[]');
-      setLogs(localLogs);
       setIsLogsLoading(false);
-    });
+    }
 
-    return () => unsub();
+    return () => {
+      clearTimeout(fallbackTimer);
+      unsub();
+    };
   }, [isUserAdmin, activeEmail]);
 
   // Automatically restore watcher session and interval timer if a check-in session is active
@@ -1104,31 +1196,37 @@ export default function Attendance() {
 
   // Filter logic
   const filteredLogs = React.useMemo(() => {
+    if (!Array.isArray(logs)) return [];
     return logs.filter(log => {
+      if (!log || typeof log !== 'object') return false;
+
       // Normal users can only see their own attendance logs (inherited from component scope)
       if (!isUserAdmin && log.userEmail?.toLowerCase() !== activeEmail.toLowerCase()) {
         return false;
       }
 
       // Search query match
-      const term = searchTerm.toLowerCase();
-      const nameMatch = log.userName?.toLowerCase().includes(term) || false;
-      const empIdMatch = log.employeeId?.toLowerCase().includes(term) || false;
-      const addrMatch = log.location?.address?.toLowerCase().includes(term) || false;
-      const emailMatch = log.userEmail?.toLowerCase().includes(term) || false;
-      const searchMatch = nameMatch || empIdMatch || addrMatch || emailMatch;
-
-      // Type filter
-      const typeMatch = typeFilter === 'all' || log.type === typeFilter;
-
-      // Date filter
-      let dateMatch = true;
-      if (dateFilter) {
-        const logDate = log.timestamp.split('T')[0];
-        dateMatch = logDate === dateFilter;
+      const term = searchTerm.toLowerCase().trim();
+      if (term) {
+        const nameMatch = log.userName?.toLowerCase().includes(term) || false;
+        const empIdMatch = log.employeeId?.toLowerCase().includes(term) || false;
+        const addrMatch = log.location?.address?.toLowerCase().includes(term) || false;
+        const emailMatch = log.userEmail?.toLowerCase().includes(term) || false;
+        if (!nameMatch && !empIdMatch && !addrMatch && !emailMatch) return false;
       }
 
-      return searchMatch && typeMatch && dateMatch;
+      // Type filter
+      if (typeFilter !== 'all' && log.type !== typeFilter) {
+        return false;
+      }
+
+      // Date filter
+      if (dateFilter) {
+        const logDate = safeFormatDateOnly(log.timestamp);
+        if (logDate !== dateFilter) return false;
+      }
+
+      return true;
     });
   }, [logs, isUserAdmin, activeEmail, searchTerm, typeFilter, dateFilter]);
 
@@ -1145,12 +1243,15 @@ export default function Attendance() {
   // Pre-index punch-in timestamps for instant O(1) duration calculations
   const punchInLookup = React.useMemo(() => {
     const map = new Map<string, Date>();
+    if (!Array.isArray(logs)) return map;
     logs.forEach(l => {
-      if (l.type === 'punch_in' && l.timestamp) {
-        const d = new Date(l.timestamp);
-        const key = `${l.employeeId}_${d.toDateString()}`;
-        if (!map.has(key) || d.getTime() < map.get(key)!.getTime()) {
-          map.set(key, d);
+      if (l && l.type === 'punch_in' && l.timestamp && l.employeeId) {
+        const d = safeToDate(l.timestamp);
+        if (!isNaN(d.getTime())) {
+          const key = `${l.employeeId}_${d.toDateString()}`;
+          if (!map.has(key) || d.getTime() < map.get(key)!.getTime()) {
+            map.set(key, d);
+          }
         }
       }
     });
@@ -1195,7 +1296,8 @@ export default function Attendance() {
 
         {/* PUNCH CARD INTERFACE */}
         <div className="xl:col-span-6 h-full flex flex-col">
-          <div className="glass-card rounded-2xl border border-white/10 p-5 space-y-5 shadow-xl relative overflow-hidden h-full flex flex-col">
+          <ErrorBoundary moduleName="Attendance Punch Interface">
+            <div className="glass-card rounded-2xl border border-white/10 p-5 space-y-5 shadow-xl relative overflow-hidden h-full flex flex-col">
 
             <div className="flex justify-between items-center border-b border-slate-800/80 pb-3">
               <h3 className="text-sm font-extrabold uppercase tracking-widest text-slate-100 flex items-center gap-1.5">
@@ -1221,7 +1323,7 @@ export default function Attendance() {
                   >
                     <span>
                       {selectedUser
-                        ? `${selectedUser.name} (${selectedUser.employeeId || 'N/A'}) - ${selectedUser.role}`
+                        ? `${selectedUser.name || 'Team Member'} (${selectedUser.employeeId || 'N/A'}) - ${selectedUser.role || 'Staff'}`
                         : 'Select Team Member...'}
                     </span>
                     <ChevronDown className={`w-3.5 h-3.5 text-slate-500 transition-transform ${isSimulatedTechDropdownOpen ? 'rotate-180' : ''}`} />
@@ -1264,12 +1366,12 @@ export default function Attendance() {
             {selectedUser && (
               <div className="flex items-center gap-3 p-3 bg-slate-900/40 border border-slate-800/60 rounded-xl">
                 <div className="w-10 h-10 rounded-full bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700 flex items-center justify-center text-xs font-bold text-slate-200 shrink-0">
-                  {selectedUser.name.slice(0, 2).toUpperCase()}
+                  {(selectedUser.name || 'User').slice(0, 2).toUpperCase()}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h4 className="text-xs font-bold text-slate-100 truncate">{selectedUser.name}</h4>
+                  <h4 className="text-xs font-bold text-slate-100 truncate">{selectedUser.name || 'Team Member'}</h4>
                   <p className="text-[9.5px] text-cyan-400 font-bold font-mono tracking-wide leading-tight">{selectedUser.employeeId || 'APEC-MEMBER'}</p>
-                  <p className="text-[9.5px] text-slate-500 truncate">{selectedUser.email}</p>
+                  <p className="text-[9.5px] text-slate-500 truncate">{selectedUser.email || 'No email registered'}</p>
                 </div>
                 <div className="text-right">
                   <span className="inline-block px-2 py-0.5 bg-slate-950 border border-slate-900 rounded text-[9px] font-bold text-rose-500 uppercase tracking-widest leading-none">
@@ -1542,9 +1644,12 @@ export default function Attendance() {
             </div>
 
             {/* EMPLOYEE WORK SESSION */}
-            <WorkSessionWidget logs={logs} selectedUser={selectedUser} />
+            <ErrorBoundary moduleName="Work Session Widget">
+              <WorkSessionWidget logs={logs} selectedUser={selectedUser} />
+            </ErrorBoundary>
 
           </div>
+          </ErrorBoundary>
         </div>
 
         {/* ATTENDANCE HISTORY LIST */}
@@ -1617,208 +1722,222 @@ export default function Attendance() {
             </div>
 
             {/* Log View List */}
-            {isLogsLoading ? (
-              <div className="py-20 flex flex-col items-center justify-center text-center">
-                <Loader2 className="w-8 h-8 animate-spin text-cyan-500 mb-2" />
-                <p className="text-xs text-slate-400">Syncing with operations database...</p>
-              </div>
-            ) : filteredLogs.length === 0 ? (
-              <div className="py-16 text-center border-2 border-dashed border-slate-800/80 rounded-xl flex flex-col items-center gap-2">
-                <Search className="w-10 h-10 text-slate-700" />
-                <p className="text-xs font-semibold text-slate-400">No logs match your filter search</p>
-                <button
-                  onClick={() => {
-                    setSearchTerm('');
-                    setTypeFilter('all');
-                    setDateFilter('');
-                  }}
-                  className="text-[10px] text-cyan-400 font-bold hover:underline"
-                >
-                  Reset Filtering Parameters
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3.5 flex-1 overflow-y-auto pr-1 no-scrollbar max-h-[600px] xl:max-h-none">
-                {visibleLogs.map((log) => {
-                  const isPunchIn = log.type === 'punch_in';
-                  const logDate = new Date(log.timestamp);
-
-                  let workDuration = '';
-                  let punchInTime = '';
-                  if (!isPunchIn) {
-                    const key = `${log.employeeId}_${logDate.toDateString()}`;
-                    const correspondingPunchInDate = punchInLookup.get(key);
-                    if (correspondingPunchInDate && correspondingPunchInDate.getTime() < logDate.getTime()) {
-                      const inTime = correspondingPunchInDate.getTime();
-                      const diffMs = logDate.getTime() - inTime;
-                      const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
-                      const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-                      workDuration = `${diffHrs}h ${diffMins}m`;
-                      punchInTime = correspondingPunchInDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                    }
-                  }
-
-                  return (
-                    <div
-                      key={log.id}
-                      className="p-3.5 rounded-xl bg-slate-950/40 border border-slate-900/60 hover:border-slate-800 transition-all flex gap-3.5"
-                    >
-                      {/* Photo Thumbnail */}
-                      <div
-                        onClick={() => {
-                          if (log.photoUrl) {
-                            setViewerPhoto({
-                              url: log.photoUrl,
-                              name: `${log.userName} (${log.employeeId}) - ${isPunchIn ? 'Punch In' : 'Punch Out'}`
-                            });
-                          }
-                        }}
-                        className="w-14 h-14 rounded-lg bg-slate-950 border border-slate-800 overflow-hidden shrink-0 cursor-pointer hover:border-cyan-500/50 shadow relative group"
-                        title="Click to view photo"
-                      >
-                        {log.photoUrl ? (
-                          <>
-                            <img
-                              src={log.photoUrl}
-                              alt="Punch"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                            <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all">
-                              <Eye className="w-3.5 h-3.5 text-white" />
-                            </div>
-                          </>
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center bg-slate-900">
-                            <Camera className="w-4 h-4 text-slate-600" />
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Log details */}
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <h4 className="text-xs font-bold text-slate-100 truncate flex items-center gap-1.5">
-                              {log.userName}
-                              <span className="text-[8.5px] font-mono text-slate-500 bg-slate-950 px-1 py-0.2 rounded border border-slate-900">
-                                {log.employeeId}
-                              </span>
-                            </h4>
-                            <p className="text-[9.5px] text-slate-400 font-mono mt-0.5">{log.userEmail}</p>
-                          </div>
-                          {/* Punch Type Badge */}
-                          <div className="flex flex-col items-end gap-1.5 shrink-0">
-                            <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${isPunchIn
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 shadow-[0_0_8px_rgba(16,185,129,0.05)]'
-                              : 'bg-rose-500/10 text-rose-455 border-rose-500/20 shadow-[0_0_8px_rgba(244,63,94,0.05)]'
-                              }`}>
-                              {isPunchIn ? 'Punch In' : 'Punch Out'}
-                            </span>
-                            {isPunchIn && log.geofenceStatus && (
-                              <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${log.geofenceStatus.status === 'Verified'
-                                ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20 shadow-[0_0_8px_rgba(6,182,212,0.05)]'
-                                : log.geofenceStatus.status === 'Off-Site'
-                                  ? 'bg-amber-500/10 text-amber-400 border-amber-500/20 shadow-[0_0_8px_rgba(245,158,11,0.05)]'
-                                  : 'bg-slate-500/10 text-slate-400 border-slate-500/20'
-                                }`}>
-                                {log.geofenceStatus.status === 'Verified' && '📍 Verified On-Site'}
-                                {log.geofenceStatus.status === 'Off-Site' && `⚠️ Off-Site (${(log.geofenceStatus.distanceMeters / 1000).toFixed(2)} km)`}
-                                {log.geofenceStatus.status === 'Unscheduled' && 'Unscheduled'}
-                              </span>
-                            )}
-                          </div>
+            <ErrorBoundary moduleName="Attendance History Registry">
+              {isLogsLoading ? (
+                <div className="space-y-3.5 flex-1 overflow-y-auto pr-1 no-scrollbar max-h-[600px] xl:max-h-none">
+                  {[1, 2, 3, 4].map(idx => (
+                    <div key={idx} className="p-3.5 rounded-xl bg-slate-950/40 border border-slate-900/60 flex gap-3.5 animate-pulse">
+                      <div className="w-14 h-14 rounded-lg bg-slate-900 shrink-0" />
+                      <div className="flex-1 space-y-2 py-0.5">
+                        <div className="flex justify-between items-center">
+                          <div className="h-3 w-28 bg-slate-800 rounded" />
+                          <div className="h-4 w-16 bg-slate-800 rounded" />
                         </div>
-
-                        {/* Location address */}
-                        <div className="pt-1 flex flex-col gap-0.5 text-[10px] text-slate-450 leading-relaxed font-mono">
-                          <div className="flex items-start gap-1">
-                            <MapPin className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
-                            <span className="truncate flex-1" title={log.location?.address}>
-                              {log.location?.address || 'Unknown coordinates'}
-                            </span>
-                          </div>
-                          {isPunchIn && log.geofenceStatus && log.geofenceStatus.assignedProjectName && (
-                            <div className="text-[9.5px] text-slate-500 pl-4">
-                              Assigned Target: <span className="text-slate-400 font-semibold">{log.geofenceStatus.assignedProjectName}</span>
-                            </div>
-                          )}
-                          {!isPunchIn && workDuration && (
-                            <div className="flex items-center gap-3 mt-2 p-2 bg-slate-900/60 rounded-lg border border-slate-800">
-                              <div className="flex items-center gap-1.5 text-emerald-400">
-                                <Clock className="w-3.5 h-3.5" />
-                                <span className="font-semibold text-[10px]">In: {punchInTime}</span>
-                              </div>
-                              <div className="w-px h-3 bg-slate-700"></div>
-                              <div className="flex items-center gap-1.5 text-cyan-400">
-                                <Loader2 className="w-3.5 h-3.5" />
-                                <span className="font-semibold text-[10px]">Work Duration: {workDuration}</span>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Date and actions */}
-                        <div className="pt-1.5 border-t border-slate-900/60 flex justify-between items-center text-[9px] text-slate-500 font-mono">
-                          <div className="flex items-center gap-1.5">
-                            <Calendar className="w-3 h-3" />
-                            <span>{logDate.toLocaleDateString()}</span>
-                            <span className="text-slate-700">|</span>
-                            <Clock className={`w-3 h-3 ${isPunchIn ? 'text-emerald-400' : 'text-rose-400'}`} />
-                            <span className={`${isPunchIn ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}`}>
-                              {logDate.toLocaleTimeString()}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-3">
-                            {/* Map trigger link */}
-                            {log.location?.latitude && log.location?.longitude && (
-                              <a
-                                href={`https://www.google.com/maps/search/?api=1&query=${log.location.latitude},${log.location.longitude}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 hover:underline font-bold"
-                              >
-                                <Map className="w-3 h-3" />
-                                Inspect GPS Map
-                              </a>
-                            )}
-
-                            {/* Admin Delete Action */}
-                            {isUserAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDeletingLog(log);
-                                  setDeleteReason('');
-                                }}
-                                className="text-rose-400 hover:text-rose-300 flex items-center gap-1 hover:underline font-bold transition-colors cursor-pointer"
-                                title="Delete attendance record (Admin only)"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                Delete
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
+                        <div className="h-2.5 w-40 bg-slate-850 rounded" />
+                        <div className="h-2.5 w-48 bg-slate-900 rounded" />
                       </div>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
+              ) : filteredLogs.length === 0 ? (
+                <div className="py-16 text-center border-2 border-dashed border-slate-800/80 rounded-xl flex flex-col items-center gap-2">
+                  <Search className="w-10 h-10 text-slate-700" />
+                  <p className="text-xs font-semibold text-slate-400">No logs match your filter search</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchTerm('');
+                      setTypeFilter('all');
+                      setDateFilter('');
+                    }}
+                    className="text-[10px] text-cyan-400 font-bold hover:underline cursor-pointer"
+                  >
+                    Reset Filtering Parameters
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3.5 flex-1 overflow-y-auto pr-1 no-scrollbar max-h-[600px] xl:max-h-none">
+                  {visibleLogs.map((log) => {
+                    const isPunchIn = log.type === 'punch_in';
+                    const logDate = safeToDate(log.timestamp);
 
-                {filteredLogs.length > logLimit && (
-                  <div className="pt-2 pb-1 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => setLogLimit(prev => prev + 25)}
-                      className="px-4 py-2 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-cyan-400 text-xs font-semibold rounded-xl transition-all shadow-sm active:scale-95"
-                    >
-                      Load More Logs ({filteredLogs.length - logLimit} remaining)
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+                    let workDuration = '';
+                    let punchInTime = '';
+                    if (!isPunchIn && log.employeeId) {
+                      const key = `${log.employeeId}_${logDate.toDateString()}`;
+                      const correspondingPunchInDate = punchInLookup.get(key);
+                      if (correspondingPunchInDate && correspondingPunchInDate.getTime() < logDate.getTime()) {
+                        const inTime = correspondingPunchInDate.getTime();
+                        const diffMs = logDate.getTime() - inTime;
+                        const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
+                        const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+                        workDuration = `${diffHrs}h ${diffMins}m`;
+                        punchInTime = correspondingPunchInDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                      }
+                    }
+
+                    return (
+                      <div
+                        key={log.id}
+                        className="p-3.5 rounded-xl bg-slate-950/40 border border-slate-900/60 hover:border-slate-800 transition-all flex gap-3.5"
+                      >
+                        {/* Photo Thumbnail */}
+                        <div
+                          onClick={() => {
+                            if (log.photoUrl) {
+                              setViewerPhoto({
+                                url: log.photoUrl,
+                                name: `${log.userName || 'Employee'} (${log.employeeId || 'ID'}) - ${isPunchIn ? 'Punch In' : 'Punch Out'}`
+                              });
+                            }
+                          }}
+                          className="w-14 h-14 rounded-lg bg-slate-950 border border-slate-800 overflow-hidden shrink-0 cursor-pointer hover:border-cyan-500/50 shadow relative group"
+                          title="Click to view photo"
+                        >
+                          {log.photoUrl ? (
+                            <>
+                              <img
+                                src={log.photoUrl}
+                                alt="Punch"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                              <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all">
+                                <Eye className="w-3.5 h-3.5 text-white" />
+                              </div>
+                            </>
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-slate-900">
+                              <Camera className="w-4 h-4 text-slate-600" />
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Log details */}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <h4 className="text-xs font-bold text-slate-100 truncate flex items-center gap-1.5">
+                                {log.userName || 'APEC Staff'}
+                                <span className="text-[8.5px] font-mono text-slate-500 bg-slate-950 px-1 py-0.2 rounded border border-slate-900">
+                                  {log.employeeId || 'MEMBER'}
+                                </span>
+                              </h4>
+                              <p className="text-[9.5px] text-slate-400 font-mono mt-0.5">{log.userEmail || ''}</p>
+                            </div>
+                            {/* Punch Type Badge */}
+                            <div className="flex flex-col items-end gap-1.5 shrink-0">
+                              <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${isPunchIn
+                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 shadow-[0_0_8px_rgba(16,185,129,0.05)]'
+                                : 'bg-rose-500/10 text-rose-455 border-rose-500/20 shadow-[0_0_8px_rgba(244,63,94,0.05)]'
+                                }`}>
+                                {isPunchIn ? 'Punch In' : 'Punch Out'}
+                              </span>
+                              {isPunchIn && log.geofenceStatus && (
+                                <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${log.geofenceStatus.status === 'Verified'
+                                  ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20 shadow-[0_0_8px_rgba(6,182,212,0.05)]'
+                                  : log.geofenceStatus.status === 'Off-Site'
+                                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/20 shadow-[0_0_8px_rgba(245,158,11,0.05)]'
+                                    : 'bg-slate-500/10 text-slate-400 border-slate-500/20'
+                                  }`}>
+                                  {log.geofenceStatus.status === 'Verified' && '📍 Verified On-Site'}
+                                  {log.geofenceStatus.status === 'Off-Site' && `⚠️ Off-Site (${((Number(log.geofenceStatus.distanceMeters) || 0) / 1000).toFixed(2)} km)`}
+                                  {log.geofenceStatus.status === 'Unscheduled' && 'Unscheduled'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Location address */}
+                          <div className="pt-1 flex flex-col gap-0.5 text-[10px] text-slate-450 leading-relaxed font-mono">
+                            <div className="flex items-start gap-1">
+                              <MapPin className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
+                              <span className="truncate flex-1" title={log.location?.address}>
+                                {log.location?.address || 'Unknown coordinates'}
+                              </span>
+                            </div>
+                            {isPunchIn && log.geofenceStatus && log.geofenceStatus.assignedProjectName && (
+                              <div className="text-[9.5px] text-slate-500 pl-4">
+                                Assigned Target: <span className="text-slate-400 font-semibold">{log.geofenceStatus.assignedProjectName}</span>
+                              </div>
+                            )}
+                            {!isPunchIn && workDuration && (
+                              <div className="flex items-center gap-3 mt-2 p-2 bg-slate-900/60 rounded-lg border border-slate-800">
+                                <div className="flex items-center gap-1.5 text-emerald-400">
+                                  <Clock className="w-3.5 h-3.5" />
+                                  <span className="font-semibold text-[10px]">In: {punchInTime}</span>
+                                </div>
+                                <div className="w-px h-3 bg-slate-700"></div>
+                                <div className="flex items-center gap-1.5 text-cyan-400">
+                                  <Loader2 className="w-3.5 h-3.5" />
+                                  <span className="font-semibold text-[10px]">Work Duration: {workDuration}</span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Date and actions */}
+                          <div className="pt-1.5 border-t border-slate-900/60 flex justify-between items-center text-[9px] text-slate-500 font-mono">
+                            <div className="flex items-center gap-1.5">
+                              <Calendar className="w-3 h-3" />
+                              <span>{logDate.toLocaleDateString()}</span>
+                              <span className="text-slate-700">|</span>
+                              <Clock className={`w-3 h-3 ${isPunchIn ? 'text-emerald-400' : 'text-rose-400'}`} />
+                              <span className={`${isPunchIn ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}`}>
+                                {logDate.toLocaleTimeString()}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-3">
+                              {/* Map trigger link */}
+                              {log.location?.latitude && log.location?.longitude && (
+                                <a
+                                  href={`https://www.google.com/maps/search/?api=1&query=${log.location.latitude},${log.location.longitude}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 hover:underline font-bold"
+                                >
+                                  <MapIcon className="w-3 h-3" />
+                                  Inspect GPS Map
+                                </a>
+                              )}
+
+                              {/* Admin Delete Action */}
+                              {isUserAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeletingLog(log);
+                                    setDeleteReason('');
+                                  }}
+                                  className="text-rose-400 hover:text-rose-300 flex items-center gap-1 hover:underline font-bold transition-colors cursor-pointer"
+                                  title="Delete attendance record (Admin only)"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Delete
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {filteredLogs.length > logLimit && (
+                    <div className="pt-2 pb-1 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setLogLimit(prev => prev + 25)}
+                        className="px-4 py-2 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-cyan-400 text-xs font-semibold rounded-xl transition-all shadow-sm active:scale-95"
+                      >
+                        Load More Logs ({filteredLogs.length - logLimit} remaining)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </ErrorBoundary>
 
             </div>
           </div>

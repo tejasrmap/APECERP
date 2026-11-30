@@ -8,6 +8,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Dashboard from './components/Dashboard';
 import Watermark from './components/Watermark';
 import { AuthProvider } from './context/AuthContext';
+import ErrorBoundary from './components/common/ErrorBoundary';
 
 // Lazy loaded (only parsed when the route is visited)
 const Overview     = lazy(() => import('./components/Overview'));
@@ -56,52 +57,84 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         <Route path="/dashboard" element={<Dashboard />}>
           <Route index element={
-            <Suspense fallback={<PageLoader />}><Overview /></Suspense>
+            <ErrorBoundary moduleName="Dashboard Overview">
+              <Suspense fallback={<PageLoader />}><Overview /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="projects" element={
-            <Suspense fallback={<PageLoader />}><Projects /></Suspense>
+            <ErrorBoundary moduleName="Projects">
+              <Suspense fallback={<PageLoader />}><Projects /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="team" element={
-            <Suspense fallback={<PageLoader />}><Team /></Suspense>
+            <ErrorBoundary moduleName="Team">
+              <Suspense fallback={<PageLoader />}><Team /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="workforce" element={
-            <Suspense fallback={<PageLoader />}><Chat /></Suspense>
+            <ErrorBoundary moduleName="Communication Center">
+              <Suspense fallback={<PageLoader />}><Chat /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="settings" element={
-            <Suspense fallback={<PageLoader />}><Settings /></Suspense>
+            <ErrorBoundary moduleName="Settings">
+              <Suspense fallback={<PageLoader />}><Settings /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="my-profile" element={
-            <Suspense fallback={<PageLoader />}><MyProfile /></Suspense>
+            <ErrorBoundary moduleName="My Profile">
+              <Suspense fallback={<PageLoader />}><MyProfile /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="daily-reports" element={
-            <Suspense fallback={<PageLoader />}><DailyReports /></Suspense>
+            <ErrorBoundary moduleName="Daily Reports">
+              <Suspense fallback={<PageLoader />}><DailyReports /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="team-control" element={
-            <Suspense fallback={<PageLoader />}><TeamControl /></Suspense>
+            <ErrorBoundary moduleName="Team Control">
+              <Suspense fallback={<PageLoader />}><TeamControl /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="roles" element={
-            <Suspense fallback={<PageLoader />}><RolesPermissions /></Suspense>
+            <ErrorBoundary moduleName="Roles & Permissions">
+              <Suspense fallback={<PageLoader />}><RolesPermissions /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="scheduling" element={
-            <Suspense fallback={<PageLoader />}><Scheduling /></Suspense>
+            <ErrorBoundary moduleName="Scheduling">
+              <Suspense fallback={<PageLoader />}><Scheduling /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="attendance" element={
-            <Suspense fallback={<PageLoader />}><Attendance /></Suspense>
+            <ErrorBoundary moduleName="Attendance">
+              <Suspense fallback={<PageLoader />}><Attendance /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="reports" element={
-            <Suspense fallback={<PageLoader />}><Reports /></Suspense>
+            <ErrorBoundary moduleName="Reports">
+              <Suspense fallback={<PageLoader />}><Reports /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="leaves" element={
-            <Suspense fallback={<PageLoader />}><Leaves /></Suspense>
+            <ErrorBoundary moduleName="Leaves">
+              <Suspense fallback={<PageLoader />}><Leaves /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="live-tracking" element={
-            <Suspense fallback={<PageLoader />}><LiveTracking /></Suspense>
+            <ErrorBoundary moduleName="Live Tracking">
+              <Suspense fallback={<PageLoader />}><LiveTracking /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="location-history" element={
-            <Suspense fallback={<PageLoader />}><LocationHistory /></Suspense>
+            <ErrorBoundary moduleName="Location History">
+              <Suspense fallback={<PageLoader />}><LocationHistory /></Suspense>
+            </ErrorBoundary>
           } />
           <Route path="leads" element={
-            <Suspense fallback={<PageLoader />}><Leads /></Suspense>
+            <ErrorBoundary moduleName="Leads">
+              <Suspense fallback={<PageLoader />}><Leads /></Suspense>
+            </ErrorBoundary>
           } />
 
         </Route>
