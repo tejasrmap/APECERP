@@ -26,6 +26,7 @@ import { supabase } from '../supabase';
 import ImageViewerModal from './ImageViewerModal';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation';
+import { triggerPunchInConfetti, triggerPunchOutConfetti } from '../utils/confetti';
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
 
@@ -1023,6 +1024,13 @@ export default function Attendance() {
       }
 
       setPunchSuccess({ type: punchType, time: now, duration: durationStr });
+
+      // Trigger celebratory confetti on punch in and punch out
+      if (punchType === 'punch_in') {
+        triggerPunchInConfetti();
+      } else {
+        triggerPunchOutConfetti();
+      }
 
       // Handle mobile background location tracking hooks
       if (punchType === 'punch_in') {
