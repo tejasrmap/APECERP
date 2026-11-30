@@ -21,6 +21,7 @@ import {
 import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, Timestamp, query, where, limit } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
 import { auth, db } from '../firebase';
+import SearchBar from './common/SearchBar';
 
 
 interface Shift {
@@ -85,6 +86,18 @@ export default function Scheduling() {
     }
     return [];
   }, [teamList, isScheduler, userProfile]);
+
+  const [techSearch, setTechSearch] = useState('');
+
+  const filteredVisibleTeam = React.useMemo(() => {
+    if (!techSearch.trim()) return visibleTeamList;
+    const q = techSearch.toLowerCase().trim();
+    return visibleTeamList.filter(t => 
+      t.name?.toLowerCase().includes(q) ||
+      t.employeeId?.toLowerCase().includes(q) ||
+      t.role?.toLowerCase().includes(q)
+    );
+  }, [visibleTeamList, techSearch]);
 
   const [projectsList, setProjectsList] = useState<any[]>([]);
   const [schedules, setSchedules] = useState<Shift[]>([]);
@@ -918,6 +931,19 @@ export default function Scheduling() {
           </div>
         </div>
 
+        {/* Scheduler Search Bar */}
+        {isScheduler && visibleTeamList.length > 2 && (
+          <div className="max-w-md">
+            <SearchBar
+              value={techSearch}
+              onChange={setTechSearch}
+              resultCount={filteredVisibleTeam.length}
+              placeholder="Filter technicians by name, ID, or role..."
+              onClear={() => setTechSearch('')}
+            />
+          </div>
+        )}
+
         {/* Daily Timeline Scheduler */}
         {isScheduler ? (
           viewMode === 'timeline' ? (
@@ -957,7 +983,7 @@ export default function Scheduling() {
 
                   {/* Technician Dispatch Timeline List */}
                   <div className="space-y-3">
-                    {visibleTeamList.map((tech) => {
+                    {filteredVisibleTeam.map((tech) => {
                       const techShifts = shiftsByTechLookup[tech.id] || [];
                       const weeklyHours = weeklyHoursLookup[tech.id] || 0;
                       const isOvertimeLimit = weeklyHours > 48;
@@ -1149,7 +1175,7 @@ export default function Scheduling() {
             /* Admin List View (Grouped Technician Agenda Blocks) */
             <div className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {visibleTeamList.map((tech) => {
+                {filteredVisibleTeam.map((tech) => {
                   const techShifts = shiftsByTechLookup[tech.id] || [];
                   const weeklyHours = weeklyHoursLookup[tech.id] || 0;
                   const isOvertimeLimit = weeklyHours > 48;

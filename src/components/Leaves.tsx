@@ -1224,6 +1224,7 @@ export default function Leaves() {
               onChange={setSearchTerm}
               placeholder="Search employee name, ID, reason, department..."
               onClear={() => setSearchTerm('')}
+              resultCount={filteredLeaves.length}
             />
           </div>
 

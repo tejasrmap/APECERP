@@ -911,28 +911,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  // Memoize AuthContext provider value to eliminate unnecessary app-wide re-render cascades
+  const contextValue = React.useMemo(() => ({
+    status,
+    user,
+    userProfile,
+    isAdmin,
+    userPermissions,
+    rolesList,
+    authError,
+    profileErrorCode,
+    diagnosticInfo,
+    correlationId,
+    loginWithPhone,
+    loginWithEmail,
+    loginWithGoogle,
+    sendPasswordReset,
+    logout,
+    refreshProfile,
+    clearError
+  }), [
+    status,
+    user,
+    userProfile,
+    isAdmin,
+    userPermissions,
+    rolesList,
+    authError,
+    profileErrorCode,
+    diagnosticInfo,
+    correlationId,
+    loginWithPhone,
+    loginWithEmail,
+    loginWithGoogle,
+    sendPasswordReset,
+    logout,
+    refreshProfile,
+    clearError
+  ]);
+
   return (
-    <AuthContext.Provider
-      value={{
-        status,
-        user,
-        userProfile,
-        isAdmin,
-        userPermissions,
-        rolesList,
-        authError,
-        profileErrorCode,
-        diagnosticInfo,
-        correlationId,
-        loginWithPhone,
-        loginWithEmail,
-        loginWithGoogle,
-        sendPasswordReset,
-        logout,
-        refreshProfile,
-        clearError
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

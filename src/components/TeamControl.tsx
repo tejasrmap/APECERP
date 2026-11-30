@@ -40,6 +40,11 @@ export default function TeamControl() {
   const [isTeamLoading, setIsTeamLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const [displayLimit, setDisplayLimit] = useState(30);
+
+  useEffect(() => {
+    setDisplayLimit(30);
+  }, [searchTerm, statusFilter]);
 
   const filteredTeamList = React.useMemo(() => {
     return teamList.filter(m => {
@@ -63,6 +68,10 @@ export default function TeamControl() {
       return nameMatch || empIdMatch || roleMatch || deptMatch || phoneMatch || emailMatch || siteMatch || skillMatch;
     });
   }, [teamList, statusFilter, searchTerm]);
+
+  const visibleTeamList = React.useMemo(() => {
+    return filteredTeamList.slice(0, displayLimit);
+  }, [filteredTeamList, displayLimit]);
 
   // Form states
   const [newName, setNewName] = useState('');
@@ -2026,6 +2035,7 @@ export default function TeamControl() {
               <SearchBar
                 value={searchTerm}
                 onChange={setSearchTerm}
+                resultCount={filteredTeamList.length}
                 placeholder="Search employees by name, ID, designation, department, phone, email..."
                 onClear={() => setSearchTerm('')}
               />
@@ -2108,7 +2118,7 @@ export default function TeamControl() {
               <>
                 {/* Mobile Employee Cards (block md:hidden) */}
                 <div className="block md:hidden space-y-3 p-3">
-                  {filteredTeamList.map((m, index) => {
+                  {visibleTeamList.map((m, index) => {
                     const isMemberAdmin = m.accessRole === 'Admin' || m.roleType === 'Admin' || [
                       'admin@apecpowersolutions.com',
                       'managingdirector@apecpowersolutions.com'
@@ -2245,7 +2255,7 @@ export default function TeamControl() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/50 text-sm text-slate-355">
-                    {filteredTeamList.map((m, index) => {
+                    {visibleTeamList.map((m, index) => {
                       const isMemberAdmin = m.accessRole === 'Admin' || m.roleType === 'Admin' || [
                         'admin@apecpowersolutions.com',
                         'managingdirector@apecpowersolutions.com'
@@ -2384,6 +2394,19 @@ export default function TeamControl() {
                   </tbody>
                 </table>
               </div>
+
+              {/* Incremental Pagination / Load More */}
+              {filteredTeamList.length > displayLimit && (
+                <div className="p-4 text-center border-t border-slate-800/80 bg-slate-950/40">
+                  <button
+                    type="button"
+                    onClick={() => setDisplayLimit(prev => prev + 30)}
+                    className="px-5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-cyan-500/40 text-xs font-bold text-cyan-400 hover:text-cyan-300 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(6,182,212,0.15)]"
+                  >
+                    Load More Members ({filteredTeamList.length - displayLimit} remaining)
+                  </button>
+                </div>
+              )}
             </>
           )}
           </motion.div>

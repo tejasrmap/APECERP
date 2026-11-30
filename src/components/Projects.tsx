@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Activity, 
-  Plus, 
-  ArrowLeft, 
-  Trash2, 
+import {
+  Activity,
+  Plus,
+  ArrowLeft,
+  Trash2,
   Loader2,
   ChevronDown,
   SquarePen
@@ -226,7 +226,7 @@ export default function Projects() {
     projectsList.forEach(p => {
       let lat = parseFloat(p.latitude);
       let lng = parseFloat(p.longitude);
-      
+
       if (isNaN(lat) || isNaN(lng)) {
         const defaults = getDefaultCoordinates(p.site || p.name || '');
         lat = defaults.latitude;
@@ -381,7 +381,7 @@ export default function Projects() {
   }
 
   return (
-    <motion.div 
+    <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.15, ease: 'easeOut' }}
@@ -393,7 +393,7 @@ export default function Projects() {
           <p className="text-xs text-slate-400 mt-1">APEC active and pipeline installations</p>
         </div>
         {isProjectManager && (
-          <button 
+          <button
             onClick={() => {
               if (isAddingProject) {
                 resetForm();
@@ -412,7 +412,7 @@ export default function Projects() {
 
       <AnimatePresence mode="wait">
         {isAddingProject ? (
-          <motion.div 
+          <motion.div
             key="project-form"
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -425,8 +425,8 @@ export default function Projects() {
             <form onSubmit={handleAddProject} className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-400 uppercase ml-1 tracking-wider">Project Name</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   value={newProjectName}
                   onChange={(e) => setNewProjectName(e.target.value)}
                   placeholder="e.g. Grid Substation Hubli"
@@ -464,11 +464,10 @@ export default function Projects() {
                                   setNewProjectStatus(status);
                                   setIsStatusDropdownOpen(false);
                                 }}
-                                className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-between ${
-                                  newProjectStatus === status 
-                                    ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20' 
+                                className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-between ${newProjectStatus === status
+                                    ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
                                     : 'text-slate-350 hover:bg-slate-800 border border-transparent'
-                                }`}
+                                  }`}
                               >
                                 <span>{status}</span>
                               </button>
@@ -481,8 +480,8 @@ export default function Projects() {
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-400 uppercase ml-1 tracking-wider">Location Site</label>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     value={newProjectSite}
                     onChange={(e) => setNewProjectSite(e.target.value)}
                     placeholder="e.g. Site A"
@@ -494,8 +493,8 @@ export default function Projects() {
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-400 uppercase ml-1 tracking-wider">Latitude</label>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     value={newProjectLat}
                     onChange={(e) => setNewProjectLat(e.target.value)}
                     placeholder="e.g. 15.3647 (Optional)"
@@ -504,8 +503,8 @@ export default function Projects() {
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-400 uppercase ml-1 tracking-wider">Longitude</label>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     value={newProjectLng}
                     onChange={(e) => setNewProjectLng(e.target.value)}
                     placeholder="e.g. 75.1240 (Optional)"
@@ -545,11 +544,10 @@ export default function Projects() {
                                 setNewProjectManager(t.name);
                                 setIsManagerDropdownOpen(false);
                               }}
-                              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-between ${
-                                newProjectManager === t.name 
-                                  ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20' 
+                              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-between ${newProjectManager === t.name
+                                  ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
                                   : 'text-slate-350 hover:bg-slate-800 border border-transparent'
-                              }`}
+                                }`}
                             >
                               <span>{t.name}</span>
                               <span className="text-[10px] opacity-65 font-medium font-mono">{t.role}</span>
@@ -591,8 +589,8 @@ export default function Projects() {
 
               {/* GIS Leaflet Map Container */}
               <div className="relative h-64 w-full rounded-xl overflow-hidden border border-slate-900 shadow-[inset_0_4px_12px_rgba(0,0,0,0.5)] z-0 bg-slate-950/60">
-                <div 
-                  ref={setMapContainer} 
+                <div
+                  ref={setMapContainer}
                   className="absolute inset-0"
                 />
                 {mapError && (
@@ -606,7 +604,7 @@ export default function Projects() {
             </div>
 
             {/* Project List Table */}
-            <motion.div 
+            <motion.div
               key="project-table"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -619,6 +617,7 @@ export default function Projects() {
                   onChange={setSearchTerm}
                   placeholder="Search projects by name, site, manager, status..."
                   onClear={() => setSearchTerm('')}
+                  resultCount={filteredProjectsList.length}
                 />
               </div>
 
@@ -647,7 +646,7 @@ export default function Projects() {
                       <tr className="border-b border-slate-800 bg-slate-950/45 text-xs uppercase tracking-wider text-slate-400 font-semibold">
                         <th className="p-4">Project Name</th>
                         <th className="p-4 hidden sm:table-cell">Site Location</th>
-                         <th className="p-4 hidden md:table-cell">Project Manager</th>
+                        <th className="p-4 hidden md:table-cell">Project Manager</th>
                         <th className="p-4">Status</th>
                         {isProjectManager && <th className="p-4 text-center">Actions</th>}
                       </tr>
@@ -656,13 +655,13 @@ export default function Projects() {
                       {filteredProjectsList.map((p) => (
                         <React.Fragment key={p.id}>
                           <tr className="hover:bg-slate-900/30 transition-colors">
-                            <td 
+                            <td
                               onClick={() => setExpandedProjectId(expandedProjectId === p.id ? null : p.id)}
                               className="p-4 font-bold text-slate-100 cursor-pointer hover:text-cyan-400 transition-colors"
                             >
                               {p.name}
                             </td>
-                            <td 
+                            <td
                               onClick={() => setExpandedProjectId(expandedProjectId === p.id ? null : p.id)}
                               className="p-4 hidden sm:table-cell font-medium cursor-pointer"
                             >
@@ -682,28 +681,27 @@ export default function Projects() {
                                 );
                               })()}
                             </td>
-                            <td 
+                            <td
                               onClick={() => setExpandedProjectId(expandedProjectId === p.id ? null : p.id)}
                               className="p-4 hidden md:table-cell font-medium cursor-pointer"
                             >
                               {p.manager}
                             </td>
-                            <td 
+                            <td
                               onClick={() => setExpandedProjectId(expandedProjectId === p.id ? null : p.id)}
                               className="p-4 cursor-pointer"
                             >
-                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                                p.status === 'Active' ? 'bg-green-955/40 text-green-400 border border-green-500/25' :
-                                p.status === 'Completed' ? 'bg-cyan-950/40 text-cyan-400 border border-cyan-500/25' :
-                                'bg-amber-955/40 text-amber-400 border border-amber-500/25'
-                              }`}>
+                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${p.status === 'Active' ? 'bg-green-955/40 text-green-400 border border-green-500/25' :
+                                  p.status === 'Completed' ? 'bg-cyan-950/40 text-cyan-400 border border-cyan-500/25' :
+                                    'bg-amber-955/40 text-amber-400 border border-amber-500/25'
+                                }`}>
                                 {p.status}
                               </span>
                             </td>
                             {isProjectManager && (
                               <td className="p-4 text-center">
                                 <div className="flex items-center justify-center gap-1.5">
-                                  <button 
+                                  <button
                                     onClick={() => {
                                       setNewProjectName(p.name || '');
                                       setNewProjectStatus(p.status || 'Active');
@@ -720,7 +718,7 @@ export default function Projects() {
                                   >
                                     <SquarePen className="w-4 h-4" />
                                   </button>
-                                  <button 
+                                  <button
                                     onClick={() => handleDeleteDocument('projects', p.id, p.name)}
                                     disabled={isDbActionLoading}
                                     className="p-1.5 text-slate-500 hover:text-rose-500 transition-colors rounded hover:bg-rose-950/20 disabled:opacity-50"
@@ -769,7 +767,7 @@ export default function Projects() {
                                           <span className="text-cyan-400">{Math.round(((p.completedMilestones || []).length / milestonesList.length) * 100)}%</span>
                                         </div>
                                         <div className="w-full bg-slate-900 h-2 rounded-full overflow-hidden border border-slate-800">
-                                          <div 
+                                          <div
                                             className="bg-gradient-to-r from-cyan-500 to-cyan-400 h-full rounded-full transition-all duration-500 shadow-[0_0_8px_rgba(6,182,212,0.3)]"
                                             style={{ width: `${((p.completedMilestones || []).length / milestonesList.length) * 100}%` }}
                                           />
@@ -778,8 +776,8 @@ export default function Projects() {
                                       <div className="p-3 bg-slate-950/40 rounded-2xl border border-slate-900 text-[11px] leading-relaxed text-slate-400">
                                         <span className="font-bold text-slate-200 block mb-1">Status Report</span>
                                         {p.status === 'Completed' ? 'Installation is fully commissioned and synced to the local grid network.' :
-                                         (p.completedMilestones || []).length === milestonesList.length ? 'All safety permits and wiring are completed. Pending final commissioning approvals.' :
-                                         'Project is currently in progress. Ensure safety permits are logged under the Safety tab before wiring.'}
+                                          (p.completedMilestones || []).length === milestonesList.length ? 'All safety permits and wiring are completed. Pending final commissioning approvals.' :
+                                            'Project is currently in progress. Ensure safety permits are logged under the Safety tab before wiring.'}
                                       </div>
                                       {p.latitude !== undefined && p.longitude !== undefined && (
                                         <div className="p-3 bg-slate-950/40 rounded-2xl border border-slate-900 text-[11px] leading-relaxed text-slate-400 font-mono">

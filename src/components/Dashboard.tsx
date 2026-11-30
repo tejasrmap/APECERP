@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   LayoutDashboard, 
@@ -56,6 +56,18 @@ export default function Dashboard() {
     logout, 
     status 
   } = useAuth();
+
+  // Memoize outlet context object to prevent cascading re-renders across all child routes
+  const outletContext = useMemo(() => ({
+    firestoreError,
+    setFirestoreError,
+    isDbActionLoading,
+    setIsDbActionLoading,
+    isAdmin,
+    userProfile,
+    userPermissions,
+    rolesList
+  }), [firestoreError, isDbActionLoading, isAdmin, userProfile, userPermissions, rolesList]);
 
   // Notifications State
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
@@ -542,7 +554,7 @@ export default function Dashboard() {
               </div>
             )}
             
-            <Outlet context={{ firestoreError, setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, userProfile, userPermissions, rolesList }} />
+            <Outlet context={outletContext} />
           </div>
         </div>
       </main>

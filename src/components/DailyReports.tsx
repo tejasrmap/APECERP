@@ -458,6 +458,15 @@ export default function DailyReports() {
     });
   }, [reports, isAdmin, activeEmail, startDateStr, endDateStr, projectFilter, techFilter, searchTerm]);
 
+  const [displayLimit, setDisplayLimit] = useState(25);
+  useEffect(() => {
+    setDisplayLimit(25);
+  }, [startDateStr, endDateStr, projectFilter, techFilter, searchTerm]);
+
+  const visibleReports = useMemo(() => {
+    return filteredReports.slice(0, displayLimit);
+  }, [filteredReports, displayLimit]);
+
   // Export to CSV
   const handleExportCSV = () => {
     let csv = 'data:text/csv;charset=utf-8,';
@@ -1114,6 +1123,7 @@ export default function DailyReports() {
                       value={searchTerm}
                       onChange={setSearchTerm}
                       onClear={() => setSearchTerm('')}
+                      resultCount={filteredReports.length}
                     />
                   </div>
 
@@ -1270,7 +1280,7 @@ export default function DailyReports() {
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {filteredReports.map((report) => {
+                    {visibleReports.map((report) => {
                       const isExpanded = activeDetailReport?.id === report.id;
                       return (
                         <div 
@@ -1481,6 +1491,18 @@ export default function DailyReports() {
                         </div>
                       );
                     })}
+
+                    {filteredReports.length > displayLimit && (
+                      <div className="pt-2 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setDisplayLimit(prev => prev + 25)}
+                          className="px-4 py-2 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-cyan-400 text-xs font-semibold rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer"
+                        >
+                          Load More Reports ({filteredReports.length - displayLimit} remaining)
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

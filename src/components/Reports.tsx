@@ -506,6 +506,7 @@ export default function Reports() {
               value={searchTerm}
               onChange={setSearchTerm}
               onClear={() => setSearchTerm('')}
+              resultCount={filteredAttendance.length}
             />
           </div>
         </div>

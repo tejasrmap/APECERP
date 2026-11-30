@@ -1132,6 +1132,31 @@ export default function Attendance() {
     });
   }, [logs, isUserAdmin, activeEmail, searchTerm, typeFilter, dateFilter]);
 
+  const [logLimit, setLogLimit] = useState(25);
+
+  useEffect(() => {
+    setLogLimit(25);
+  }, [searchTerm, typeFilter, dateFilter]);
+
+  const visibleLogs = React.useMemo(() => {
+    return filteredLogs.slice(0, logLimit);
+  }, [filteredLogs, logLimit]);
+
+  // Pre-index punch-in timestamps for instant O(1) duration calculations
+  const punchInLookup = React.useMemo(() => {
+    const map = new Map<string, Date>();
+    logs.forEach(l => {
+      if (l.type === 'punch_in' && l.timestamp) {
+        const d = new Date(l.timestamp);
+        const key = `${l.employeeId}_${d.toDateString()}`;
+        if (!map.has(key) || d.getTime() < map.get(key)!.getTime()) {
+          map.set(key, d);
+        }
+      }
+    });
+    return map;
+  }, [logs]);
+
   // Ensure camera stops when leaving route
   useEffect(() => {
     return () => {
@@ -1559,6 +1584,7 @@ export default function Attendance() {
                   onChange={setSearchTerm}
                   placeholder="Search by name, ID, address..."
                   onClear={() => setSearchTerm('')}
+                  resultCount={filteredLogs.length}
                 />
               </div>
 
@@ -1613,27 +1639,22 @@ export default function Attendance() {
               </div>
             ) : (
               <div className="space-y-3.5 flex-1 overflow-y-auto pr-1 no-scrollbar max-h-[600px] xl:max-h-none">
-                {filteredLogs.map((log) => {
+                {visibleLogs.map((log) => {
                   const isPunchIn = log.type === 'punch_in';
                   const logDate = new Date(log.timestamp);
 
                   let workDuration = '';
                   let punchInTime = '';
                   if (!isPunchIn) {
-                    const punchOutTime = logDate.getTime();
-                    const correspondingPunchIn = logs.find(l =>
-                      l.employeeId === log.employeeId &&
-                      l.type === 'punch_in' &&
-                      new Date(l.timestamp).getTime() < punchOutTime &&
-                      new Date(l.timestamp).toDateString() === logDate.toDateString()
-                    );
-                    if (correspondingPunchIn) {
-                      const inTime = new Date(correspondingPunchIn.timestamp).getTime();
-                      const diffMs = punchOutTime - inTime;
+                    const key = `${log.employeeId}_${logDate.toDateString()}`;
+                    const correspondingPunchInDate = punchInLookup.get(key);
+                    if (correspondingPunchInDate && correspondingPunchInDate.getTime() < logDate.getTime()) {
+                      const inTime = correspondingPunchInDate.getTime();
+                      const diffMs = logDate.getTime() - inTime;
                       const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
                       const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
                       workDuration = `${diffHrs}h ${diffMins}m`;
-                      punchInTime = new Date(correspondingPunchIn.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                      punchInTime = correspondingPunchInDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                     }
                   }
 
@@ -1784,6 +1805,18 @@ export default function Attendance() {
                     </div>
                   );
                 })}
+
+                {filteredLogs.length > logLimit && (
+                  <div className="pt-2 pb-1 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setLogLimit(prev => prev + 25)}
+                      className="px-4 py-2 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-cyan-400 text-xs font-semibold rounded-xl transition-all shadow-sm active:scale-95"
+                    >
+                      Load More Logs ({filteredLogs.length - logLimit} remaining)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

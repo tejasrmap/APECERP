@@ -621,6 +621,7 @@ export default function Leads() {
                     onChange={setSearchTerm}
                     placeholder="Search by company, client or creator..."
                     onClear={() => setSearchTerm('')}
+                    resultCount={filteredAllLeads.length}
                   />
                 </div>
                 <div className="flex flex-wrap w-full md:w-auto gap-3 items-center">

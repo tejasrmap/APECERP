@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Users, 
-  Trash2, 
+import {
+  Users,
+  Trash2,
   Loader2,
   Search,
   Phone,
@@ -108,8 +108,18 @@ export default function Team() {
     });
   }, [teamList, searchTerm]);
 
+  const [displayLimit, setDisplayLimit] = useState(24);
+
+  useEffect(() => {
+    setDisplayLimit(24);
+  }, [searchTerm]);
+
+  const visibleTeam = React.useMemo(() => {
+    return filteredTeam.slice(0, displayLimit);
+  }, [filteredTeam, displayLimit]);
+
   return (
-    <motion.div 
+    <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.15, ease: 'easeOut' }}
@@ -120,7 +130,7 @@ export default function Team() {
           <h3 className="text-xl font-bold text-slate-100">Engineering Team</h3>
           <p className="text-xs text-slate-400 mt-1">Registered technicians, safety personnel, and managers</p>
         </div>
-        
+
         {/* Actions & Search Bar */}
         <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
           <button
@@ -132,11 +142,12 @@ export default function Team() {
             <MessageSquare className="w-3.5 h-3.5" />
             Team Comms
           </button>
-          
+
           <div className="w-full sm:w-72 md:w-80">
             <SearchBar
               value={searchTerm}
               onChange={setSearchTerm}
+              resultCount={filteredTeam.length}
               placeholder="Search by name, ID, role, department..."
               onClear={() => setSearchTerm('')}
             />
@@ -157,17 +168,18 @@ export default function Team() {
           <p className="text-xs text-slate-500 mt-1 max-w-sm">
             Try checking for typos or searching by designation, employee ID, or department.
           </p>
-          <button 
+          <button
             type="button"
-            onClick={() => setSearchTerm('')} 
+            onClick={() => setSearchTerm('')}
             className="mt-3 px-3.5 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-xs font-bold transition-all cursor-pointer"
           >
             Clear Search Filter
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-          {filteredTeam.map((m) => {
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            {visibleTeam.map((m) => {
             const isMemberAdmin = m.accessRole === 'Admin' || m.roleType === 'Admin' || [
               'admin@apecpowersolutions.com',
               'managingdirector@apecpowersolutions.com'
@@ -195,7 +207,7 @@ export default function Team() {
                     <Trash2 className="w-4 h-4" />
                   </button>
                 )}
-                
+
                 <div className="flex justify-between items-start mb-4">
                   {m.photoUrl ? (
                     <img src={m.photoUrl} alt={m.name} className="w-12 h-12 rounded-full object-cover border-2 border-slate-700 shadow-sm" />
@@ -212,16 +224,15 @@ export default function Team() {
                 </div>
 
                 <h4 className="text-base font-bold text-slate-100 leading-snug truncate" title={m.name}>{m.name}</h4>
-                
+
                 <div className="flex items-center gap-2 mt-0.5">
                   <p className="text-xs text-rose-500 font-bold tracking-wide truncate max-w-[120px]" title={m.role}>{m.role}</p>
-                  <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold uppercase tracking-widest ${
-                    isMemberAdmin
+                  <span className={`px-1.5 py-0.5 rounded text-[8px] font-extrabold uppercase tracking-widest ${isMemberAdmin
                       ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
                       : m.accessRole && m.accessRole !== 'User'
                         ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
                         : 'bg-slate-800 text-slate-400 border border-slate-700'
-                  } border`}>
+                    } border`}>
                     {isMemberAdmin ? 'Admin' : m.accessRole && m.accessRole !== 'User' ? m.accessRole : 'User'}
                   </span>
                 </div>
@@ -252,11 +263,10 @@ export default function Team() {
                       Revoked
                     </span>
                   ) : (
-                    <span className={`text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${
-                      m.status === 'Active' ? 'text-green-400' :
-                      m.status === 'Site Visit' ? 'text-cyan-400' :
-                      'text-amber-400'
-                    }`}>
+                    <span className={`text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${m.status === 'Active' ? 'text-green-400' :
+                        m.status === 'Site Visit' ? 'text-cyan-400' :
+                          'text-amber-400'
+                      }`}>
                       {m.status || 'Active'}
                     </span>
                   )}
@@ -284,26 +294,39 @@ export default function Team() {
             );
           })}
         </div>
+
+        {filteredTeam.length > displayLimit && (
+          <div className="p-4 text-center">
+            <button
+              type="button"
+              onClick={() => setDisplayLimit(prev => prev + 24)}
+              className="px-5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-cyan-500/40 text-xs font-bold text-cyan-400 hover:text-cyan-300 transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(6,182,212,0.15)]"
+            >
+              Load More Team Members ({filteredTeam.length - displayLimit} remaining)
+            </button>
+          </div>
+        )}
+      </>
       )}
 
       {/* Profile Detail Drawer Modal */}
       <AnimatePresence>
         {selectedProfile && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="absolute inset-0 bg-[#070a13]/70 backdrop-blur-sm"
               onClick={() => setSelectedProfile(null)}
             />
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
               className="relative w-full max-w-lg bg-[#070a13] border border-white/10 p-6 rounded-2xl shadow-2xl z-10 space-y-6 max-h-[90vh] overflow-y-auto"
             >
-              <button 
+              <button
                 onClick={() => setSelectedProfile(null)}
                 className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-all cursor-pointer"
               >
@@ -314,12 +337,11 @@ export default function Team() {
                 {selectedProfile.photoUrl ? (
                   <img src={selectedProfile.photoUrl} alt={selectedProfile.name} className="w-12 h-12 rounded-full object-cover border-2 border-slate-700 shadow-sm shrink-0" />
                 ) : (
-                  <span className={`w-12 h-12 rounded-full bg-gradient-to-br ${
-                    selectedProfile.avatar === 'cyan' ? 'from-cyan-500/20 to-cyan-500/5 text-cyan-400 border-cyan-500/25' :
-                    selectedProfile.avatar === 'blue' ? 'from-blue-500/20 to-blue-500/5 text-blue-400 border-blue-500/25' :
-                    selectedProfile.avatar === 'red' ? 'from-rose-500/20 to-rose-500/5 text-rose-455 border-rose-500/25' :
-                    'from-amber-500/20 to-amber-500/5 text-amber-400 border-amber-500/25'
-                  } border flex items-center justify-center text-sm font-bold shadow-sm shrink-0`}>
+                  <span className={`w-12 h-12 rounded-full bg-gradient-to-br ${selectedProfile.avatar === 'cyan' ? 'from-cyan-500/20 to-cyan-500/5 text-cyan-400 border-cyan-500/25' :
+                      selectedProfile.avatar === 'blue' ? 'from-blue-500/20 to-blue-500/5 text-blue-400 border-blue-500/25' :
+                        selectedProfile.avatar === 'red' ? 'from-rose-500/20 to-rose-500/5 text-rose-455 border-rose-500/25' :
+                          'from-amber-500/20 to-amber-500/5 text-amber-400 border-amber-500/25'
+                    } border flex items-center justify-center text-sm font-bold shadow-sm shrink-0`}>
                     {selectedProfile.name.slice(0, 2).toUpperCase()}
                   </span>
                 )}
@@ -346,14 +368,13 @@ export default function Team() {
                     <h5 className="text-[9px] font-extrabold uppercase tracking-widest text-cyan-400 font-mono">APEC Company ID</h5>
                     <span className="text-[8px] text-slate-500 uppercase tracking-widest font-mono">Operations Security</span>
                   </div>
-                  <span className={`text-[8px] font-extrabold px-2 py-0.5 rounded border ${
-                    selectedProfile.accessRole === 'Admin' || selectedProfile.roleType === 'Admin' || [
+                  <span className={`text-[8px] font-extrabold px-2 py-0.5 rounded border ${selectedProfile.accessRole === 'Admin' || selectedProfile.roleType === 'Admin' || [
                       'admin@apecpowersolutions.com',
                       'managingdirector@apecpowersolutions.com'
                     ].includes(selectedProfile.email?.toLowerCase())
                       ? 'bg-cyan-950/40 text-cyan-400 border-cyan-500/25 shadow-[0_0_8px_rgba(6,182,212,0.1)]'
                       : 'bg-slate-800 text-slate-400 border-slate-700'
-                  } font-mono`}>
+                    } font-mono`}>
                     {selectedProfile.accessRole === 'Admin' || selectedProfile.roleType === 'Admin' || [
                       'admin@apecpowersolutions.com',
                       'managingdirector@apecpowersolutions.com'
@@ -366,12 +387,11 @@ export default function Team() {
                   {selectedProfile.photoUrl ? (
                     <img src={selectedProfile.photoUrl} alt={selectedProfile.name} className="w-12 h-12 rounded-xl object-cover border border-slate-700 shadow-sm shrink-0" />
                   ) : (
-                    <span className={`w-12 h-12 rounded-xl bg-gradient-to-br ${
-                      selectedProfile.avatar === 'cyan' ? 'from-cyan-500/20 to-cyan-500/5 text-cyan-400 border-cyan-500/20' :
-                      selectedProfile.avatar === 'blue' ? 'from-blue-500/20 to-blue-500/5 text-blue-400 border-blue-500/20' :
-                      selectedProfile.avatar === 'red' ? 'from-rose-500/20 to-rose-500/5 text-rose-400 border-rose-500/20' :
-                      'from-amber-500/20 to-amber-500/5 text-amber-400 border-amber-500/20'
-                    } border flex items-center justify-center text-sm font-extrabold shadow-sm shrink-0`}>
+                    <span className={`w-12 h-12 rounded-xl bg-gradient-to-br ${selectedProfile.avatar === 'cyan' ? 'from-cyan-500/20 to-cyan-500/5 text-cyan-400 border-cyan-500/20' :
+                        selectedProfile.avatar === 'blue' ? 'from-blue-500/20 to-blue-500/5 text-blue-400 border-blue-500/20' :
+                          selectedProfile.avatar === 'red' ? 'from-rose-500/20 to-rose-500/5 text-rose-400 border-rose-500/20' :
+                            'from-amber-500/20 to-amber-500/5 text-amber-400 border-amber-500/20'
+                      } border flex items-center justify-center text-sm font-extrabold shadow-sm shrink-0`}>
                       {selectedProfile.name.slice(0, 2).toUpperCase()}
                     </span>
                   )}
@@ -426,8 +446,7 @@ export default function Team() {
                 </div>
                 <div className="space-y-1">
                   <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Status</span>
-                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                    selectedProfile.terminated || selectedProfile.isTerminated
+                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${selectedProfile.terminated || selectedProfile.isTerminated
                       ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
                       : (selectedProfile.accessRevoked || selectedProfile.isAccessRevoked)
                         ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
@@ -438,7 +457,7 @@ export default function Team() {
                             : selectedProfile.status === 'Inactive'
                               ? 'bg-rose-500/10 text-rose-455 border border-rose-500/20'
                               : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-                  } border`}>
+                    } border`}>
                     {selectedProfile.terminated || selectedProfile.isTerminated
                       ? 'Terminated'
                       : (selectedProfile.accessRevoked || selectedProfile.isAccessRevoked)
@@ -477,21 +496,21 @@ export default function Team() {
                   </span>
                 </div>
                 <div className="space-y-1 col-span-2 border-t border-slate-900/80 pt-2 mt-1 font-mono text-xs">
-                   <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Last Active</span>
-                   <span className="text-slate-355 font-bold flex items-center gap-1.5">
-                     <Activity className="w-3.5 h-3.5 text-cyan-500" />
-                     {selectedProfile.lastActive ? (
-                       selectedProfile.lastActive.toDate ? selectedProfile.lastActive.toDate().toLocaleString() : new Date(selectedProfile.lastActive).toLocaleString()
-                     ) : 'Never'}
-                   </span>
-                 </div>
+                  <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Last Active</span>
+                  <span className="text-slate-355 font-bold flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-cyan-500" />
+                    {selectedProfile.lastActive ? (
+                      selectedProfile.lastActive.toDate ? selectedProfile.lastActive.toDate().toLocaleString() : new Date(selectedProfile.lastActive).toLocaleString()
+                    ) : 'Never'}
+                  </span>
+                </div>
                 <div className="space-y-1 col-span-2 border-t border-slate-900/80 pt-2 flex justify-between items-center gap-4">
                   <div className="min-w-0 flex-1">
                     <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Verification Link</span>
-                    <a 
-                      href={getVerificationUrl(selectedProfile)} 
-                      target="_blank" 
-                      rel="noreferrer" 
+                    <a
+                      href={getVerificationUrl(selectedProfile)}
+                      target="_blank"
+                      rel="noreferrer"
                       className="text-cyan-400 hover:underline font-bold text-[10px] block truncate"
                       title="Open Profile Page"
                     >
