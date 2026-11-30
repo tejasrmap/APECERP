@@ -438,42 +438,44 @@ export default function Reports() {
       </div>
 
       {/* Date preset selections & Custom dates inputs */}
-      <div className="p-5 rounded-2xl glass-card border border-white/10 shadow-lg space-y-4 print:hidden">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="p-4 sm:p-5 rounded-2xl glass-card border border-white/10 shadow-lg space-y-3.5 print:hidden">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
           
           {/* Quick presets buttons */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Presets:</span>
-            {(['today', 'yesterday', 'week', 'month'] as const).map(preset => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => applyPreset(preset)}
-                className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-slate-800 text-[10px] font-semibold text-slate-400 hover:text-slate-200 transition-colors uppercase tracking-wider cursor-pointer"
-              >
-                {preset === 'week' ? 'Last 7 Days' : preset === 'month' ? 'Last 30 Days' : preset}
-              </button>
-            ))}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider shrink-0">Presets:</span>
+            <div className="grid grid-cols-4 sm:flex items-center gap-1.5">
+              {(['today', 'yesterday', 'week', 'month'] as const).map(preset => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 text-[10px] font-semibold text-slate-400 hover:text-slate-200 transition-colors uppercase tracking-wider cursor-pointer text-center"
+                >
+                  {preset === 'week' ? '7 Days' : preset === 'month' ? '30 Days' : preset}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Custom selectors */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">From:</span>
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 sm:gap-3 w-full lg:w-auto">
+            <div className="flex items-center gap-1.5 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-1.5">
+              <span className="text-[10px] font-bold text-slate-500 uppercase font-mono">From:</span>
               <input 
                 type="date"
                 value={startDateStr}
                 onChange={(e) => setStartDateStr(e.target.value)}
-                className="bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3.5 py-1.5 text-xs text-slate-200 focus:outline-none font-mono"
+                className="bg-transparent text-slate-200 text-xs focus:outline-none font-mono w-full"
               />
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">To:</span>
+            <div className="flex items-center gap-1.5 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-1.5">
+              <span className="text-[10px] font-bold text-slate-500 uppercase font-mono">To:</span>
               <input 
                 type="date"
                 value={endDateStr}
                 onChange={(e) => setEndDateStr(e.target.value)}
-                className="bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3.5 py-1.5 text-xs text-slate-200 focus:outline-none font-mono"
+                className="bg-transparent text-slate-200 text-xs focus:outline-none font-mono w-full"
               />
             </div>
           </div>

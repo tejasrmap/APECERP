@@ -7,6 +7,7 @@ import {
   Loader2, 
   AlertCircle, 
   User, 
+  Users,
   Search, 
   Map, 
   Navigation, 
@@ -93,6 +94,7 @@ export default function LiveTracking() {
   const [activeEmployees, setActiveEmployees] = useState<ActiveEmployee[]>([]);
   const [selectedEmpId, setSelectedEmpId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | 'on_site' | 'off_site'>('all');
+  const [mobileTab, setMobileTab] = useState<'map' | 'list'>('map');
   
   // Real-time listener states
   const [teamList, setTeamList] = useState<any[]>([]);
@@ -637,6 +639,16 @@ export default function LiveTracking() {
     }
   }, [filteredEmployees, mapInstance, projectsList, selectedEmpId, geocodedAddresses]);
 
+  // Resize map on mobile tab switch
+  useEffect(() => {
+    if (mapInstance && mobileTab === 'map') {
+      const timer = setTimeout(() => {
+        mapInstance.invalidateSize();
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [mobileTab, mapInstance]);
+
   // Center map on selected employee
   const handleSelectEmployee = (emp: ActiveEmployee) => {
     if (selectedEmpId === emp.id) {
@@ -646,6 +658,9 @@ export default function LiveTracking() {
       }
     } else {
       setSelectedEmpId(emp.id);
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setMobileTab('map');
+      }
       if (mapInstance) {
         mapInstance.setView([emp.latitude, emp.longitude], 14);
         const marker = markersRef.current[emp.id];
@@ -678,10 +693,40 @@ export default function LiveTracking() {
   };
 
   return (
-    <div className="h-auto lg:h-[calc(100vh-8rem)] min-h-[700px] w-full flex flex-col lg:flex-row gap-4 sm:gap-6 relative z-10 select-none pb-8 lg:pb-0">
+    <div className="h-auto lg:h-[calc(100vh-8rem)] min-h-0 lg:min-h-[700px] w-full flex flex-col lg:flex-row gap-3 sm:gap-6 relative z-10 select-none pb-6 lg:pb-0">
       
+      {/* Mobile Tab Switcher */}
+      <div className="flex lg:hidden items-center p-1 rounded-xl bg-slate-900 border border-slate-800 shrink-0">
+        <button
+          type="button"
+          onClick={() => setMobileTab('map')}
+          className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            mobileTab === 'map'
+              ? 'bg-cyan-500 text-slate-950 shadow-md'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Map className="w-3.5 h-3.5" />
+          <span>Interactive Map</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab('list')}
+          className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            mobileTab === 'list'
+              ? 'bg-cyan-500 text-slate-950 shadow-md'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>Technicians ({filteredEmployees.length})</span>
+        </button>
+      </div>
+
       {/* LEFT PANEL: Live Employee List */}
-      <div className="w-full lg:w-96 h-[340px] sm:h-[400px] lg:h-full flex flex-col glass-card border border-white/10 rounded-2xl shadow-xl overflow-hidden shrink-0">
+      <div className={`w-full lg:w-96 flex flex-col glass-card border border-white/10 rounded-2xl shadow-xl overflow-hidden shrink-0 ${
+        mobileTab === 'list' ? 'h-[500px] sm:h-[580px] flex' : 'hidden lg:flex lg:h-full'
+      }`}>
         
         {/* Panel Header */}
         <div className="p-4 border-b border-slate-800 bg-[#090d16]/30">
@@ -756,8 +801,8 @@ export default function LiveTracking() {
         {/* Online Technicians List */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5 scrollbar-thin">
           {loading ? (
-            <div className="h-48 flex flex-col items-center justify-center text-center">
-              <Loader2 className="w-6 h-6 animate-spin text-cyan-500 mb-2" />
+            <div className="py-12 flex flex-col items-center justify-center text-center">
+              <Loader2 className="w-5 h-5 animate-spin text-cyan-500 mb-2" />
               <p className="text-[10px] text-slate-500">Querying live telemetry...</p>
             </div>
           ) : filteredEmployees.length === 0 ? (
@@ -864,9 +909,11 @@ export default function LiveTracking() {
       </div>
 
       {/* RIGHT PANEL: Live Interactive Map */}
-      <div className="flex-1 h-full glass-card border border-white/10 rounded-2xl overflow-hidden shadow-xl relative flex flex-col">
+      <div className={`flex-1 glass-card border border-white/10 rounded-2xl overflow-hidden shadow-xl relative flex flex-col ${
+        mobileTab === 'map' ? 'h-[500px] sm:h-[580px] flex' : 'hidden lg:flex lg:h-full'
+      }`}>
         {/* Map Wrapper */}
-        <div className="flex-1 w-full relative z-0 bg-[#f8fafc]/5">
+        <div className="flex-1 w-full relative z-0 bg-[#f8fafc]/5 min-h-[300px]">
           <div ref={mapContainerRef} className="absolute inset-0" />
           {mapError && (
             <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-rose-500 bg-slate-950/95 font-mono text-xs z-10 text-center">
@@ -878,16 +925,16 @@ export default function LiveTracking() {
         </div>
         
         {/* Map aesthetic overlay (dark glass header) */}
-        <div className="absolute top-4 left-4 z-10 p-3 bg-slate-950/85 backdrop-blur border border-slate-800 rounded-xl shadow-lg pointer-events-none flex items-center gap-3.5">
+        <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-10 p-2.5 sm:p-3 bg-slate-950/85 backdrop-blur border border-slate-800 rounded-xl shadow-lg pointer-events-none hidden sm:flex items-center gap-2.5 sm:gap-3.5">
           <div className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping shrink-0" />
           <div className="font-sans">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block leading-none">Map Diagnostics</span>
-            <span className="text-[11px] font-extrabold text-slate-100 mt-1 block">OpenStreetMap Engine Active</span>
+            <span className="text-[11px] font-extrabold text-slate-100 mt-0.5 block">OpenStreetMap Engine Active</span>
           </div>
         </div>
 
         {/* Top-Right Quick Map Actions */}
-        <div className="absolute top-4 right-4 z-10 flex gap-2">
+        <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-10 flex items-center gap-1.5 sm:gap-2">
           {selectedEmpId && (
             <button
               onClick={() => {
@@ -896,7 +943,7 @@ export default function LiveTracking() {
                   mapInstance.closePopup();
                 }
               }}
-              className="p-2 px-3 bg-slate-950/85 backdrop-blur hover:bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl shadow-lg transition-all flex items-center gap-1.5 text-[11px] font-bold text-rose-450 cursor-pointer"
+              className="p-1.5 px-2.5 sm:p-2 sm:px-3 bg-slate-950/90 backdrop-blur hover:bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl shadow-lg transition-all flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-rose-400 cursor-pointer"
               title="Clear selected employee focus and show all routes"
             >
               <span>Clear Focus</span>
@@ -904,10 +951,10 @@ export default function LiveTracking() {
           )}
           <button
             onClick={handleFitAllBounds}
-            className="p-2 px-3 bg-slate-950/85 backdrop-blur hover:bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl shadow-lg transition-all flex items-center gap-1.5 text-[11px] font-bold text-slate-200 cursor-pointer"
+            className="p-1.5 px-2.5 sm:p-2 sm:px-3 bg-slate-950/90 backdrop-blur hover:bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl shadow-lg transition-all flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-slate-200 cursor-pointer"
             title="Fit map to show all filtered employees"
           >
-            <Maximize2 className="w-3.5 h-3.5 text-cyan-400" />
+            <Maximize2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-400" />
             <span>Fit All</span>
           </button>
         </div>

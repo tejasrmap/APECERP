@@ -576,7 +576,7 @@ export default function Dashboard() {
               navigate('/dashboard/workforce');
               setActiveToast(null);
             }}
-            className="fixed z-[100] top-4 left-4 right-4 sm:top-auto sm:left-auto sm:bottom-6 sm:right-6 sm:max-w-sm bg-[#0e1422]/95 backdrop-blur-md border border-cyan-500/30 p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group"
+            className="fixed z-[100] bottom-4 left-3 right-3 sm:bottom-6 sm:right-6 sm:left-auto sm:max-w-sm bg-[#0e1422]/95 backdrop-blur-md border border-cyan-500/30 p-3.5 sm:p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group pointer-events-auto"
           >
             <div className="w-10 h-10 rounded-full bg-cyan-950/40 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shrink-0">
               <MessageSquare className="w-5 h-5" />

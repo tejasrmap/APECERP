@@ -1898,7 +1898,7 @@ export default function Attendance() {
                           </div>
 
                           {/* Date and actions */}
-                          <div className="pt-1.5 border-t border-slate-900/60 flex justify-between items-center text-[9px] text-slate-500 font-mono">
+                          <div className="pt-1.5 border-t border-slate-900/60 flex flex-wrap justify-between items-center gap-2 text-[9px] text-slate-500 font-mono">
                             <div className="flex items-center gap-1.5">
                               <Calendar className="w-3 h-3" />
                               <span>{logDate.toLocaleDateString()}</span>
@@ -1909,7 +1909,7 @@ export default function Attendance() {
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-3">
+                            <div className="flex items-center gap-2.5 shrink-0">
                               {/* Map trigger link */}
                               {log.location?.latitude && log.location?.longitude && (
                                 <a

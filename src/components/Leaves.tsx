@@ -1097,98 +1097,98 @@ export default function Leaves() {
       </div>
 
       {/* ── 4 DYNAMIC STATISTICS CARDS (Responsive 2x2 on Mobile) ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 lg:gap-4">
         {/* Pending Requests */}
         <div
           onClick={() => setStatusTab('Pending')}
-          className={`p-3.5 sm:p-5 rounded-2xl sm:rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Pending'
+          className={`p-3 sm:p-4 rounded-xl sm:rounded-2xl glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Pending'
               ? 'border-amber-500/60 ring-2 ring-amber-500/20 bg-amber-500/[0.04]'
               : 'border-slate-800/80 hover:border-amber-500/40'
             }`}
         >
           <div className="flex items-center justify-between">
-            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform">
-              <Clock className="w-4 h-4 sm:w-6 sm:h-6" />
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform">
+              <Clock className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <span className="text-[8px] sm:text-[10px] font-mono uppercase font-bold text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded-md border border-amber-500/20">
-              Needs Review
+              Pending
             </span>
           </div>
-          <div className="mt-2.5 sm:mt-4">
-            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">Pending Requests</p>
-            <h3 className="text-xl sm:text-3xl font-black text-slate-100 mt-0.5">{stats.pending}</h3>
+          <div className="mt-2 sm:mt-3">
+            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold truncate">Pending</p>
+            <h3 className="text-lg sm:text-2xl font-black text-slate-100 mt-0.5">{stats.pending}</h3>
           </div>
         </div>
 
         {/* On Leave Today */}
         <div
           onClick={() => setStatusTab('Approved')}
-          className={`p-3.5 sm:p-5 rounded-2xl sm:rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Approved'
+          className={`p-3 sm:p-4 rounded-xl sm:rounded-2xl glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Approved'
               ? 'border-cyan-500/60 ring-2 ring-cyan-500/20 bg-cyan-500/[0.04]'
               : 'border-slate-800/80 hover:border-cyan-500/40'
             }`}
         >
           <div className="flex items-center justify-between">
-            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 group-hover:scale-105 transition-transform">
-              <Calendar className="w-4 h-4 sm:w-6 sm:h-6" />
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 group-hover:scale-105 transition-transform">
+              <Calendar className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <span className="text-[8px] sm:text-[10px] font-mono uppercase font-bold text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded-md border border-cyan-500/20">
               Today
             </span>
           </div>
-          <div className="mt-2.5 sm:mt-4">
-            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">On Leave Today</p>
-            <h3 className="text-xl sm:text-3xl font-black text-slate-100 mt-0.5">{stats.activeToday}</h3>
+          <div className="mt-2 sm:mt-3">
+            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold truncate">On Leave Today</p>
+            <h3 className="text-lg sm:text-2xl font-black text-slate-100 mt-0.5">{stats.activeToday}</h3>
           </div>
         </div>
 
         {/* Approved Requests */}
         <div
           onClick={() => setStatusTab('Approved')}
-          className={`p-3.5 sm:p-5 rounded-2xl sm:rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Approved'
+          className={`p-3 sm:p-4 rounded-xl sm:rounded-2xl glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Approved'
               ? 'border-emerald-500/60 ring-2 ring-emerald-500/20 bg-emerald-500/[0.04]'
               : 'border-slate-800/80 hover:border-emerald-500/40'
             }`}
         >
           <div className="flex items-center justify-between">
-            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
-              <CheckCircle2 className="w-4 h-4 sm:w-6 sm:h-6" />
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
+              <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <span className="text-[8px] sm:text-[10px] font-mono uppercase font-bold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded-md border border-emerald-500/20">
               Approved
             </span>
           </div>
-          <div className="mt-2.5 sm:mt-4">
-            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">Approved Requests</p>
-            <h3 className="text-xl sm:text-3xl font-black text-slate-100 mt-0.5">{stats.approved}</h3>
+          <div className="mt-2 sm:mt-3">
+            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold truncate">Approved</p>
+            <h3 className="text-lg sm:text-2xl font-black text-slate-100 mt-0.5">{stats.approved}</h3>
           </div>
         </div>
 
         {/* Rejected / Cancelled */}
         <div
           onClick={() => setStatusTab('Rejected')}
-          className={`p-3.5 sm:p-5 rounded-2xl sm:rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Rejected'
+          className={`p-3 sm:p-4 rounded-xl sm:rounded-2xl glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Rejected'
               ? 'border-rose-500/60 ring-2 ring-rose-500/20 bg-rose-500/[0.04]'
               : 'border-slate-800/80 hover:border-rose-500/40'
             }`}
         >
           <div className="flex items-center justify-between">
-            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:scale-105 transition-transform">
-              <XCircle className="w-4 h-4 sm:w-6 sm:h-6" />
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:scale-105 transition-transform">
+              <XCircle className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <span className="text-[8px] sm:text-[10px] font-mono uppercase font-bold text-rose-400 bg-rose-500/10 px-1.5 py-0.5 rounded-md border border-rose-500/20">
               Closed
             </span>
           </div>
-          <div className="mt-2.5 sm:mt-4">
-            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">Rejected Requests</p>
-            <h3 className="text-xl sm:text-3xl font-black text-slate-100 mt-0.5">{stats.rejected}</h3>
+          <div className="mt-2 sm:mt-3">
+            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold truncate">Rejected</p>
+            <h3 className="text-lg sm:text-2xl font-black text-slate-100 mt-0.5">{stats.rejected}</h3>
           </div>
         </div>
       </div>
 
       {/* ── STATUS TABS ── */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none border-b border-slate-800/80">
+      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none border-b border-slate-800/80 touch-pan-x -mx-1 px-1">
         {[
           { key: 'all', label: 'All Leaves', count: stats.total },
           { key: 'Pending', label: 'Pending', count: stats.pending, color: 'text-amber-400' },
@@ -1200,13 +1200,13 @@ export default function Leaves() {
             key={tab.key}
             type="button"
             onClick={() => setStatusTab(tab.key as any)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${statusTab === tab.key
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${statusTab === tab.key
                 ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 shadow-[0_0_12px_rgba(6,182,212,0.15)]'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
               }`}
           >
             <span>{tab.label}</span>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${statusTab === tab.key ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-800 text-slate-400'
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${statusTab === tab.key ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-800 text-slate-400'
               }`}>
               {tab.count}
             </span>
@@ -1278,39 +1278,43 @@ export default function Leaves() {
         </div>
 
         {/* Date Range Row */}
-        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-800/60 text-xs text-slate-400">
-          <span className="font-semibold text-slate-300 flex items-center gap-1.5">
-            <Filter className="w-3.5 h-3.5 text-cyan-400" />
-            Date Filter:
-          </span>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-slate-500">From</span>
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="bg-slate-900 border border-slate-800 text-slate-200 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-cyan-500"
-            />
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-800/60 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="font-semibold text-slate-300 flex items-center gap-1.5 shrink-0">
+              <Filter className="w-3.5 h-3.5 text-cyan-400" />
+              Dates:
+            </span>
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+              <div className="flex items-center gap-1.5 bg-slate-900/80 border border-slate-800 rounded-xl px-2.5 py-1">
+                <span className="text-[10px] text-slate-500 font-mono">From</span>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="bg-transparent text-slate-200 text-xs focus:outline-none w-full"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 bg-slate-900/80 border border-slate-800 rounded-xl px-2.5 py-1">
+                <span className="text-[10px] text-slate-500 font-mono">To</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="bg-transparent text-slate-200 text-xs focus:outline-none w-full"
+                />
+              </div>
+            </div>
+            {(dateFrom || dateTo) && (
+              <button
+                type="button"
+                onClick={() => { setDateFrom(''); setDateTo(''); }}
+                className="text-[11px] text-cyan-400 hover:underline cursor-pointer ml-1"
+              >
+                Reset
+              </button>
+            )}
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-slate-500">To</span>
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="bg-slate-900 border border-slate-800 text-slate-200 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-cyan-500"
-            />
-          </div>
-          {(dateFrom || dateTo) && (
-            <button
-              type="button"
-              onClick={() => { setDateFrom(''); setDateTo(''); }}
-              className="text-[11px] text-cyan-400 hover:underline cursor-pointer"
-            >
-              Reset Dates
-            </button>
-          )}
-          <span className="ml-auto text-[11px] font-mono text-slate-500">
+          <span className="text-[11px] font-mono text-slate-500">
             Showing {filteredLeaves.length} record{filteredLeaves.length === 1 ? '' : 's'}
           </span>
         </div>
@@ -2643,7 +2647,7 @@ export default function Leaves() {
             initial={{ opacity: 0, y: 40, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 40, scale: 0.9 }}
-            className={`fixed top-4 left-4 right-4 sm:top-auto sm:left-auto sm:bottom-6 sm:right-6 sm:max-w-sm z-50 p-4 rounded-2xl shadow-2xl flex items-center gap-3 backdrop-blur-md border ${toast.type === 'success'
+            className={`fixed bottom-4 left-3 right-3 sm:bottom-6 sm:right-6 sm:left-auto sm:max-w-sm z-50 p-3.5 sm:p-4 rounded-2xl shadow-2xl flex items-center gap-3 backdrop-blur-md border ${toast.type === 'success'
                 ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-300'
                 : 'bg-rose-950/90 border-rose-500/40 text-rose-300'
               }`}
