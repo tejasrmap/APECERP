@@ -6,6 +6,8 @@
 
 import {
   isValidCoordinate,
+  isOperationalIndiaCoordinate,
+  formatRelativeTime,
   calculateHaversineDistanceMeters,
   parseTimestamp,
   resolveEmployeeIdentity,
@@ -312,6 +314,117 @@ console.log('\n[Suite 6: Diagnostic Export Integrity]');
   assert(parsed.connection.dataSource === 'Real-time Stream', 'Diagnostic JSON contains active data source');
   assert(parsed.metrics.activeTransmissions === 6, 'Diagnostic JSON preserves transmission metrics');
   assert(!rawReport.includes('token') && !rawReport.includes('password'), 'Diagnostic JSON excludes sensitive credentials');
+}
+
+// ============================================================================
+// SUITE 7: Live Precedence, India Bounds & Relative Time
+// ============================================================================
+console.log('\n[Suite 7: Live Precedence, Regional Bounds & Relative Time]');
+{
+  // 1. Operational India bounds
+  assert(isOperationalIndiaCoordinate(18.4386, 79.1288) === true, 'Karimnagar is within operational India bounds');
+  assert(isOperationalIndiaCoordinate(16.5062, 80.6480) === true, 'Vijayawada is within operational India bounds');
+  assert(isOperationalIndiaCoordinate(3.1390, 101.6869) === false, 'Kuala Lumpur / Malaysia coordinate is detected as OUTSIDE India');
+  assert(isOperationalIndiaCoordinate(37.4220, -122.0841) === false, 'Default Android Emulator (Mountain View) is detected as OUTSIDE India');
+
+  // 2. Relative time formatting
+  const now = 1732950000000;
+  assert(formatRelativeTime(new Date(now - 10_000), now) === 'Just now', '10s ago formats as Just now');
+  assert(formatRelativeTime(new Date(now - 120_000), now) === '2m ago', '120s ago formats as 2m ago');
+  assert(formatRelativeTime(new Date(now - 3_600_000), now) === '1h ago', '1h ago formats as 1h ago');
+  assert(formatRelativeTime(new Date(now - 36_000_000), now) === '10h ago', '10h ago formats as 10h ago');
+  assert(formatRelativeTime(null, now) === 'No fix', 'Null date formats as No fix');
+
+  // 3. Heartbeat precedence when newer than older telemetry
+  // Scenario: Morning punch telemetry at 09:15 AM, evening heartbeat at 22:15 PM
+  const morningTelemetryTime = new Date('2026-11-30T09:15:00+05:30');
+  const eveningHeartbeatTime = new Date('2026-11-30T22:15:00+05:30');
+  const evalTime = new Date('2026-11-30T22:16:00+05:30').getTime();
+
+  const testEmp: EmployeeProfile[] = [
+    {
+      id: 'emp_anil',
+      employeeId: 'APSPL02415',
+      name: 'Tadkapelly Anil',
+      email: 'anil@apec.com',
+      role: 'Electrician',
+      branch: 'Karimnagar'
+    }
+  ];
+
+  const testTelemetry = [
+    {
+      id: 'tel_morning_1',
+      employeeId: 'APSPL02415',
+      timestamp: morningTelemetryTime,
+      type: 'telemetry',
+      location: {
+        latitude: 18.4386,
+        longitude: 79.1288,
+        accuracy: 15,
+        address: 'APEC Karimnagar Office'
+      }
+    }
+  ];
+
+  const testHeartbeats = {
+    'APSPL02415': {
+      id: 'hb_evening_1',
+      employeeId: 'APSPL02415',
+      timestamp: eveningHeartbeatTime.toISOString(),
+      trackingServiceRunning: true,
+      gpsEnabled: true,
+      networkOnline: true,
+      permissionStatus: 'FINE',
+      lastValidLocation: {
+        latitude: 18.4410,
+        longitude: 79.1320,
+        accuracy: 8
+      },
+      lastValidLocationTime: eveningHeartbeatTime.toISOString()
+    }
+  };
+
+  const dynamicResult = aggregateLiveTrackingData({
+    teamList: testEmp,
+    projectsList: [],
+    schedulesList: [],
+    attendanceList: [],
+    telemetryList: testTelemetry,
+    heartbeatsMap: testHeartbeats,
+    integrityEventsList: [],
+    currentTimeMs: evalTime
+  });
+
+  const record = dynamicResult.records[0];
+  assert(record.trackingStatus === 'LIVE', 'Technician with 1-minute-old heartbeat is classified as LIVE, not STALE');
+  assert(record.latitude === 18.4410, 'Fresher evening heartbeat coordinate (18.4410) takes precedence over morning telemetry (18.4386)');
+  assert(record.isAnomalousLocation === false, 'Karimnagar coordinate is within India (not anomalous)');
+
+  // 4. Anomalous location detection
+  const anomalousHeartbeats = {
+    'APSPL02415': {
+      ...testHeartbeats['APSPL02415'],
+      lastValidLocation: {
+        latitude: 3.1390,
+        longitude: 101.6869
+      }
+    }
+  };
+
+  const anomalousResult = aggregateLiveTrackingData({
+    teamList: testEmp,
+    projectsList: [],
+    schedulesList: [],
+    attendanceList: [],
+    telemetryList: [],
+    heartbeatsMap: anomalousHeartbeats,
+    integrityEventsList: [],
+    currentTimeMs: evalTime
+  });
+
+  const anomRecord = anomalousResult.records[0];
+  assert(anomRecord.isAnomalousLocation === true, 'Foreign/emulator coordinate in Malaysia is flagged as anomalous');
 }
 
 console.log('\n✅ ALL LIVE TRACKING & TELEMETRY ENGINE TESTS PASSED SUCCESSFULLY!\n');

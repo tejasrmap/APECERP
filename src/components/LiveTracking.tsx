@@ -43,6 +43,8 @@ import L from 'leaflet';
 import { resolveEmployeeHex } from './colorUtils';
 import { 
   isValidCoordinate,
+  isOperationalIndiaCoordinate,
+  formatRelativeTime,
   calculateHaversineDistanceMeters,
   aggregateLiveTrackingData,
   generateDiagnosticsReport,
@@ -137,11 +139,14 @@ export default function LiveTracking() {
         getDocs(query(collection(db, 'attendance'), where('date', '==', todayStr))),
         getDocs(query(
           collection(db, 'telemetry'),
-          where('timestamp', '>=', Timestamp.fromDate(todayStart)),
-          orderBy('timestamp', 'asc'),
+          orderBy('timestamp', 'desc'),
+          limit(1000)
+        )),
+        getDocs(query(
+          collection(db, 'tracking_heartbeats'),
+          orderBy('timestamp', 'desc'),
           limit(300)
         )),
-        getDocs(query(collection(db, 'tracking_heartbeats'), limit(200))),
         getDocs(query(collection(db, 'tracking_integrity_events'), where('status', '==', 'OPEN'), limit(50)))
       ]);
 
@@ -164,8 +169,17 @@ export default function LiveTracking() {
         const hbMap: Record<string, any> = {};
         heartbeatSnap.value.docs.forEach(d => {
           const data = d.data();
-          const key = data.employeeId || data.userId || d.id;
-          if (key && !hbMap[key]) hbMap[key] = { id: d.id, ...data };
+          const keys = [
+            data.employeeId,
+            data.employeeId ? String(data.employeeId).toLowerCase() : null,
+            data.userId,
+            data.userEmail ? String(data.userEmail).toLowerCase() : null,
+            d.id
+          ].filter(Boolean) as string[];
+
+          keys.forEach(k => {
+            if (!hbMap[k]) hbMap[k] = { id: d.id, ...data };
+          });
         });
         setHeartbeatsMap(hbMap);
       }
@@ -283,9 +297,8 @@ export default function LiveTracking() {
     const unsubTelemetry = onSnapshot(
       query(
         collection(db, 'telemetry'),
-        where('timestamp', '>=', Timestamp.fromDate(todayStart)),
-        orderBy('timestamp', 'asc'),
-        limit(300)
+        orderBy('timestamp', 'desc'),
+        limit(500)
       ),
       (snap) => {
         setTodayTelemetry(snap.docs.map(d => ({ id: d.id, ...d.data() })));
@@ -301,13 +314,26 @@ export default function LiveTracking() {
     );
 
     const unsubHeartbeats = onSnapshot(
-      query(collection(db, 'tracking_heartbeats'), limit(200)),
+      query(
+        collection(db, 'tracking_heartbeats'),
+        orderBy('timestamp', 'desc'),
+        limit(300)
+      ),
       (snap) => {
         const hbMap: Record<string, any> = {};
         snap.docs.forEach(d => {
           const data = d.data();
-          const key = data.employeeId || data.userId || d.id;
-          if (key && !hbMap[key]) hbMap[key] = { id: d.id, ...data };
+          const keys = [
+            data.employeeId,
+            data.employeeId ? String(data.employeeId).toLowerCase() : null,
+            data.userId,
+            data.userEmail ? String(data.userEmail).toLowerCase() : null,
+            d.id
+          ].filter(Boolean) as string[];
+
+          keys.forEach(k => {
+            if (!hbMap[k]) hbMap[k] = { id: d.id, ...data };
+          });
         });
         setHeartbeatsMap(hbMap);
         markStreamSuccess();
@@ -563,14 +589,18 @@ export default function LiveTracking() {
       projectMarkersRef.current.push(marker);
     });
 
-    const bounds: L.LatLngBoundsExpression = [];
+    const regionalBounds: L.LatLngExpression[] = [];
+    const allBounds: L.LatLngExpression[] = [];
 
     // Include valid project sites in bounds
     projectsList.forEach(p => {
       const lat = parseFloat(p.latitude);
       const lng = parseFloat(p.longitude);
       if (isValidCoordinate(lat, lng)) {
-        bounds.push([lat, lng]);
+        allBounds.push([lat, lng]);
+        if (isOperationalIndiaCoordinate(lat, lng)) {
+          regionalBounds.push([lat, lng]);
+        }
       }
     });
 
@@ -582,7 +612,10 @@ export default function LiveTracking() {
       }
 
       const pos: L.LatLngExpression = [emp.latitude, emp.longitude];
-      bounds.push(pos);
+      allBounds.push(pos);
+      if (isOperationalIndiaCoordinate(emp.latitude, emp.longitude)) {
+        regionalBounds.push(pos);
+      }
 
       const empColorHex = resolveEmployeeHex(emp.id, emp.avatar);
       const isSelected = selectedEmpId === emp.id;
@@ -681,9 +714,10 @@ export default function LiveTracking() {
                 ? '<span class="text-emerald-400 font-bold">On-Site</span>' 
                 : `<span class="text-rose-400 font-bold">Off-Site${emp.siteDistanceMeters ? ` (${emp.siteDistanceMeters}m away)` : ''}</span>`
             }</p>
+            ${emp.isAnomalousLocation ? `<div class="mb-1.5 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[9.5px] font-bold text-amber-300">⚠️ Foreign / Emulator GPS</div>` : ''}
             <p><strong class="text-slate-300 font-semibold">Telemetry Status:</strong> <span class="font-bold text-cyan-300">${emp.trackingStatus}</span></p>
             ${emp.clockInTime ? `<p><strong class="text-slate-300 font-semibold">Clocked In:</strong> ${emp.clockInTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>` : ''}
-            ${emp.lastTrackedTime ? `<p><strong class="text-slate-300 font-semibold">Last Fix:</strong> ${emp.lastTrackedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>` : ''}
+            ${emp.lastTrackedTime ? `<p><strong class="text-slate-300 font-semibold">Last Fix:</strong> ${emp.lastTrackedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} <span class="text-slate-400 font-normal">(${formatRelativeTime(emp.lastTrackedTime)})</span></p>` : ''}
             <p class="text-[9px] text-slate-500 mt-1.5 leading-normal italic border-t border-slate-800/60 pt-1">${displayAddress.slice(0, 75)}...</p>
           </div>
         </div>
@@ -730,11 +764,12 @@ export default function LiveTracking() {
       markersRef.current[emp.id] = marker;
     });
 
-    // Auto-fit bounds on initial load if map is zoomed out
-    if (bounds.length > 0 && map.getZoom() <= 7) {
+    // Auto-fit bounds on initial load if map is zoomed out (prefer regional India bounds)
+    const fitTarget = regionalBounds.length > 0 ? regionalBounds : allBounds;
+    if (fitTarget.length > 0 && map.getZoom() <= 7) {
       setTimeout(() => {
         map.invalidateSize();
-        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+        map.fitBounds(fitTarget as L.LatLngBoundsExpression, { padding: [50, 50], maxZoom: 14 });
       }, 100);
     }
   }, [filteredRecords, mapInstance, projectsList, selectedEmpId, geocodedAddresses]);
@@ -767,25 +802,35 @@ export default function LiveTracking() {
     }
   };
 
-  // Fit all bounds
+  // Fit all bounds (prefer regional India bounds to prevent emulator/foreign coordinate distortion)
   const handleFitAllBounds = () => {
     if (!mapInstance) return;
-    const bounds: L.LatLngBoundsExpression = [];
+    const regionalBounds: L.LatLngExpression[] = [];
+    const allBounds: L.LatLngExpression[] = [];
 
     projectsList.forEach(p => {
       const lat = parseFloat(p.latitude);
       const lng = parseFloat(p.longitude);
-      if (isValidCoordinate(lat, lng)) bounds.push([lat, lng]);
+      if (isValidCoordinate(lat, lng)) {
+        allBounds.push([lat, lng]);
+        if (isOperationalIndiaCoordinate(lat, lng)) {
+          regionalBounds.push([lat, lng]);
+        }
+      }
     });
 
     filteredRecords.forEach(emp => {
       if (emp.hasValidLocation && emp.latitude !== null && emp.longitude !== null) {
-        bounds.push([emp.latitude, emp.longitude]);
+        allBounds.push([emp.latitude, emp.longitude]);
+        if (isOperationalIndiaCoordinate(emp.latitude, emp.longitude)) {
+          regionalBounds.push([emp.latitude, emp.longitude]);
+        }
       }
     });
 
-    if (bounds.length === 0) return;
-    mapInstance.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+    const fitTarget = regionalBounds.length > 0 ? regionalBounds : allBounds;
+    if (fitTarget.length === 0) return;
+    mapInstance.fitBounds(fitTarget as L.LatLngBoundsExpression, { padding: [50, 50], maxZoom: 14 });
   };
 
   // Copy Diagnostics JSON
@@ -1161,11 +1206,18 @@ export default function LiveTracking() {
                         )}
                       </div>
 
+                      {emp.isAnomalousLocation && (
+                        <div className="flex items-center gap-1 text-[8.5px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded-md">
+                          <AlertTriangle className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                          <span>Foreign / Emulator GPS</span>
+                        </div>
+                      )}
+
                       {emp.lastTrackedTime && (
                         <div className="flex items-center justify-between text-[8.2px] text-cyan-400 font-mono">
                           <span className="flex items-center gap-1">
                             <Navigation className="w-3 h-3 text-cyan-500/70 animate-pulse shrink-0" />
-                            <span>Last Fix: {emp.lastTrackedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                            <span>Last Fix: {emp.lastTrackedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} <span className="text-slate-400 font-normal">({formatRelativeTime(emp.lastTrackedTime)})</span></span>
                           </span>
                           {emp.accuracy && (
                             <span className="text-slate-500">&plusmn;{Math.round(emp.accuracy)}m</span>

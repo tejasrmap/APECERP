@@ -70,16 +70,21 @@ export default function TrackingHealthMonitor() {
 
     const hbQuery = query(
       collection(db, 'tracking_heartbeats'),
-      where('timestamp', '>=', todayStart.toISOString()),
       orderBy('timestamp', 'desc'),
-      limit(200)
+      limit(300)
     );
 
     const unsub = onSnapshot(hbQuery, (snap) => {
       const map: Record<string, any> = {};
       snap.docs.forEach((d) => {
         const data = d.data();
-        const keys = [data.employeeId, data.userId, data.userEmail?.toLowerCase(), d.id].filter(Boolean);
+        const keys = [
+          data.employeeId,
+          data.employeeId ? String(data.employeeId).toLowerCase() : null,
+          data.userId,
+          data.userEmail?.toLowerCase(),
+          d.id
+        ].filter(Boolean) as string[];
         // Keep newest heartbeat per employee key
         keys.forEach(k => {
           if (!map[k]) {
@@ -1064,7 +1069,7 @@ export default function TrackingHealthMonitor() {
               {/* Modal Footer */}
               <div className="p-4 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between">
                 <span className="text-[11px] text-slate-500">
-                  APEC Compliance Monitoring Engine v1.0.16
+                  APEC Compliance Monitoring Engine v1.0.17
                 </span>
                 <button
                   type="button"

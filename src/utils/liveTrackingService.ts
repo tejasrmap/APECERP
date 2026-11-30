@@ -76,6 +76,7 @@ export interface LiveTrackingRecord {
   latitude: number | null;
   longitude: number | null;
   hasValidLocation: boolean;
+  isAnomalousLocation?: boolean;
   accuracy?: number;
   lastTrackedTime: Date | null;
   lastHeartbeatTime: Date | null;
@@ -127,6 +128,35 @@ export function isValidCoordinate(lat: any, lng: any): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * Checks if a coordinate falls within the operational region of India.
+ * Used to detect emulator / foreign coordinates (e.g. Malaysia, US default emulator GPS)
+ * so they don't stretch the map viewport across oceans.
+ */
+export function isOperationalIndiaCoordinate(lat: any, lng: any): boolean {
+  if (!isValidCoordinate(lat, lng)) return false;
+  const nLat = typeof lat === 'number' ? lat : parseFloat(lat);
+  const nLng = typeof lng === 'number' ? lng : parseFloat(lng);
+  return nLat >= 6.0 && nLat <= 37.5 && nLng >= 68.0 && nLng <= 97.5;
+}
+
+/**
+ * Formats a Date into a human-readable relative duration string (e.g., 'Just now', '2m ago', '1h ago').
+ */
+export function formatRelativeTime(date: Date | null, referenceMs: number = Date.now()): string {
+  if (!date) return 'No fix';
+  const diffMs = referenceMs - date.getTime();
+  if (diffMs < 0 || diffMs < 30_000) return 'Just now';
+  const sec = Math.floor(diffMs / 1000);
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const days = Math.floor(hr / 24);
+  return `${days}d ago`;
 }
 
 /**
@@ -271,24 +301,23 @@ export function aggregateLiveTrackingData(params: {
   const todayStr = new Date(currentTimeMs).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
   // 1. Group telemetry chronologically per employee
-  // Map both by employeeId and email to guarantee lookup
+  // Map across all potential keys so no records are lost due to key segregation
   const telemetryByEmp: { [key: string]: any[] } = {};
 
   telemetryList.forEach(item => {
     const matchedProfile = resolveEmployeeIdentity(item, teamList);
-    const key = matchedProfile?.id || item.employeeId || item.userEmail?.toLowerCase() || item.userId;
-    if (!key) return;
+    const keys: string[] = [];
+    if (matchedProfile?.id) keys.push(matchedProfile.id);
+    if (matchedProfile?.employeeId) keys.push(matchedProfile.employeeId.toLowerCase());
+    if (matchedProfile?.email) keys.push(matchedProfile.email.toLowerCase());
+    if (item.employeeId) keys.push(String(item.employeeId).toLowerCase());
+    if (item.userEmail) keys.push(String(item.userEmail).toLowerCase());
+    if (item.userId) keys.push(String(item.userId));
 
-    if (!telemetryByEmp[key]) telemetryByEmp[key] = [];
-    telemetryByEmp[key].push(item);
-  });
-
-  // Sort each employee's telemetry items ascending by timestamp
-  Object.keys(telemetryByEmp).forEach(k => {
-    telemetryByEmp[k].sort((a, b) => {
-      const aTime = parseTimestamp(a.timestamp)?.getTime() || 0;
-      const bTime = parseTimestamp(b.timestamp)?.getTime() || 0;
-      return aTime - bTime;
+    const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
+    uniqueKeys.forEach(k => {
+      if (!telemetryByEmp[k]) telemetryByEmp[k] = [];
+      telemetryByEmp[k].push(item);
     });
   });
 
@@ -298,10 +327,17 @@ export function aggregateLiveTrackingData(params: {
     const attDate = att.date || (att.punchIn ? new Date(parseTimestamp(att.punchIn) || 0).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : '');
     if (attDate === todayStr || !attDate) {
       const matchedProfile = resolveEmployeeIdentity(att, teamList);
-      const key = matchedProfile?.id || att.employeeId || att.userEmail?.toLowerCase();
-      if (key) {
-        attendanceByEmp[key] = att;
-      }
+      const keys: string[] = [];
+      if (matchedProfile?.id) keys.push(matchedProfile.id);
+      if (matchedProfile?.employeeId) keys.push(matchedProfile.employeeId.toLowerCase());
+      if (matchedProfile?.email) keys.push(matchedProfile.email.toLowerCase());
+      if (att.employeeId) keys.push(String(att.employeeId).toLowerCase());
+      if (att.userEmail) keys.push(String(att.userEmail).toLowerCase());
+
+      const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
+      uniqueKeys.forEach(k => {
+        if (!attendanceByEmp[k]) attendanceByEmp[k] = att;
+      });
     }
   });
 
@@ -317,15 +353,39 @@ export function aggregateLiveTrackingData(params: {
 
     const empId = member.employeeId || member.id;
     const email = (member.email || '').toLowerCase();
+    const empIdLower = member.employeeId ? member.employeeId.toLowerCase() : '';
 
-    // Retrieve telemetry items for this member
-    const empTelemetry = telemetryByEmp[memberKey] || 
-                         (member.employeeId ? telemetryByEmp[member.employeeId] : null) || 
-                         (email ? telemetryByEmp[email] : null) || 
-                         [];
+    // Retrieve and deduplicate telemetry items for this member
+    const candidateArrays = [
+      telemetryByEmp[memberKey],
+      empIdLower ? telemetryByEmp[empIdLower] : null,
+      email ? telemetryByEmp[email] : null
+    ].filter(Boolean) as any[][];
 
-    // Retrieve heartbeat
-    const hb = heartbeatsMap[empId] || (member.id ? heartbeatsMap[member.id] : null) || (email ? heartbeatsMap[email] : null);
+    const seenIds = new Set<string>();
+    const empTelemetry: any[] = [];
+    candidateArrays.forEach(arr => {
+      arr.forEach(item => {
+        const itemId = item.id || `${item.timestamp?.seconds || item.timestamp}_${item.location?.latitude}_${item.location?.longitude}`;
+        if (!seenIds.has(itemId)) {
+          seenIds.add(itemId);
+          empTelemetry.push(item);
+        }
+      });
+    });
+
+    // Sort chronologically ascending for route plotting
+    empTelemetry.sort((a, b) => {
+      const aTime = parseTimestamp(a.timestamp)?.getTime() || 0;
+      const bTime = parseTimestamp(b.timestamp)?.getTime() || 0;
+      return aTime - bTime;
+    });
+
+    // Retrieve heartbeat (check multiple key aliases)
+    const hb = heartbeatsMap[empId] || 
+               (empIdLower ? heartbeatsMap[empIdLower] : null) || 
+               (member.id ? heartbeatsMap[member.id] : null) || 
+               (email ? heartbeatsMap[email] : null);
 
     // Retrieve today's schedule
     const shift = schedulesList.find(s =>
@@ -338,7 +398,7 @@ export function aggregateLiveTrackingData(params: {
 
     // Retrieve attendance
     const attendance = attendanceByEmp[memberKey] || 
-                       (member.employeeId ? attendanceByEmp[member.employeeId] : null) || 
+                       (empIdLower ? attendanceByEmp[empIdLower] : null) || 
                        (email ? attendanceByEmp[email] : null);
 
     // Determine shift & clock-in status
@@ -364,31 +424,55 @@ export function aggregateLiveTrackingData(params: {
     const hbLocation = hb?.lastValidLocation;
     const telLocation = latestTelemetryItem?.location;
 
+    const telTime = parseTimestamp(latestTelemetryItem?.timestamp);
+    const hbTime = parseTimestamp(hb?.timestamp || hb?.lastValidLocationTime);
+
+    const telMs = telTime ? telTime.getTime() : 0;
+    const hbMs = hbTime ? hbTime.getTime() : 0;
+
     let resolvedLat: number | null = null;
     let resolvedLng: number | null = null;
     let resolvedAccuracy: number | undefined = undefined;
     let resolvedAddress: string | undefined = undefined;
     let lastTrackedDate: Date | null = null;
 
-    // Telemetry location takes precedence if fresher than heartbeat
-    const telTime = parseTimestamp(latestTelemetryItem?.timestamp);
-    const hbTime = parseTimestamp(hb?.timestamp || hb?.lastValidLocationTime);
+    const hasTelCoord = telLocation && isValidCoordinate(telLocation.latitude, telLocation.longitude);
+    const hasHbCoord = hbLocation && isValidCoordinate(hbLocation.latitude, hbLocation.longitude);
 
-    if (telLocation && isValidCoordinate(telLocation.latitude, telLocation.longitude)) {
+    // Dynamic Precedence: Whichever source has a fresher valid coordinate wins
+    if (hasTelCoord && hasHbCoord) {
+      if (hbMs > telMs) {
+        resolvedLat = Number(hbLocation.latitude);
+        resolvedLng = Number(hbLocation.longitude);
+        resolvedAccuracy = hbLocation.accuracy;
+        resolvedAddress = hbLocation.address || 'Real-time Heartbeat';
+        lastTrackedDate = hbTime;
+      } else {
+        resolvedLat = Number(telLocation.latitude);
+        resolvedLng = Number(telLocation.longitude);
+        resolvedAccuracy = telLocation.accuracy;
+        resolvedAddress = telLocation.address || 'Field Telemetry';
+        lastTrackedDate = telTime;
+      }
+    } else if (hasHbCoord) {
+      resolvedLat = Number(hbLocation.latitude);
+      resolvedLng = Number(hbLocation.longitude);
+      resolvedAccuracy = hbLocation.accuracy;
+      resolvedAddress = hbLocation.address || 'Real-time Heartbeat';
+      lastTrackedDate = hbTime;
+    } else if (hasTelCoord) {
       resolvedLat = Number(telLocation.latitude);
       resolvedLng = Number(telLocation.longitude);
       resolvedAccuracy = telLocation.accuracy;
       resolvedAddress = telLocation.address || 'Field Telemetry';
       lastTrackedDate = telTime;
-    } else if (hbLocation && isValidCoordinate(hbLocation.latitude, hbLocation.longitude)) {
-      resolvedLat = Number(hbLocation.latitude);
-      resolvedLng = Number(hbLocation.longitude);
-      resolvedAccuracy = hbLocation.accuracy;
-      resolvedAddress = hbLocation.address || 'Heartbeat Location';
-      lastTrackedDate = hbTime;
+    } else {
+      // Neither has valid coordinate, but record latest timestamp
+      lastTrackedDate = telMs >= hbMs ? telTime : hbTime;
     }
 
     const hasValidLocation = isValidCoordinate(resolvedLat, resolvedLng);
+    const isAnomalousLocation = hasValidLocation ? !isOperationalIndiaCoordinate(resolvedLat, resolvedLng) : false;
 
     // Build route points from telemetry
     const routePoints = empTelemetry
@@ -505,6 +589,7 @@ export function aggregateLiveTrackingData(params: {
       latitude: resolvedLat,
       longitude: resolvedLng,
       hasValidLocation,
+      isAnomalousLocation,
       accuracy: resolvedAccuracy,
       lastTrackedTime: lastTrackedDate,
       lastHeartbeatTime: hbTime,
