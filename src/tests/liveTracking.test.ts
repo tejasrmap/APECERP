@@ -277,6 +277,7 @@ console.log('\n[Suite 5: 4-Layer Hybrid Telemetry Aggregation & Classification]'
 
   // Check Aggregate Counters
   assert(summary.activeTransmissions === 2, 'Active transmissions counts LIVE and STALE clocked-in workers (2)');
+  assert(summary.clockedInCount === 1, 'Clocked in counter equals 1');
   assert(summary.onSiteCount === 1, 'On-site counter equals 1');
   assert(summary.offSiteCount === 1, 'Off-site counter equals 1');
   assert(summary.gpsIssueCount === 1, 'GPS issue counter equals 1');
@@ -298,6 +299,7 @@ console.log('\n[Suite 6: Diagnostic Export Integrity]');
     summary: {
       totalMonitored: 10,
       activeTransmissions: 6,
+      clockedInCount: 8,
       onSiteCount: 4,
       offSiteCount: 2,
       liveCount: 5,
@@ -425,6 +427,50 @@ console.log('\n[Suite 7: Live Precedence, Regional Bounds & Relative Time]');
 
   const anomRecord = anomalousResult.records[0];
   assert(anomRecord.isAnomalousLocation === true, 'Foreign/emulator coordinate in Malaysia is flagged as anomalous');
+  assert(anomalousResult.summary.validCoordsCount === 0, 'Anomalous foreign coordinates do not increment operational validCoordsCount');
+
+  // 5. Critical Stale Fix: 12-hour-old morning shift punch classifies as OFFLINE, NOT STALE
+  const morningPunchTime = new Date('2026-11-30T09:15:00+05:30');
+  const morningFixTime = new Date('2026-11-30T09:50:00+05:30');
+  const nightReviewTime = new Date('2026-11-30T22:18:00+05:30').getTime();
+
+  const staleEmpAttendance = [
+    {
+      employeeId: 'APSPL02415',
+      date: '2026-11-30',
+      punchIn: morningPunchTime
+    }
+  ];
+
+  const staleEmpTelemetry = [
+    {
+      employeeId: 'APSPL02415',
+      type: 'telemetry',
+      timestamp: morningFixTime,
+      location: {
+        latitude: 18.4386,
+        longitude: 79.1288,
+        accuracy: 10
+      }
+    }
+  ];
+
+  const staleResult = aggregateLiveTrackingData({
+    teamList: testEmp,
+    projectsList: [],
+    schedulesList: [],
+    attendanceList: staleEmpAttendance,
+    telemetryList: staleEmpTelemetry,
+    heartbeatsMap: {},
+    integrityEventsList: [],
+    currentTimeMs: nightReviewTime
+  });
+
+  const staleRecord = staleResult.records[0];
+  assert(staleRecord.isClockedIn === true, 'Technician preserves shift clocked-in status');
+  assert(staleRecord.trackingStatus === 'OFFLINE', '12-hour-old morning telemetry is classified as OFFLINE, NOT STALE');
+  assert(staleResult.summary.activeTransmissions === 0, '12-hour-old offline employees do NOT inflate activeTransmissions (equals 0)');
+  assert(staleResult.summary.clockedInCount === 1, 'Clocked in shift counter correctly reflects open shift');
 }
 
 console.log('\n✅ ALL LIVE TRACKING & TELEMETRY ENGINE TESTS PASSED SUCCESSFULLY!\n');

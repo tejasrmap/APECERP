@@ -876,6 +876,14 @@ export default function Attendance() {
         const apiKey = app?.options?.apiKey || import.meta.env.VITE_FIREBASE_API_KEY;
         const projectId = app?.options?.projectId || import.meta.env.VITE_FIREBASE_PROJECT_ID;
         const currentUser = auth?.currentUser;
+        let idToken: string | null = null;
+        if (currentUser) {
+          try {
+            idToken = await currentUser.getIdToken(false);
+          } catch (tErr) {
+            console.warn("Could not retrieve initial idToken:", tErr);
+          }
+        }
         const refreshToken = currentUser ? ((currentUser as any).refreshToken || (currentUser as any).stsTokenManager?.refreshToken) : null;
 
         try {
@@ -885,6 +893,7 @@ export default function Attendance() {
             userName: empName,
             userEmail: empEmail,
             apiKey: apiKey,
+            idToken: idToken,
             refreshToken: refreshToken,
             projectId: projectId
           });

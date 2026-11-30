@@ -59,6 +59,10 @@ public class LocationService extends Service {
     // Tracking Heartbeat Interval: every 60 seconds
     private static final long HEARTBEAT_INTERVAL_MS = 60_000L;
 
+    // In-memory token cache to prevent flooding Google Token endpoint on every tick
+    private static volatile String cachedIdToken = null;
+    private static volatile long cachedIdTokenExpiry = 0;
+
     private FusedLocationProviderClient fusedLocationClient;
     private LocationCallback locationCallback;
     private HandlerThread serviceHandlerThread;
@@ -542,8 +546,8 @@ public class LocationService extends Service {
                 HttpURLConnection conn = null;
                 try {
                     String idToken = null;
-                    if (apiKey != null && refreshToken != null) {
-                        idToken = refreshIdToken(apiKey, refreshToken);
+                    if (apiKey != null) {
+                        idToken = getOrRefreshIdToken(apiKey, refreshToken);
                     }
 
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/telemetry");
@@ -695,8 +699,8 @@ public class LocationService extends Service {
                 HttpURLConnection conn = null;
                 try {
                     String idToken = null;
-                    if (apiKey != null && refreshToken != null) {
-                        idToken = refreshIdToken(apiKey, refreshToken);
+                    if (apiKey != null) {
+                        idToken = getOrRefreshIdToken(apiKey, refreshToken);
                     }
 
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_heartbeats");
@@ -783,8 +787,8 @@ public class LocationService extends Service {
                 HttpURLConnection conn = null;
                 try {
                     String idToken = null;
-                    if (apiKey != null && refreshToken != null) {
-                        idToken = refreshIdToken(apiKey, refreshToken);
+                    if (apiKey != null) {
+                        idToken = getOrRefreshIdToken(apiKey, refreshToken);
                     }
 
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_integrity_events");
@@ -927,8 +931,8 @@ public class LocationService extends Service {
             @Override
             public void run() {
                 String idToken = null;
-                if (apiKey != null && refreshToken != null) {
-                    idToken = refreshIdToken(apiKey, refreshToken);
+                if (apiKey != null) {
+                    idToken = getOrRefreshIdToken(apiKey, refreshToken);
                 }
 
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
@@ -1055,8 +1059,8 @@ public class LocationService extends Service {
 
             Log.d(TAG, "Sending " + queue.length() + " offline queued locations...");
             String idToken = null;
-            if (apiKey != null && refreshToken != null) {
-                idToken = refreshIdToken(apiKey, refreshToken);
+            if (apiKey != null) {
+                idToken = getOrRefreshIdToken(apiKey, refreshToken);
             }
 
             SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
@@ -1133,6 +1137,40 @@ public class LocationService extends Service {
         } catch (Exception e) {
             Log.e(TAG, "Error sending offline queue", e);
         }
+    }
+
+    private synchronized String getOrRefreshIdToken(String apiKey, String refreshToken) {
+        long now = System.currentTimeMillis();
+        // If we have an in-memory token with > 5 minutes remaining, use it directly
+        if (cachedIdToken != null && now < (cachedIdTokenExpiry - 300_000L)) {
+            return cachedIdToken;
+        }
+
+        // Check if SharedPreferences holds an unexpired ID token
+        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        String storedToken = prefs.getString("idToken", null);
+        long storedExpiry = prefs.getLong("idTokenExpiry", 0);
+        if (cachedIdToken == null && storedToken != null && now < (storedExpiry - 300_000L)) {
+            cachedIdToken = storedToken;
+            cachedIdTokenExpiry = storedExpiry;
+            return cachedIdToken;
+        }
+
+        // Otherwise perform a refresh call against Google token service
+        if (apiKey != null && refreshToken != null && !refreshToken.trim().isEmpty()) {
+            String refreshed = refreshIdToken(apiKey, refreshToken);
+            if (refreshed != null) {
+                cachedIdToken = refreshed;
+                cachedIdTokenExpiry = now + (50 * 60 * 1000L); // 50 mins
+                prefs.edit()
+                    .putString("idToken", refreshed)
+                    .putLong("idTokenExpiry", cachedIdTokenExpiry)
+                    .apply();
+                return cachedIdToken;
+            }
+        }
+
+        return cachedIdToken;
     }
 
     private String refreshIdToken(String apiKey, String refreshToken) {

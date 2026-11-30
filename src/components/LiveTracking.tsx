@@ -74,7 +74,7 @@ export default function LiveTracking() {
   // UI & Filter state
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEmpId, setSelectedEmpId] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'on_site' | 'off_site' | 'issues'>('active');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'clocked_in' | 'on_site' | 'off_site' | 'issues'>('active');
   const [mobileTab, setMobileTab] = useState<'map' | 'list'>('map');
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
@@ -425,7 +425,10 @@ export default function LiveTracking() {
       if (!matchesSearch) return false;
 
       if (statusFilter === 'active') {
-        return rec.trackingStatus === 'LIVE' || rec.trackingStatus === 'STALE' || rec.isClockedIn;
+        return rec.trackingStatus === 'LIVE' || rec.trackingStatus === 'STALE';
+      }
+      if (statusFilter === 'clocked_in') {
+        return rec.isClockedIn;
       }
       if (statusFilter === 'on_site') return rec.isVerifiedOnSite;
       if (statusFilter === 'off_site') return !rec.isVerifiedOnSite && (rec.isOnShift || rec.isClockedIn);
@@ -608,6 +611,12 @@ export default function LiveTracking() {
     filteredRecords.forEach(emp => {
       if (!emp.hasValidLocation || emp.latitude === null || emp.longitude === null) {
         // Strict integrity: Do NOT plot fake dummy coordinates!
+        return;
+      }
+
+      // Exclude foreign/emulator coordinates (e.g. Malaysia, US default emulator)
+      // from the Indian regional operations map to avoid stretching bounds across oceans.
+      if (emp.isAnomalousLocation) {
         return;
       }
 
@@ -820,7 +829,7 @@ export default function LiveTracking() {
     });
 
     filteredRecords.forEach(emp => {
-      if (emp.hasValidLocation && emp.latitude !== null && emp.longitude !== null) {
+      if (emp.hasValidLocation && emp.latitude !== null && emp.longitude !== null && !emp.isAnomalousLocation) {
         allBounds.push([emp.latitude, emp.longitude]);
         if (isOperationalIndiaCoordinate(emp.latitude, emp.longitude)) {
           regionalBounds.push([emp.latitude, emp.longitude]);
@@ -828,8 +837,8 @@ export default function LiveTracking() {
       }
     });
 
-    const fitTarget = regionalBounds.length > 0 ? regionalBounds : allBounds;
-    if (fitTarget.length === 0) return;
+    const defaultRegionalBounds: L.LatLngExpression[] = [[14.0, 75.0], [18.5, 83.5]];
+    const fitTarget = regionalBounds.length > 0 ? regionalBounds : (allBounds.length > 0 ? allBounds : defaultRegionalBounds);
     mapInstance.fitBounds(fitTarget as L.LatLngBoundsExpression, { padding: [50, 50], maxZoom: 14 });
   };
 
@@ -958,14 +967,22 @@ export default function LiveTracking() {
           </div>
 
           {/* Key Metrics Strip */}
-          <div className="grid grid-cols-4 gap-1.5 mb-3">
+          <div className="grid grid-cols-5 gap-1.5 mb-3">
             <div className="p-1.5 rounded-lg bg-slate-950/60 border border-slate-800/80 text-center">
               <span className="text-[8px] font-bold uppercase text-slate-500 block">Monitored</span>
               <span className="text-xs font-mono font-extrabold text-slate-200">{summary.totalMonitored}</span>
             </div>
-            <div className="p-1.5 rounded-lg bg-cyan-950/20 border border-cyan-500/20 text-center">
-              <span className="text-[8px] font-bold uppercase text-cyan-400 block">Active</span>
-              <span className="text-xs font-mono font-extrabold text-cyan-300">{summary.activeTransmissions}</span>
+            <div className={`p-1.5 rounded-lg border text-center ${
+              summary.activeTransmissions > 0 
+                ? 'bg-cyan-950/30 border-cyan-500/40 text-cyan-300' 
+                : 'bg-slate-950/60 border-slate-800/80 text-slate-400'
+            }`}>
+              <span className="text-[8px] font-bold uppercase text-cyan-400 block">Live Now</span>
+              <span className="text-xs font-mono font-extrabold">{summary.activeTransmissions}</span>
+            </div>
+            <div className="p-1.5 rounded-lg bg-indigo-950/20 border border-indigo-500/20 text-center">
+              <span className="text-[8px] font-bold uppercase text-indigo-400 block">Shift Open</span>
+              <span className="text-xs font-mono font-extrabold text-indigo-300">{summary.clockedInCount}</span>
             </div>
             <div className="p-1.5 rounded-lg bg-emerald-950/20 border border-emerald-500/20 text-center">
               <span className="text-[8px] font-bold uppercase text-emerald-400 block">On-Site</span>
@@ -999,7 +1016,17 @@ export default function LiveTracking() {
                   : 'bg-slate-950/20 text-slate-400 border-slate-900 hover:text-slate-300'
               }`}
             >
-              Active ({summary.activeTransmissions})
+              Live Now ({summary.activeTransmissions})
+            </button>
+            <button
+              onClick={() => setStatusFilter('clocked_in')}
+              className={`py-1 px-2 rounded-lg text-[9.5px] font-bold uppercase tracking-wider transition-all border whitespace-nowrap cursor-pointer ${
+                statusFilter === 'clocked_in'
+                  ? 'bg-indigo-500/15 text-indigo-400 border-indigo-500/40 shadow-[0_0_8px_rgba(99,102,241,0.15)]'
+                  : 'bg-slate-950/20 text-slate-400 border-slate-900 hover:text-slate-300'
+              }`}
+            >
+              Shift Open ({summary.clockedInCount})
             </button>
             <button
               onClick={() => setStatusFilter('on_site')}
@@ -1049,19 +1076,33 @@ export default function LiveTracking() {
           {filteredRecords.length === 0 ? (
             <div className="py-12 text-center border border-dashed border-slate-800/80 rounded-xl flex flex-col items-center gap-2 p-4">
               <Users className="w-8 h-8 text-slate-700" />
-              <p className="text-xs font-semibold text-slate-400">No technicians match current filter</p>
-              <p className="text-[9.5px] text-slate-500 max-w-[220px]">
+              <p className="text-xs font-semibold text-slate-400">
                 {statusFilter === 'active' 
-                  ? 'No employees are actively clocked in or transmitting GPS signals.' 
-                  : 'No technician profiles found for this view.'}
+                  ? 'No technicians actively transmitting live telemetry right now.' 
+                  : 'No technicians match current filter.'}
               </p>
-              <button
-                type="button"
-                onClick={() => { setSearchTerm(''); setStatusFilter('all'); }}
-                className="mt-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-bold text-cyan-400 transition-all cursor-pointer"
-              >
-                View All Monitored Staff
-              </button>
+              <p className="text-[9.5px] text-slate-500 max-w-[240px]">
+                {statusFilter === 'active' && summary.clockedInCount > 0
+                  ? `${summary.clockedInCount} employee(s) clocked in today, but their devices have not transmitted in the last 10 minutes.`
+                  : 'Try selecting a different filter tab or clearing your search term.'}
+              </p>
+              {statusFilter === 'active' && summary.clockedInCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('clocked_in')}
+                  className="mt-1 px-3 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-[10px] font-bold text-indigo-300 transition-all cursor-pointer"
+                >
+                  View {summary.clockedInCount} Clocked-In Shift Workers
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => { setSearchTerm(''); setStatusFilter('all'); }}
+                  className="mt-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-bold text-cyan-400 transition-all cursor-pointer"
+                >
+                  View All Monitored Staff
+                </button>
+              )}
             </div>
           ) : (
             filteredRecords.map((emp) => {
@@ -1070,8 +1111,12 @@ export default function LiveTracking() {
 
               // Status badges
               let statusBadge = (
-                <span className="text-[8px] font-extrabold uppercase px-1.5 py-0.5 rounded leading-none shrink-0 border bg-slate-800 text-slate-400 border-slate-700">
-                  Offline
+                <span className={`text-[8px] font-extrabold uppercase px-1.5 py-0.5 rounded leading-none shrink-0 border ${
+                  emp.isClockedIn 
+                    ? 'bg-amber-500/10 text-amber-300 border-amber-500/30' 
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}>
+                  {emp.isClockedIn ? 'Offline (Shift Open)' : 'Offline'}
                 </span>
               );
 
@@ -1271,7 +1316,7 @@ export default function LiveTracking() {
           <div className="font-sans">
             <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block leading-none">Map Sync</span>
             <span className="text-[10px] font-extrabold text-slate-100 mt-0.5 block font-mono">
-              {summary.validCoordsCount} Plotted &bull; {activeDataSource}
+              {summary.liveCount > 0 ? `${summary.liveCount} Live Stream` : '0 Live Stream'} &bull; {summary.validCoordsCount} Plotted
             </span>
           </div>
         </div>

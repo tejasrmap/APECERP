@@ -96,6 +96,7 @@ export interface LiveTrackingAggregateResult {
   summary: {
     totalMonitored: number;
     activeTransmissions: number;
+    clockedInCount: number;
     onSiteCount: number;
     offSiteCount: number;
     liveCount: number;
@@ -518,11 +519,13 @@ export function aggregateLiveTrackingData(params: {
         // Less than 3 minutes
         trackingStatus = hasValidLocation ? 'LIVE' : (isOnShift ? 'NO_FIX' : 'LIVE');
       } else if (mostRecentMs <= 600_000) {
-        // 3 to 10 minutes
+        // 3 to 10 minutes: temporary delay
         trackingStatus = 'STALE';
       } else {
-        // More than 10 minutes or no telemetry at all
-        trackingStatus = isOnShift && hasValidLocation ? 'STALE' : 'OFFLINE';
+        // Over 10 minutes: device is strictly OFFLINE
+        // If they clocked in earlier in the day, their shift attendance is preserved,
+        // but live telemetry transmission has ceased.
+        trackingStatus = 'OFFLINE';
       }
     }
 
@@ -606,6 +609,7 @@ export function aggregateLiveTrackingData(params: {
 
   // Calculate summaries
   let activeTransmissions = 0;
+  let clockedInCount = 0;
   let onSiteCount = 0;
   let offSiteCount = 0;
   let liveCount = 0;
@@ -616,8 +620,12 @@ export function aggregateLiveTrackingData(params: {
   let missingCoordsCount = 0;
 
   records.forEach(r => {
-    // Active transmission is someone who is LIVE or STALE or clocked in
-    if (r.trackingStatus === 'LIVE' || r.trackingStatus === 'STALE' || r.isClockedIn) {
+    if (r.isClockedIn) {
+      clockedInCount++;
+    }
+
+    // Active transmission is someone who is ACTUALLY transmitting (< 10 mins: LIVE or recent STALE)
+    if (r.trackingStatus === 'LIVE' || r.trackingStatus === 'STALE') {
       activeTransmissions++;
     }
 
@@ -635,7 +643,8 @@ export function aggregateLiveTrackingData(params: {
       offlineCount++;
     }
 
-    if (r.hasValidLocation) validCoordsCount++;
+    // Only count valid coordinates that are operational (not anomalous foreign/emulator coordinates)
+    if (r.hasValidLocation && !r.isAnomalousLocation) validCoordsCount++;
     else missingCoordsCount++;
   });
 
@@ -644,6 +653,7 @@ export function aggregateLiveTrackingData(params: {
     summary: {
       totalMonitored: records.length,
       activeTransmissions,
+      clockedInCount,
       onSiteCount,
       offSiteCount,
       liveCount,
