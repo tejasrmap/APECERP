@@ -29,6 +29,7 @@ import { useOutletContext } from 'react-router-dom';
 import { auth, db } from '../firebase';
 import { supabase } from '../supabase';
 import { AVATAR_THEMES, getAvatarTheme } from './colorUtils';
+import SearchBar from './common/SearchBar';
 
 export default function TeamControl() {
   const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, userPermissions, rolesList, userProfile } = useOutletContext<any>();
@@ -38,12 +39,30 @@ export default function TeamControl() {
   const [editAccessRole, setEditAccessRole] = useState('User');
   const [isTeamLoading, setIsTeamLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [searchTerm, setSearchTerm] = useState('');
 
-  const filteredTeamList = teamList.filter(m => {
-    if (statusFilter === 'active') return m.status !== 'Inactive';
-    if (statusFilter === 'inactive') return m.status === 'Inactive';
-    return true;
-  });
+  const filteredTeamList = React.useMemo(() => {
+    return teamList.filter(m => {
+      // 1. Status Filter
+      if (statusFilter === 'active' && m.status === 'Inactive') return false;
+      if (statusFilter === 'inactive' && m.status !== 'Inactive' && !m.accessRevoked && !m.isAccessRevoked && !m.terminated && !m.isTerminated) return false;
+
+      // 2. Search Term Filter
+      if (!searchTerm.trim()) return true;
+      const term = searchTerm.toLowerCase().trim();
+
+      const nameMatch = m.name?.toLowerCase().includes(term) || false;
+      const empIdMatch = m.employeeId?.toLowerCase().includes(term) || false;
+      const roleMatch = (m.role || m.designation || m.accessRole)?.toLowerCase().includes(term) || false;
+      const deptMatch = (m.branch || m.department)?.toLowerCase().includes(term) || false;
+      const phoneMatch = m.phone?.toLowerCase().includes(term) || false;
+      const emailMatch = m.email?.toLowerCase().includes(term) || false;
+      const siteMatch = (m.assignedProject || m.location || m.site)?.toLowerCase().includes(term) || false;
+      const skillMatch = m.skills?.some((s: string) => s.toLowerCase().includes(term)) || false;
+
+      return nameMatch || empIdMatch || roleMatch || deptMatch || phoneMatch || emailMatch || siteMatch || skillMatch;
+    });
+  }, [teamList, statusFilter, searchTerm]);
 
   // Form states
   const [newName, setNewName] = useState('');
@@ -2002,52 +2021,88 @@ export default function TeamControl() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="w-full glass-card rounded-[2rem] overflow-hidden shadow-[0_8px_30px_rgba(0,0,0,0.3)]"
-          >            {/* Filter Tabs */}
-            <div className="flex gap-2 p-4 border-b border-slate-800 bg-slate-950/20">
-              <button
-                type="button"
-                onClick={() => setStatusFilter('all')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all duration-150 cursor-pointer ${
-                  statusFilter === 'all'
-                    ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 shadow-[0_0_10px_rgba(6,182,212,0.1)]'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
-                }`}
-              >
-                All Members ({teamList.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('active')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all duration-150 cursor-pointer ${
-                  statusFilter === 'active'
-                    ? 'bg-green-500/10 text-green-400 border border-green-500/30 shadow-[0_0_10px_rgba(34,197,94,0.1)]'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
-                }`}
-              >
-                Active ({teamList.filter(m => m.status !== 'Inactive').length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('inactive')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all duration-150 cursor-pointer ${
-                  statusFilter === 'inactive'
-                    ? 'bg-rose-500/10 text-rose-405 border border-rose-500/30 shadow-[0_0_10px_rgba(244,63,94,0.1)]'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
-                }`}
-              >
-                Inactive / Revoked ({teamList.filter(m => m.status === 'Inactive' || m.accessRevoked || m.isAccessRevoked || m.terminated || m.isTerminated).length})
-              </button>
+          >            {/* Search & Filter Toolbar */}
+            <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-950/40 space-y-3.5">
+              <SearchBar
+                value={searchTerm}
+                onChange={setSearchTerm}
+                placeholder="Search employees by name, ID, designation, department, phone, email..."
+                onClear={() => setSearchTerm('')}
+              />
+              
+              {/* Filter Tabs */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('all')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all duration-150 cursor-pointer ${
+                    statusFilter === 'all'
+                      ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 shadow-[0_0_10px_rgba(6,182,212,0.1)]'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
+                  }`}
+                >
+                  All Members ({teamList.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('active')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all duration-150 cursor-pointer ${
+                    statusFilter === 'active'
+                      ? 'bg-green-500/10 text-green-400 border border-green-500/30 shadow-[0_0_10px_rgba(34,197,94,0.1)]'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
+                  }`}
+                >
+                  Active ({teamList.filter(m => m.status !== 'Inactive').length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('inactive')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all duration-150 cursor-pointer ${
+                    statusFilter === 'inactive'
+                      ? 'bg-rose-500/10 text-rose-405 border border-rose-500/30 shadow-[0_0_10px_rgba(244,63,94,0.1)]'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent'
+                  }`}
+                >
+                  Inactive / Revoked ({teamList.filter(m => m.status === 'Inactive' || m.accessRevoked || m.isAccessRevoked || m.terminated || m.isTerminated).length})
+                </button>
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="ml-auto text-xs text-cyan-400 hover:underline font-bold px-2 py-1"
+                  >
+                    Clear Search
+                  </button>
+                )}
+              </div>
             </div>
 
             {filteredTeamList.length === 0 ? (
-              <div className="py-20 text-center flex flex-col items-center">
+              <div className="py-20 text-center flex flex-col items-center px-4">
                 <Users className="w-14 h-14 text-slate-700 mb-3" />
-                <p className="text-sm font-medium text-slate-400">
-                  {teamList.length === 0 ? "Database registry is empty" : "No matching members found"}
+                <p className="text-sm font-medium text-slate-300">
+                  {teamList.length === 0 
+                    ? "Database registry is empty" 
+                    : searchTerm 
+                      ? `No members match "${searchTerm}"` 
+                      : "No matching members found"}
                 </p>
-                <p className="text-xs text-slate-500 mt-1">
-                  {teamList.length === 0 ? "Populate users by clicking 'Add Team Member'." : "Try changing the status filter."}
+                <p className="text-xs text-slate-500 mt-1 max-w-sm">
+                  {teamList.length === 0 
+                    ? "Populate users by clicking 'Add Team Member'." 
+                    : searchTerm 
+                      ? "Check your spelling or search by employee ID, designation, or department." 
+                      : "Try changing the status filter."}
                 </p>
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="mt-3 px-3 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-xs font-bold transition-all cursor-pointer"
+                  >
+                    Clear Search Filter
+                  </button>
+                )}
               </div>
             ) : (
               <>

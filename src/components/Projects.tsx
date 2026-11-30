@@ -13,6 +13,7 @@ import { collection, onSnapshot, addDoc, doc, deleteDoc, updateDoc, Timestamp } 
 import { useOutletContext } from 'react-router-dom';
 import { db } from '../firebase';
 import L from 'leaflet';
+import SearchBar from './common/SearchBar';
 
 
 const getDefaultCoordinates = (siteName: string) => {
@@ -55,6 +56,19 @@ export default function Projects() {
   const [projectsList, setProjectsList] = useState<any[]>([]);
   const [teamList, setTeamList] = useState<any[]>([]);
   const [isProjectsLoading, setIsProjectsLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  const filteredProjectsList = React.useMemo(() => {
+    if (!searchTerm.trim()) return projectsList;
+    const term = searchTerm.toLowerCase().trim();
+    return projectsList.filter(p => {
+      const nameMatch = p.name?.toLowerCase().includes(term) || false;
+      const siteMatch = p.site?.toLowerCase().includes(term) || false;
+      const managerMatch = p.manager?.toLowerCase().includes(term) || false;
+      const statusMatch = p.status?.toLowerCase().includes(term) || false;
+      return nameMatch || siteMatch || managerMatch || statusMatch;
+    });
+  }, [projectsList, searchTerm]);
 
   // Gantt / Milestones States
   const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
@@ -598,11 +612,33 @@ export default function Projects() {
               animate={{ opacity: 1 }}
               className="glass-card rounded-[2rem] overflow-hidden shadow-sm"
             >
+              {/* Search Toolbar */}
+              <div className="p-4 border-b border-slate-800 bg-slate-950/30">
+                <SearchBar
+                  value={searchTerm}
+                  onChange={setSearchTerm}
+                  placeholder="Search projects by name, site, manager, status..."
+                  onClear={() => setSearchTerm('')}
+                />
+              </div>
+
               {projectsList.length === 0 ? (
                 <div className="py-20 text-center flex flex-col items-center">
                   <Activity className="w-14 h-14 text-slate-700 mb-3" />
                   <p className="text-sm font-medium text-slate-400">No projects registered</p>
                   <p className="text-xs text-slate-500 mt-1">Get started by clicking Add Project or seeding database.</p>
+                </div>
+              ) : filteredProjectsList.length === 0 ? (
+                <div className="py-16 text-center flex flex-col items-center px-4">
+                  <Activity className="w-12 h-12 text-slate-700 mb-2" />
+                  <p className="text-sm font-medium text-slate-300">No projects match "{searchTerm}"</p>
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="mt-3 px-3.5 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-xs font-bold transition-all cursor-pointer"
+                  >
+                    Clear Search Filter
+                  </button>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -616,8 +652,8 @@ export default function Projects() {
                         {isProjectManager && <th className="p-4 text-center">Actions</th>}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/50 text-sm text-slate-300">
-                      {projectsList.map((p) => (
+                    <tbody className="divide-y border-slate-800/50 text-sm text-slate-300">
+                      {filteredProjectsList.map((p) => (
                         <React.Fragment key={p.id}>
                           <tr className="hover:bg-slate-900/30 transition-colors">
                             <td 

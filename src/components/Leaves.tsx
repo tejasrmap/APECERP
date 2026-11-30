@@ -45,6 +45,7 @@ import {
 import { useOutletContext } from 'react-router-dom';
 import { db, auth } from '../firebase';
 import { supabase } from '../supabase';
+import SearchBar from './common/SearchBar';
 import ImageViewerModal from './ImageViewerModal';
 
 export interface LeaveTimelineEvent {
@@ -1095,93 +1096,93 @@ export default function Leaves() {
         </div>
       </div>
 
-      {/* ── 4 DYNAMIC STATISTICS CARDS ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+      {/* ── 4 DYNAMIC STATISTICS CARDS (Responsive 2x2 on Mobile) ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-6">
         {/* Pending Requests */}
         <div
           onClick={() => setStatusTab('Pending')}
-          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${statusTab === 'Pending'
+          className={`p-3.5 sm:p-5 rounded-2xl sm:rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Pending'
               ? 'border-amber-500/60 ring-2 ring-amber-500/20 bg-amber-500/[0.04]'
               : 'border-slate-800/80 hover:border-amber-500/40'
             }`}
         >
           <div className="flex items-center justify-between">
-            <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 group-hover:scale-110 transition-transform">
-              <Clock className="w-6 h-6" />
+            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform">
+              <Clock className="w-4 h-4 sm:w-6 sm:h-6" />
             </div>
-            <span className="text-[10px] font-mono uppercase font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">
+            <span className="text-[8px] sm:text-[10px] font-mono uppercase font-bold text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded-md border border-amber-500/20">
               Needs Review
             </span>
           </div>
-          <div className="mt-4">
-            <p className="text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">Pending Requests</p>
-            <h3 className="text-3xl font-black text-slate-100 mt-0.5">{stats.pending}</h3>
+          <div className="mt-2.5 sm:mt-4">
+            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">Pending Requests</p>
+            <h3 className="text-xl sm:text-3xl font-black text-slate-100 mt-0.5">{stats.pending}</h3>
           </div>
         </div>
 
         {/* On Leave Today */}
         <div
           onClick={() => setStatusTab('Approved')}
-          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${statusTab === 'Approved'
+          className={`p-3.5 sm:p-5 rounded-2xl sm:rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Approved'
               ? 'border-cyan-500/60 ring-2 ring-cyan-500/20 bg-cyan-500/[0.04]'
               : 'border-slate-800/80 hover:border-cyan-500/40'
             }`}
         >
           <div className="flex items-center justify-between">
-            <div className="w-12 h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 group-hover:scale-110 transition-transform">
-              <Calendar className="w-6 h-6" />
+            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 group-hover:scale-105 transition-transform">
+              <Calendar className="w-4 h-4 sm:w-6 sm:h-6" />
             </div>
-            <span className="text-[10px] font-mono uppercase font-bold text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded-md border border-cyan-500/20">
+            <span className="text-[8px] sm:text-[10px] font-mono uppercase font-bold text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded-md border border-cyan-500/20">
               Today
             </span>
           </div>
-          <div className="mt-4">
-            <p className="text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">On Leave Today</p>
-            <h3 className="text-3xl font-black text-slate-100 mt-0.5">{stats.activeToday}</h3>
+          <div className="mt-2.5 sm:mt-4">
+            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">On Leave Today</p>
+            <h3 className="text-xl sm:text-3xl font-black text-slate-100 mt-0.5">{stats.activeToday}</h3>
           </div>
         </div>
 
         {/* Approved Requests */}
         <div
           onClick={() => setStatusTab('Approved')}
-          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${statusTab === 'Approved'
+          className={`p-3.5 sm:p-5 rounded-2xl sm:rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Approved'
               ? 'border-emerald-500/60 ring-2 ring-emerald-500/20 bg-emerald-500/[0.04]'
               : 'border-slate-800/80 hover:border-emerald-500/40'
             }`}
         >
           <div className="flex items-center justify-between">
-            <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 group-hover:scale-110 transition-transform">
-              <CheckCircle2 className="w-6 h-6" />
+            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
+              <CheckCircle2 className="w-4 h-4 sm:w-6 sm:h-6" />
             </div>
-            <span className="text-[10px] font-mono uppercase font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
+            <span className="text-[8px] sm:text-[10px] font-mono uppercase font-bold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded-md border border-emerald-500/20">
               Approved
             </span>
           </div>
-          <div className="mt-4">
-            <p className="text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">Approved Requests</p>
-            <h3 className="text-3xl font-black text-slate-100 mt-0.5">{stats.approved}</h3>
+          <div className="mt-2.5 sm:mt-4">
+            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">Approved Requests</p>
+            <h3 className="text-xl sm:text-3xl font-black text-slate-100 mt-0.5">{stats.approved}</h3>
           </div>
         </div>
 
         {/* Rejected / Cancelled */}
         <div
           onClick={() => setStatusTab('Rejected')}
-          className={`p-5 rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-1 ${statusTab === 'Rejected'
+          className={`p-3.5 sm:p-5 rounded-2xl sm:rounded-[2rem] glass-card border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5 ${statusTab === 'Rejected'
               ? 'border-rose-500/60 ring-2 ring-rose-500/20 bg-rose-500/[0.04]'
               : 'border-slate-800/80 hover:border-rose-500/40'
             }`}
         >
           <div className="flex items-center justify-between">
-            <div className="w-12 h-12 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:scale-110 transition-transform">
-              <XCircle className="w-6 h-6" />
+            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 group-hover:scale-105 transition-transform">
+              <XCircle className="w-4 h-4 sm:w-6 sm:h-6" />
             </div>
-            <span className="text-[10px] font-mono uppercase font-bold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded-md border border-rose-500/20">
+            <span className="text-[8px] sm:text-[10px] font-mono uppercase font-bold text-rose-400 bg-rose-500/10 px-1.5 py-0.5 rounded-md border border-rose-500/20">
               Closed
             </span>
           </div>
-          <div className="mt-4">
-            <p className="text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">Rejected Requests</p>
-            <h3 className="text-3xl font-black text-slate-100 mt-0.5">{stats.rejected}</h3>
+          <div className="mt-2.5 sm:mt-4">
+            <p className="text-[9px] sm:text-[10px] uppercase font-mono text-slate-400 tracking-wider font-bold">Rejected Requests</p>
+            <h3 className="text-xl sm:text-3xl font-black text-slate-100 mt-0.5">{stats.rejected}</h3>
           </div>
         </div>
       </div>
@@ -1215,54 +1216,49 @@ export default function Leaves() {
 
       {/* ── SEARCH & FILTER CONTROLS ── */}
       <div className="p-4 sm:p-5 rounded-2xl glass-card border border-slate-800/80 space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-center">
           {/* Search Input */}
-          <div className="lg:col-span-2 relative">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-            <input
-              type="text"
+          <div className="lg:col-span-2">
+            <SearchBar
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search employee name, ID, reason, or department..."
-              className="w-full bg-slate-900/90 border border-slate-800 text-slate-200 rounded-xl py-2.5 pl-10 pr-4 text-xs focus:outline-none focus:border-cyan-500 transition-all placeholder:text-slate-500"
+              onChange={setSearchTerm}
+              placeholder="Search employee name, ID, reason, department..."
+              onClear={() => setSearchTerm('')}
             />
-            {searchTerm && (
-              <button
-                type="button"
-                onClick={() => setSearchTerm('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
 
           {/* Leave Type Selector */}
-          <div>
+          <div className="relative h-11 sm:h-12">
             <select
               value={leaveTypeFilter}
               onChange={(e) => setLeaveTypeFilter(e.target.value)}
-              className="w-full bg-slate-900/90 border border-slate-800 text-slate-300 rounded-xl py-2.5 px-3 text-xs focus:outline-none focus:border-cyan-500 transition-all"
+              className="w-full h-full appearance-none bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 text-slate-200 rounded-xl sm:rounded-2xl pl-3.5 pr-9 text-xs sm:text-[13px] focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
             >
               <option value="all">All Leave Types</option>
               {LEAVE_TYPES.map(t => (
-                <option key={t.value} value={t.value}>{t.label}</option>
+                <option key={t.value} value={t.value} className="bg-slate-900 text-slate-200">{t.label}</option>
               ))}
             </select>
+            <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
+              <ChevronDown className="w-4 h-4" />
+            </div>
           </div>
 
           {/* Department Filter */}
-          <div>
+          <div className="relative h-11 sm:h-12">
             <select
               value={departmentFilter}
               onChange={(e) => setDepartmentFilter(e.target.value)}
-              className="w-full bg-slate-900/90 border border-slate-800 text-slate-300 rounded-xl py-2.5 px-3 text-xs focus:outline-none focus:border-cyan-500 transition-all"
+              className="w-full h-full appearance-none bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 text-slate-200 rounded-xl sm:rounded-2xl pl-3.5 pr-9 text-xs sm:text-[13px] focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
             >
               <option value="all">All Departments</option>
               {departmentOptions.map(dep => (
-                <option key={dep} value={dep}>{dep}</option>
+                <option key={dep} value={dep} className="bg-slate-900 text-slate-200">{dep}</option>
               ))}
             </select>
+            <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
+              <ChevronDown className="w-4 h-4" />
+            </div>
           </div>
 
           {/* Clear Filters Button */}

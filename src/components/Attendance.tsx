@@ -27,6 +27,7 @@ import ImageViewerModal from './ImageViewerModal';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation';
 import { triggerPunchInConfetti, triggerPunchOutConfetti } from '../utils/confetti';
+import SearchBar from './common/SearchBar';
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
 
@@ -1549,40 +1550,41 @@ export default function Attendance() {
             </div>
 
             {/* Filter Bar */}
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-slate-950/20 p-3 rounded-xl border border-white/5">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-slate-950/40 p-3 sm:p-4 rounded-2xl border border-slate-800/80 items-center">
 
               {/* Search Bar */}
-              <div className="sm:col-span-6 relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
-                <input
-                  type="text"
+              <div className="sm:col-span-6">
+                <SearchBar
                   value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Search name, ID, address..."
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg py-1.5 pl-9 pr-3 text-xs focus:outline-none focus:border-cyan-500 text-slate-100 placeholder:text-slate-500 transition-all shadow-inner"
+                  onChange={setSearchTerm}
+                  placeholder="Search by name, ID, address..."
+                  onClear={() => setSearchTerm('')}
                 />
               </div>
 
               {/* Type Filter */}
-              <div className="sm:col-span-3 relative">
+              <div className="sm:col-span-3 relative h-11 sm:h-12">
                 <select
                   value={typeFilter}
                   onChange={(e) => setTypeFilter(e.target.value as any)}
-                  className="w-full bg-slate-900 border border-slate-800 text-slate-300 rounded-lg py-1.5 px-2.5 text-xs focus:outline-none focus:border-cyan-500 cursor-pointer"
+                  className="w-full h-full appearance-none bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 text-slate-200 rounded-xl sm:rounded-2xl pl-3.5 pr-8 text-xs sm:text-[13px] focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
                 >
                   <option value="all">All Punches</option>
                   <option value="punch_in">Punch In Only</option>
                   <option value="punch_out">Punch Out Only</option>
                 </select>
+                <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
+                  <ChevronDown className="w-4 h-4" />
+                </div>
               </div>
 
               {/* Date Filter */}
-              <div className="sm:col-span-3">
+              <div className="sm:col-span-3 h-11 sm:h-12">
                 <input
                   type="date"
                   value={dateFilter}
                   onChange={(e) => setDateFilter(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 text-slate-300 rounded-lg py-1.5 px-2.5 text-xs focus:outline-none focus:border-cyan-500 cursor-pointer"
+                  className="w-full h-full bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 text-slate-200 rounded-xl sm:rounded-2xl px-3 text-xs sm:text-[13px] font-mono focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
                 />
               </div>
 

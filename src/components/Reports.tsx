@@ -14,9 +14,11 @@ import {
   TrendingUp, 
   AlertTriangle,
   CheckCircle2,
-  XCircle
+  XCircle,
+  ChevronDown
 } from 'lucide-react';
 import { db } from '../firebase';
+import SearchBar from './common/SearchBar';
 
 interface Shift {
   id: string;
@@ -478,31 +480,32 @@ export default function Reports() {
         </div>
 
         {/* Search & Status Filters */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 pt-3 border-t border-slate-900/60">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 pt-3 border-t border-slate-900/60 items-center">
           
           {/* Employee Dropdown */}
-          <div className="flex flex-col gap-1">
+          <div className="relative h-11 sm:h-12 w-full lg:col-span-2">
             <select
               value={employeeFilter}
               onChange={(e) => setEmployeeFilter(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3 py-2.5 text-xs text-slate-200 focus:outline-none"
+              className="w-full h-full appearance-none bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 rounded-xl sm:rounded-2xl pl-3.5 pr-9 text-xs sm:text-[13px] text-slate-200 focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
             >
               <option value="All">All Employees</option>
               {teamList.map(emp => (
-                <option key={emp.id} value={emp.id}>{emp.name}</option>
+                <option key={emp.id} value={emp.id} className="bg-slate-900 text-slate-200">{emp.name}</option>
               ))}
             </select>
+            <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
+              <ChevronDown className="w-4 h-4" />
+            </div>
           </div>
 
           {/* Text Search input */}
-          <div className="relative col-span-1 md:col-span-1 lg:col-span-5">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-            <input 
-              type="text"
-              placeholder="Search..."
+          <div className="col-span-1 md:col-span-1 lg:col-span-4">
+            <SearchBar
+              placeholder="Search attendance by employee name, ID, or email..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-200 focus:outline-none placeholder-slate-500"
+              onChange={setSearchTerm}
+              onClear={() => setSearchTerm('')}
             />
           </div>
         </div>

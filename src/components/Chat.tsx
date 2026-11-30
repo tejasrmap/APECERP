@@ -19,6 +19,7 @@ import { db, auth, storage } from '../firebase';
 import { supabase } from '../supabase';
 import PDFViewerModal from './PDFViewerModal';
 import ImageViewerModal from './ImageViewerModal';
+import SearchBar from './common/SearchBar';
 
 export default function Chat() {
   const { setFirestoreError } = useOutletContext<any>();
@@ -207,10 +208,17 @@ export default function Chat() {
   };
 
   // Filter contacts by search query
-  const filteredContacts = teamList.filter(member => 
-    member.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    member.email?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredContacts = React.useMemo(() => {
+    if (!searchQuery.trim()) return teamList;
+    const query = searchQuery.toLowerCase().trim();
+    return teamList.filter(member => 
+      member.name?.toLowerCase().includes(query) ||
+      member.email?.toLowerCase().includes(query) ||
+      (member.role || member.designation)?.toLowerCase().includes(query) ||
+      member.employeeId?.toLowerCase().includes(query) ||
+      (member.branch || member.department)?.toLowerCase().includes(query)
+    );
+  }, [teamList, searchQuery]);
 
   // Partition contacts into active and inactive
   const activeContacts = filteredContacts.filter(c => c.status !== 'Inactive');
@@ -299,16 +307,12 @@ export default function Chat() {
               Directory
             </button>
           </div>
-          <div className="relative group">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-cyan-400 transition-colors" />
-            <input 
-              type="text" 
-              placeholder="Search team members..." 
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-slate-900/60 border border-slate-800 rounded-2xl py-2 pl-10 pr-4 text-xs focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/20 transition-all text-slate-100 placeholder:text-slate-500 shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
-            />
-          </div>
+          <SearchBar 
+            placeholder="Search team members by name, role..." 
+            value={searchQuery}
+            onChange={setSearchQuery}
+            onClear={() => setSearchQuery('')}
+          />
         </div>
 
         {/* Channels/Contacts Scroller */}
@@ -334,6 +338,20 @@ export default function Chat() {
               <p className="text-[10px] text-slate-400 truncate mt-0.5">APEC Operations Chatroom</p>
             </div>
           </button>
+
+          {/* Search Empty State */}
+          {searchQuery && filteredContacts.length === 0 && (
+            <div className="py-8 text-center px-4 space-y-2">
+              <p className="text-xs text-slate-400">No members match "{searchQuery}"</p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="text-[11px] text-cyan-400 hover:underline font-bold"
+              >
+                Clear Search
+              </button>
+            </div>
+          )}
 
           {/* Active Members Partition */}
           <div className="pt-3 pb-1 px-3 flex items-center gap-1.5">

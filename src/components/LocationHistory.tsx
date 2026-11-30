@@ -8,7 +8,8 @@ import {
   User, 
   Calendar,
   AlertCircle,
-  Loader2
+  Loader2,
+  ChevronDown
 } from 'lucide-react';
 import { collection, query, where, getDocs, Timestamp } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -419,11 +420,11 @@ export default function LocationHistory() {
       </div>
 
       {/* Filters */}
-      <div className="p-5 rounded-2xl glass-card border border-white/10 shadow-lg space-y-4">
+      <div className="p-4 sm:p-6 rounded-2xl glass-card border border-white/10 shadow-lg space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider ml-1 flex items-center justify-between">
-              <span className="flex items-center gap-1.5"><User className="w-3 h-3" /> Employee</span>
+          <div className="flex flex-col gap-1 w-full">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider ml-1 flex items-center justify-between">
+              <span className="flex items-center gap-1.5"><User className="w-3 h-3 text-cyan-400" /> Employee</span>
               {selectedEmployee && (
                 <span className="flex items-center gap-1">
                   <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: resolveEmployeeHex(selectedEmployee, employees.find(e => e.id === selectedEmployee)?.avatar) }} />
@@ -431,49 +432,60 @@ export default function LocationHistory() {
                 </span>
               )}
             </label>
-            <select
-              value={selectedEmployee}
-              onChange={(e) => setSelectedEmployee(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3 py-2.5 text-xs text-slate-200 focus:outline-none"
-            >
-              <option value="">-- Select Employee --</option>
-              {employees.map(emp => (
-                <option key={emp.id} value={emp.id}>{emp.name}</option>
-              ))}
-            </select>
+            <div className="relative w-full h-11 sm:h-12">
+              <select
+                value={selectedEmployee}
+                onChange={(e) => setSelectedEmployee(e.target.value)}
+                className="w-full h-full appearance-none bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 rounded-xl sm:rounded-2xl pl-3.5 pr-9 text-xs sm:text-[13px] text-slate-200 focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
+              >
+                <option value="" className="bg-slate-900 text-slate-400">-- Select Employee --</option>
+                {employees.map(emp => (
+                  <option key={emp.id} value={emp.id} className="bg-slate-900 text-slate-200">
+                    {emp.name} {emp.employeeId ? `(${emp.employeeId})` : ''}
+                  </option>
+                ))}
+              </select>
+              <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
+                <ChevronDown className="w-4 h-4" />
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider ml-1 flex items-center gap-1.5">
-              <Calendar className="w-3 h-3" /> Date
+          <div className="flex flex-col gap-1 w-full">
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider ml-1 flex items-center gap-1.5">
+              <Calendar className="w-3 h-3 text-cyan-400" /> Date
             </label>
-            <input
-              type="date"
-              value={selectedDate}
-              max={new Date().toISOString().split('T')[0]}
-              onChange={(e) => {
-                setSelectedDate(e.target.value);
-              }}
-              className="bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3.5 py-2 text-xs text-slate-200 focus:outline-none font-mono"
-            />
+            <div className="relative w-full h-11 sm:h-12">
+              <input
+                type="date"
+                value={selectedDate}
+                max={new Date().toISOString().split('T')[0]}
+                onChange={(e) => {
+                  setSelectedDate(e.target.value);
+                }}
+                className="w-full h-full bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 rounded-xl sm:rounded-2xl px-3.5 text-xs sm:text-[13px] text-slate-200 focus:outline-none font-mono transition-all shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
+              />
+            </div>
           </div>
 
-          <button
-            onClick={handleSearch}
-            disabled={loading}
-            className="w-full h-[38px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-          >
-            {loading ? (
-              <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin text-cyan-500" /> Searching...</span>
-            ) : (
-              <span className="flex items-center gap-2"><Search className="w-4 h-4" /> Fetch History</span>
-            )}
-          </button>
+          <div className="w-full h-11 sm:h-12">
+            <button
+              onClick={handleSearch}
+              disabled={loading || !selectedEmployee || !selectedDate}
+              className="w-full h-full px-4 rounded-xl sm:rounded-2xl bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 disabled:from-slate-800 disabled:to-slate-800 text-slate-950 disabled:text-slate-500 text-xs sm:text-[13px] font-bold flex items-center justify-center gap-2 transition-all shadow-[0_4px_12px_rgba(6,182,212,0.15)] disabled:shadow-none hover:shadow-lg disabled:cursor-not-allowed cursor-pointer"
+            >
+              {loading ? (
+                <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin text-cyan-500" /> Searching...</span>
+              ) : (
+                <span className="flex items-center gap-2"><Search className="w-4 h-4" /> Fetch History</span>
+              )}
+            </button>
+          </div>
         </div>
         
         {error && (
-          <div className="bg-rose-500/10 border border-rose-500/20 text-rose-400 p-3 rounded-lg text-xs flex items-center gap-2 font-medium">
-            <AlertCircle className="w-4 h-4" /> {error}
+          <div className="bg-rose-500/10 border border-rose-500/20 text-rose-400 p-3 rounded-xl text-xs flex items-center gap-2 font-medium">
+            <AlertCircle className="w-4 h-4 shrink-0" /> {error}
           </div>
         )}
       </div>

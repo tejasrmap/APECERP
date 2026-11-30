@@ -814,50 +814,52 @@ export default function Scheduling() {
       <div className="p-5 lg:p-6 rounded-2xl glass-card border border-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.3)] space-y-6">
         
         {/* Date Navigation & Summary Toolbar */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-900 pb-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-900 pb-5">
           {/* Day Navigation Controls */}
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button 
               onClick={handlePrevDay}
-              className="p-2 rounded-xl bg-slate-950 border border-slate-900 hover:border-slate-800 text-slate-400 hover:text-slate-100 transition-colors flex items-center justify-center cursor-pointer"
+              className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition-all flex items-center justify-center cursor-pointer shadow-sm"
               title="Previous Day"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <button 
               onClick={handleToday}
-              className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-900 text-slate-400 hover:text-slate-100 text-xs font-semibold transition-colors cursor-pointer"
+              className="h-10 sm:h-11 px-3.5 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white text-xs font-bold transition-all cursor-pointer shadow-sm"
             >
               Today
             </button>
             <button 
               onClick={handleNextDay}
-              className="p-2 rounded-xl bg-slate-950 border border-slate-900 hover:border-slate-800 text-slate-400 hover:text-slate-100 transition-colors flex items-center justify-center cursor-pointer"
+              className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition-all flex items-center justify-center cursor-pointer shadow-sm"
               title="Next Day"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
             
-            <span className="text-slate-100 text-sm font-semibold ml-2 font-mono">
-              {isScheduler ? (
-                new Date(selectedDateStr).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })
-              ) : (
-                `Week of ${weekDays[0].toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${weekDays[6].toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
-              )}
-            </span>
+            <div className="ml-1 sm:ml-2">
+              <span className="text-slate-100 text-xs sm:text-sm font-bold font-mono block">
+                {isScheduler ? (
+                  new Date(selectedDateStr).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+                ) : (
+                  `${weekDays[0].toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${weekDays[6].toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
+                )}
+              </span>
+            </div>
           </div>
 
           {/* Quick Date Selector & Daily Hours Stats */}
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
             {/* View Mode Toggle Switch */}
             {isScheduler && (
-              <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-900">
+              <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 h-10 sm:h-11 items-center">
                 <button
                   type="button"
                   onClick={() => setViewMode('timeline')}
-                  className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                  className={`h-full px-3.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center ${
                     viewMode === 'timeline'
-                      ? 'bg-cyan-500 text-slate-950 shadow-md'
+                      ? 'bg-cyan-500 text-slate-950 shadow-md font-extrabold'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -866,9 +868,9 @@ export default function Scheduling() {
                 <button
                   type="button"
                   onClick={() => setViewMode('list')}
-                  className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                  className={`h-full px-3.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center ${
                     viewMode === 'list'
-                      ? 'bg-cyan-500 text-slate-950 shadow-md'
+                      ? 'bg-cyan-500 text-slate-950 shadow-md font-extrabold'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -877,43 +879,28 @@ export default function Scheduling() {
               </div>
             )}
 
-            {/* Timeline Zoom Slider */}
-            {isScheduler && viewMode === 'timeline' && (
-              <div className="flex items-center gap-2 bg-slate-950/60 border border-slate-900 rounded-xl px-3 py-1.5">
-                <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Timeline Zoom:</span>
-                <input 
-                  type="range" 
-                  min="1200" 
-                  max="3000" 
-                  step="100"
-                  value={zoomLevel} 
-                  onChange={(e) => setZoomLevel(Number(e.target.value))}
-                  className="w-24 accent-cyan-400 cursor-pointer h-1 bg-slate-800 rounded-lg appearance-none"
-                />
-                <span className="text-[10px] font-mono text-cyan-400 font-bold">{Math.round((zoomLevel / 1400) * 100)}%</span>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Jump to Date:</span>
+            {/* Jump to Date */}
+            <div className="flex items-center gap-2 h-10 sm:h-11">
               <input 
                 type="date"
                 value={selectedDateStr}
                 onChange={(e) => setSelectedDateStr(e.target.value)}
-                className="bg-slate-950 border border-slate-900 rounded-xl px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                className="h-full bg-slate-900/70 border border-slate-800 hover:border-slate-700 focus:border-cyan-500/60 rounded-xl px-3 text-xs text-slate-200 focus:outline-none font-mono"
               />
             </div>
 
-            <div className="flex items-center gap-3 bg-slate-950/60 border border-slate-900 rounded-xl px-4 py-2">
-              <div className="text-right">
-                <span className="text-[9px] text-slate-500 font-bold block uppercase tracking-wider">
-                  {isScheduler ? "Today's Schedule load" : "Weekly Workload"}
+            {/* Daily Hours Stats */}
+            <div className="flex items-center gap-2.5 bg-slate-900/60 border border-slate-800 rounded-xl px-3.5 h-10 sm:h-11">
+              <Clock className="w-3.5 h-3.5 text-cyan-400" />
+              <div className="text-left">
+                <span className="text-[8px] text-slate-400 font-bold block uppercase tracking-wider leading-none">
+                  {isScheduler ? "Schedule Load" : "Workload"}
                 </span>
-                <span className="text-xs font-mono font-bold text-cyan-400">
+                <span className="text-[11px] font-mono font-bold text-cyan-300 leading-tight">
                   {(() => {
                     if (isScheduler) {
                       const totalHours = selectedDateShifts.reduce((sum, s) => sum + calculateShiftHours(s.time), 0);
-                      return `${totalHours} hrs (${selectedDateShifts.length} shifts)`;
+                      return `${totalHours}h (${selectedDateShifts.length} shifts)`;
                     } else {
                       const myId = userProfile?.id || visibleTeamList[0]?.id;
                       const weeklyHours = myId ? getWeeklyHoursForTech(myId, selectedDateStr) : 0;
@@ -922,12 +909,11 @@ export default function Scheduling() {
                         const shiftDate = new Date(s.date);
                         return shiftDate >= weekDays[0] && shiftDate <= weekDays[6];
                       });
-                      return `${weeklyHours} hrs (${myWeeklyShifts.length} shifts)`;
+                      return `${weeklyHours}h (${myWeeklyShifts.length} shifts)`;
                     }
                   })()}
                 </span>
               </div>
-              <Clock className="w-4 h-4 text-cyan-400 opacity-60" />
             </div>
           </div>
         </div>
@@ -1341,8 +1327,11 @@ export default function Scheduling() {
                         </div>
                       )}
                       {dayShifts.length === 0 && !activeLeave ? (
-                        <div className="h-full flex flex-col items-center justify-center py-6 text-center select-none opacity-40">
-                          <span className="text-[10px] text-slate-500 font-mono font-semibold tracking-wider uppercase">Rest Day</span>
+                        <div className="h-full flex flex-col items-center justify-center py-6 text-center select-none">
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-900/60 border border-slate-800 text-[10px] text-slate-400 font-mono font-bold tracking-wider uppercase shadow-inner">
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
+                            Rest Day / Off
+                          </span>
                         </div>
                       ) : (
                         dayShifts.map((shift) => {

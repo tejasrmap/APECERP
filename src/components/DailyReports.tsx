@@ -28,6 +28,7 @@ import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, Timestamp } 
 import { db, auth } from '../firebase';
 import { supabase } from '../supabase';
 import ImageViewerModal from './ImageViewerModal';
+import SearchBar from './common/SearchBar';
 import PDFViewerModal from './PDFViewerModal';
 
 interface DailyReport {
@@ -1106,15 +1107,13 @@ export default function DailyReports() {
                 <hr className="border-slate-900/60" />
 
                 {/* Text search, project & employee dropdowns */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                  <div className="relative">
-                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                    <input
-                      type="text"
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 items-center">
+                  <div className="w-full">
+                    <SearchBar
                       placeholder="Search tasks, tools, names..."
                       value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-xl shadow-sm pl-10 pr-4 py-2.5 text-xs text-slate-200 focus:outline-none placeholder-slate-500"
+                      onChange={setSearchTerm}
+                      onClear={() => setSearchTerm('')}
                     />
                   </div>
 

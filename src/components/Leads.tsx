@@ -22,6 +22,7 @@ import {
 import { collection, addDoc, query, where, onSnapshot, updateDoc, doc, deleteDoc, Timestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useOutletContext } from 'react-router-dom';
+import SearchBar from './common/SearchBar';
 
 interface Lead {
   id: string;
@@ -614,14 +615,12 @@ export default function Leads() {
 
               {/* Filters Box */}
               <div className="glass-card p-4 rounded-[2rem] border border-slate-800 flex flex-col md:flex-row gap-4 items-center justify-between">
-                <div className="relative w-full md:w-80 group">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-cyan-400 transition-colors" />
-                  <input
-                    type="text"
+                <div className="w-full md:w-80">
+                  <SearchBar
                     value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
+                    onChange={setSearchTerm}
                     placeholder="Search by company, client or creator..."
-                    className="w-full bg-slate-900/60 border border-slate-800 rounded-xl py-2 pl-9 pr-4 text-xs focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/20 placeholder:text-slate-550 text-slate-100"
+                    onClear={() => setSearchTerm('')}
                   />
                 </div>
                 <div className="flex flex-wrap w-full md:w-auto gap-3 items-center">
