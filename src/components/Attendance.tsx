@@ -27,6 +27,7 @@ import ImageViewerModal from './ImageViewerModal';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation';
 import { triggerPunchInConfetti, triggerPunchOutConfetti } from '../utils/confetti';
+import { useChristmas } from './christmas';
 import SearchBar from './common/SearchBar';
 import ErrorBoundary from './common/ErrorBoundary';
 import TrackingStatusBanner from './common/TrackingStatusBanner';
@@ -271,6 +272,7 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
 });
 
 export default function Attendance() {
+  const { triggerPunchCelebration } = useChristmas();
   const outletCtx = useOutletContext<any>() || {};
   const setFirestoreError = outletCtx.setFirestoreError || (() => {});
   const isDbActionLoading = outletCtx.isDbActionLoading || false;
@@ -1139,6 +1141,13 @@ export default function Attendance() {
         triggerPunchInConfetti();
       } else {
         triggerPunchOutConfetti();
+      }
+
+      // Trigger festive Christmas punch toast or December 25 celebration
+      try {
+        triggerPunchCelebration(punchType);
+      } catch (festiveErr) {
+        console.warn('Christmas punch celebration trigger non-fatal error:', festiveErr);
       }
 
       // Handle mobile background location tracking hooks

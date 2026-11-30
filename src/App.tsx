@@ -8,6 +8,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Dashboard from './components/Dashboard';
 import Watermark from './components/Watermark';
 import { AuthProvider } from './context/AuthContext';
+import { ChristmasProvider } from './components/christmas';
 import ErrorBoundary from './components/common/ErrorBoundary';
 
 // Lazy loaded (only parsed when the route is visited)
@@ -40,8 +41,9 @@ const PageLoader = () => (
 export default function App() {
   return (
     <AuthProvider>
-      <Watermark />
-      <Routes>
+      <ChristmasProvider>
+        <Watermark />
+        <Routes>
       <Route path="/" element={<Login />} />
       <Route path="/privacy-policy" element={
         <Suspense fallback={<PageLoader />}><PrivacyPolicy /></Suspense>
@@ -146,6 +148,7 @@ export default function App() {
         </Route>
       </Route>
     </Routes>
+    </ChristmasProvider>
     </AuthProvider>
   );
 }

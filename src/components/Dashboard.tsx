@@ -32,6 +32,17 @@ import { collection, query, where, onSnapshot, getDocs, limit } from 'firebase/f
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { useAuth } from '../context/AuthContext';
+import {
+  SantaHat,
+  ChristmasSnowOverlay,
+  ChristmasHeaderGarland,
+  ChristmasTreeWidget,
+  ChristmasCountdownWidget,
+  SantaSleighAnimation,
+  ChristmasCountdownModal,
+  ChristmasCelebrationModal,
+  ChristmasPunchToast
+} from './christmas';
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -356,10 +367,13 @@ export default function Dashboard() {
       >
         <div className="p-6 flex items-center border-b border-slate-800/80">
           <div className="flex items-center gap-3">
-             <div className="w-9 h-9 rounded-full bg-slate-900/60 flex items-center justify-center overflow-hidden border border-slate-700/80 shadow-md shrink-0">
-               <img src="/logo.jpeg" alt="APEC Logo" className="w-full h-full object-contain p-0.5" onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = '/logo.png';
-               }} />
+             <div className="relative w-9 h-9 rounded-full bg-slate-900/60 flex items-center justify-center border border-slate-700/80 shadow-md shrink-0">
+               <SantaHat size="md" />
+               <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                 <img src="/logo.jpeg" alt="APEC Logo" className="w-full h-full object-contain p-0.5" onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = '/logo.png';
+                 }} />
+               </div>
              </div>
              <div>
                  <h1 className="font-bold text-lg text-slate-100 leading-tight">APEC</h1>
@@ -450,6 +464,9 @@ export default function Dashboard() {
             paddingTop: 'env(safe-area-inset-top, 0px)',
           }}
         >
+          {/* Christmas Hanging Garland */}
+          <ChristmasHeaderGarland />
+
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button 
               onClick={() => setIsSidebarOpen(true)}
@@ -463,7 +480,10 @@ export default function Dashboard() {
             </h2>
           </div>
 
-          <div className="flex items-center gap-3 lg:gap-5">
+          <div className="flex items-center gap-2 sm:gap-3 lg:gap-5">
+            {/* Christmas Countdown Pill */}
+            <ChristmasCountdownWidget />
+
             <div className="hidden md:flex relative group">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-550 group-focus-within:text-cyan-400 transition-colors" />
               <input 
@@ -603,6 +623,14 @@ export default function Dashboard() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ── GLOBAL CHRISTMAS 2026 FESTIVE EXPERIENCE ── */}
+      <ChristmasSnowOverlay />
+      <ChristmasTreeWidget />
+      <SantaSleighAnimation />
+      <ChristmasCountdownModal />
+      <ChristmasCelebrationModal />
+      <ChristmasPunchToast />
 
     </div>
   );

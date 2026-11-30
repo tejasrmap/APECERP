@@ -465,8 +465,8 @@ export default function Projects() {
                                   setIsStatusDropdownOpen(false);
                                 }}
                                 className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-between ${newProjectStatus === status
-                                    ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
-                                    : 'text-slate-350 hover:bg-slate-800 border border-transparent'
+                                  ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
+                                  : 'text-slate-350 hover:bg-slate-800 border border-transparent'
                                   }`}
                               >
                                 <span>{status}</span>
@@ -545,8 +545,8 @@ export default function Projects() {
                                 setIsManagerDropdownOpen(false);
                               }}
                               className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-between ${newProjectManager === t.name
-                                  ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
-                                  : 'text-slate-350 hover:bg-slate-800 border border-transparent'
+                                ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
+                                : 'text-slate-350 hover:bg-slate-800 border border-transparent'
                                 }`}
                             >
                               <span>{t.name}</span>
@@ -692,8 +692,8 @@ export default function Projects() {
                               className="p-4 cursor-pointer"
                             >
                               <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${p.status === 'Active' ? 'bg-green-955/40 text-green-400 border border-green-500/25' :
-                                  p.status === 'Completed' ? 'bg-cyan-950/40 text-cyan-400 border border-cyan-500/25' :
-                                    'bg-amber-955/40 text-amber-400 border border-amber-500/25'
+                                p.status === 'Completed' ? 'bg-cyan-950/40 text-cyan-400 border border-cyan-500/25' :
+                                  'bg-amber-955/40 text-amber-400 border border-amber-500/25'
                                 }`}>
                                 {p.status}
                               </span>

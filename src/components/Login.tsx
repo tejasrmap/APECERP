@@ -4,6 +4,7 @@ import { Phone, Mail, ArrowRight, CheckCircle2, Loader2, Shield, Lock, KeyRound,
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import SecureSessionLoader from './SecureSessionLoader';
+import { SantaHat, ChristmasSnowOverlay } from './christmas';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -123,6 +124,9 @@ export default function Login() {
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_30%,#05070c_80%)]" />
       </div>
 
+      {/* Global Christmas Crystal Snowfall */}
+      <ChristmasSnowOverlay />
+
       <motion.div
         initial={{ opacity: 0, y: 15 }}
         animate={{ opacity: 1, y: 0 }}
@@ -143,17 +147,20 @@ export default function Login() {
                 className="flex-1 flex flex-col justify-center"
               >
                 <div className="text-center mb-6">
-                  <div className="w-16 h-16 rounded-full bg-slate-900 border border-slate-700/80 flex items-center justify-center mx-auto mb-3 shadow-md overflow-hidden p-1 shrink-0">
-                    <img 
-                      src="/logo.jpeg" 
-                      alt="APEC Logo" 
-                      width="64"
-                      height="64"
-                      className="w-full h-full object-contain" 
-                      onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = '/logo.png';
-                      }}
-                    />
+                  <div className="relative w-16 h-16 rounded-full bg-slate-900 border border-slate-700/80 flex items-center justify-center mx-auto mb-3 shadow-md shrink-0">
+                    <SantaHat size="lg" />
+                    <div className="w-full h-full rounded-full overflow-hidden p-1 flex items-center justify-center">
+                      <img 
+                        src="/logo.jpeg" 
+                        alt="APEC Logo" 
+                        width="64"
+                        height="64"
+                        className="w-full h-full object-contain" 
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = '/logo.png';
+                        }}
+                      />
+                    </div>
                   </div>
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-100 tracking-tight">APEC ERP Portal</h2>
                   <p className="text-xs text-slate-400 mt-1">Enterprise Operations & Workforce Management</p>
