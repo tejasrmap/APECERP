@@ -38,12 +38,21 @@ import {
   LocationCoordinates
 } from '../types/trackingIntegrity';
 import { classifyTrackingStatus, INTEGRITY_THRESHOLDS } from '../utils/trackingIntegrityEngine';
+import { parseTimestamp, resolveEmployeeIdentity } from '../utils/liveTrackingService';
 
 export default function TrackingHealthMonitor() {
   const outletCtx = useOutletContext<any>() || {};
-  const { teamList = [], projectsList = [], schedulesList = [], userProfile, isAdmin } = outletCtx;
+  const { userProfile, isAdmin } = outletCtx;
 
-  // Real-time state
+  // Authoritative directory & shift state fetched directly from Firestore
+  // (Dashboard outletContext does not provide teamList/projectsList/schedulesList)
+  const [teamList, setTeamList] = useState<any[]>(outletCtx.teamList || []);
+  const [projectsList, setProjectsList] = useState<any[]>(outletCtx.projectsList || []);
+  const [schedulesList, setSchedulesList] = useState<any[]>(outletCtx.schedulesList || []);
+  const [attendanceList, setAttendanceList] = useState<any[]>([]);
+  const [teamLoaded, setTeamLoaded] = useState<boolean>(Boolean(outletCtx.teamList?.length));
+
+  // Real-time telemetry & integrity state
   const [heartbeats, setHeartbeats] = useState<Record<string, any>>({});
   const [integrityEvents, setIntegrityEvents] = useState<TrackingIntegrityEvent[]>([]);
   const [adminAlerts, setAdminAlerts] = useState<TrackingAdminAlert[]>([]);
@@ -61,6 +70,60 @@ export default function TrackingHealthMonitor() {
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isResolvingAlert, setIsResolvingAlert] = useState(false);
   const [resolutionNotes, setResolutionNotes] = useState('');
+
+  // 0. Subscribe directly to Team, Projects, Schedules & Today's Attendance
+  useEffect(() => {
+    if (!db) {
+      setTeamLoaded(true);
+      setLoading(false);
+      return;
+    }
+
+    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+    const unsubTeam = onSnapshot(collection(db, 'team'), (snap) => {
+      setTeamList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setTeamLoaded(true);
+    }, (err) => {
+      console.error('TrackingMonitor team subscription error:', err);
+      setTeamLoaded(true);
+    });
+
+    const unsubProjects = onSnapshot(collection(db, 'projects'), (snap) => {
+      setProjectsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, (err) => {
+      console.error('TrackingMonitor projects subscription error:', err);
+    });
+
+    const unsubSchedules = onSnapshot(collection(db, 'schedules'), (snap) => {
+      setSchedulesList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, (err) => {
+      console.error('TrackingMonitor schedules subscription error:', err);
+    });
+
+    const unsubAttendance = onSnapshot(
+      query(collection(db, 'attendance'), orderBy('timestamp', 'desc'), limit(200)),
+      (snap) => {
+        const list = snap.docs
+          .map(d => ({ id: d.id, ...d.data() } as any))
+          .filter(att => {
+            const attDate = att.date || (att.timestamp ? (parseTimestamp(att.timestamp)?.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) || '') : '');
+            return attDate === todayStr;
+          });
+        setAttendanceList(list);
+      },
+      (err) => {
+        console.error('TrackingMonitor attendance subscription error:', err);
+      }
+    );
+
+    return () => {
+      unsubTeam();
+      unsubProjects();
+      unsubSchedules();
+      unsubAttendance();
+    };
+  }, []);
 
   // 1. Subscribe to today's heartbeats
   useEffect(() => {
@@ -140,24 +203,27 @@ export default function TrackingHealthMonitor() {
     return () => unsub();
   }, []);
 
-  // 4. Subscribe to today's Telemetry for coordinate fallback
+  // 4. Subscribe to recent Telemetry for coordinate fallback
   useEffect(() => {
     if (!db) return;
-    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    const todayStart = new Date(todayStr + 'T00:00:00');
 
     const telQuery = query(
       collection(db, 'telemetry'),
-      where('timestamp', '>=', Timestamp.fromDate(todayStart)),
       orderBy('timestamp', 'desc'),
-      limit(300)
+      limit(500)
     );
 
     const unsub = onSnapshot(telQuery, (snap) => {
       const map: Record<string, any> = {};
       snap.docs.forEach((d) => {
         const data = d.data();
-        const keys = [data.employeeId, data.userId, data.userEmail?.toLowerCase(), d.id].filter(Boolean);
+        const keys = [
+          data.employeeId,
+          data.employeeId ? String(data.employeeId).toLowerCase() : null,
+          data.userId,
+          data.userEmail?.toLowerCase(),
+          d.id
+        ].filter(Boolean) as string[];
         keys.forEach(k => {
           if (!map[k]) {
             map[k] = { id: d.id, ...data };
@@ -177,33 +243,75 @@ export default function TrackingHealthMonitor() {
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     const now = Date.now();
 
-    return teamList.map((member: any) => {
-      const empId = member.employeeId || member.id;
-      const hb = heartbeats[empId] || (member.id && heartbeats[member.id]) || (member.email && heartbeats[member.email.toLowerCase()]);
-      const tel = latestTelemetry[empId] || (member.id && latestTelemetry[member.id]) || (member.email && latestTelemetry[member.email.toLowerCase()]);
+    // Index today's latest attendance punch per employee
+    const latestAttendanceByEmp: Record<string, any> = {};
+    attendanceList.forEach((att: any) => {
+      const matched = resolveEmployeeIdentity(att, teamList);
+      const keys = [
+        matched?.id,
+        matched?.employeeId?.toLowerCase(),
+        matched?.email?.toLowerCase(),
+        att.employeeId ? String(att.employeeId).toLowerCase() : null,
+        att.userEmail ? String(att.userEmail).toLowerCase() : null
+      ].filter(Boolean) as string[];
+      keys.forEach(k => {
+        if (!latestAttendanceByEmp[k]) {
+          latestAttendanceByEmp[k] = att;
+        }
+      });
+    });
 
-      // Check shift
+    const summaries: EmployeeTrackingHealthSummary[] = teamList.map((member: any): EmployeeTrackingHealthSummary => {
+      const empId = member.employeeId || member.id;
+      const empIdLower = String(empId).toLowerCase();
+      const emailLower = (member.email || '').toLowerCase();
+
+      const hb =
+        heartbeats[empId] ||
+        heartbeats[empIdLower] ||
+        (member.id && heartbeats[member.id]) ||
+        (emailLower && heartbeats[emailLower]);
+
+      const tel =
+        latestTelemetry[empId] ||
+        latestTelemetry[empIdLower] ||
+        (member.id && latestTelemetry[member.id]) ||
+        (emailLower && latestTelemetry[emailLower]);
+
+      const att =
+        latestAttendanceByEmp[member.id] ||
+        latestAttendanceByEmp[empIdLower] ||
+        (emailLower && latestAttendanceByEmp[emailLower]);
+
+      // Check shift (scheduled today OR punched in today without punch-out)
       const shift = schedulesList.find((s: any) =>
         s.date === todayStr &&
-        (s.technicianEmail?.toLowerCase() === member.email?.toLowerCase() || s.technicianId === member.id)
+        (s.technicianEmail?.toLowerCase() === emailLower || s.technicianId === member.id)
       );
       const project = shift ? projectsList.find((p: any) => p.id === shift.projectId) : null;
-      const isOnShift = !!shift || (tel && tel.type === 'punch_in');
+      const isClockedIn = att ? att.type === 'punch_in' : (tel && tel.type === 'punch_in');
+      const isOnShift = !!shift || Boolean(isClockedIn);
 
-      // Heartbeat & telemetry timestamps
-      let lastHeartbeatMs: number | null = null;
-      if (hb?.timestamp) {
-        lastHeartbeatMs = typeof hb.timestamp === 'string' ? new Date(hb.timestamp).getTime() : hb.timestamp?.toDate?.()?.getTime() || null;
-      }
+      // Heartbeat & telemetry timestamps (safe universal parsing)
+      const hbDate = parseTimestamp(hb?.timestamp);
+      const hbLocDate = parseTimestamp(hb?.lastValidLocationTime);
+      const telDate = parseTimestamp(tel?.timestamp);
 
-      let lastLocMs: number | null = null;
-      if (tel?.timestamp) {
-        lastLocMs = typeof tel.timestamp === 'string' ? new Date(tel.timestamp).getTime() : tel.timestamp?.toDate?.()?.getTime() || null;
-      }
+      const lastHeartbeatMs = hbDate ? hbDate.getTime() : null;
+      const telMs = telDate ? telDate.getTime() : null;
+      const hbLocMs = hbLocDate ? hbLocDate.getTime() : null;
+      const lastLocMs =
+        telMs && hbLocMs ? Math.max(telMs, hbLocMs) : (telMs || hbLocMs || null);
 
-      // Check active interruption event
-      const activeEvent = integrityEvents.find(e => e.employeeId === empId && e.status === 'OPEN');
-      const empEvents = integrityEvents.filter(e => e.employeeId === empId);
+      // Match integrity events & admin alerts case-insensitively
+      const matchesMember = (item: { employeeId?: string; userEmail?: string; employeeEmail?: string }) => {
+        const iEmp = (item.employeeId || '').toLowerCase();
+        const iEmail = (item.userEmail || item.employeeEmail || '').toLowerCase();
+        return (iEmp && iEmp === empIdLower) || (emailLower && iEmail && iEmail === emailLower);
+      };
+
+      const activeEvent = integrityEvents.find(e => matchesMember(e) && e.status === 'OPEN');
+      const empEvents = integrityEvents.filter(e => matchesMember(e));
 
       // Determine signals
       const gpsEnabled = hb ? hb.gpsEnabled : (activeEvent?.eventType === 'GPS_DISABLED' ? false : true);
@@ -227,18 +335,30 @@ export default function TrackingHealthMonitor() {
       // Calculate current interruption duration
       let currentDurationMs = 0;
       if (activeEvent) {
-        const start = new Date(activeEvent.startTime).getTime();
+        const start = parseTimestamp(activeEvent.startTime)?.getTime() || now;
         currentDurationMs = Math.max(0, now - start);
       }
 
       // Total shift interruptions duration
       const totalShiftDuration = empEvents.reduce((acc, curr) => acc + (curr.durationMs || 0), 0) + currentDurationMs;
 
-      // Resolved location
-      const loc = hb?.lastValidLocation || tel?.location || null;
+      // Resolved location (fresher coordinate wins)
+      const loc =
+        hb?.lastValidLocation && hbLocMs && (!telMs || hbLocMs >= telMs)
+          ? hb.lastValidLocation
+          : (tel?.location || hb?.lastValidLocation || null);
 
       // Active alert count
-      const activeAlertsForEmp = adminAlerts.filter(a => a.employeeId === empId && a.status === 'ACTIVE');
+      const activeAlertsForEmp = adminAlerts.filter(a => matchesMember(a) && a.status === 'ACTIVE');
+
+      const gpsStatus: 'ENABLED' | 'DISABLED' | 'UNKNOWN' = gpsEnabled ? 'ENABLED' : 'DISABLED';
+      const resolvedPermStatus: 'GRANTED' | 'RESTRICTED' | 'REVOKED' =
+        permissionStatus === 'REVOKED' || permissionStatus === 'RESTRICTED'
+          ? 'REVOKED'
+          : (permissionStatus === 'BACKGROUND' ? 'GRANTED' : 'RESTRICTED');
+      const resolvedDeviceStatus: 'ONLINE' | 'OFFLINE' | 'STALE' = networkOnline
+        ? (lastHeartbeatMs && (now - lastHeartbeatMs > INTEGRITY_THRESHOLDS.STALE_HEARTBEAT_WARNING_MS) ? 'STALE' : 'ONLINE')
+        : 'OFFLINE';
 
       return {
         employeeId: empId,
@@ -247,14 +367,14 @@ export default function TrackingHealthMonitor() {
         email: member.email || '',
         department: member.department || 'Operations',
         designation: member.designation || member.role || 'Field Engineer',
-        assignedSite: project?.name || shift?.site || 'Headquarters',
-        shiftName: shift ? `${shift.startTime || '09:00'} - ${shift.endTime || '18:00'}` : (isOnShift ? 'Active Clock' : 'No Shift Scheduled'),
+        assignedSite: project?.name || shift?.site || member.branch || 'Headquarters',
+        shiftName: shift ? `${shift.startTime || '09:00'} - ${shift.endTime || '18:00'}` : (isClockedIn ? 'Clocked In Today' : 'Off Shift'),
         shiftId: shift?.id,
         isOnShift,
         trackingStatus,
-        gpsStatus: gpsEnabled ? 'ENABLED' : 'DISABLED',
-        permissionStatus: permissionStatus === 'REVOKED' || permissionStatus === 'RESTRICTED' ? 'REVOKED' : (permissionStatus === 'BACKGROUND' ? 'GRANTED' : 'RESTRICTED'),
-        deviceStatus: networkOnline ? (lastHeartbeatMs && (now - lastHeartbeatMs > INTEGRITY_THRESHOLDS.STALE_HEARTBEAT_WARNING_MS) ? 'STALE' : 'ONLINE') : 'OFFLINE',
+        gpsStatus,
+        permissionStatus: resolvedPermStatus,
+        deviceStatus: resolvedDeviceStatus,
         lastGpsUpdate: lastLocMs ? new Date(lastLocMs).toISOString() : null,
         lastHeartbeat: lastHeartbeatMs ? new Date(lastHeartbeatMs).toISOString() : null,
         lastKnownLocation: loc,
@@ -266,7 +386,22 @@ export default function TrackingHealthMonitor() {
         batteryLevel: hb?.batteryLevel !== undefined && hb?.batteryLevel !== -1 ? hb.batteryLevel : undefined
       };
     });
-  }, [teamList, heartbeats, latestTelemetry, integrityEvents, adminAlerts, schedulesList, projectsList]);
+
+    // Prioritize critical issues & alerts first, then on-shift staff, then alphabetical
+    const severityRank = (s: EmployeeTrackingHealthSummary) => {
+      if (s.activeAlertCount > 0 || s.trackingStatus === 'GPS_DISABLED') return 0;
+      if (s.trackingStatus === 'PERMISSION_REVOKED' || s.trackingStatus === 'TRACKING_INTERRUPTED') return 1;
+      if (s.trackingStatus === 'HEARTBEAT_STALE' || s.trackingStatus === 'LOCATION_UNAVAILABLE') return 2;
+      if (s.isOnShift) return 3;
+      return 4;
+    };
+
+    return summaries.sort((a, b) => {
+      const diff = severityRank(a) - severityRank(b);
+      if (diff !== 0) return diff;
+      return a.name.localeCompare(b.name);
+    });
+  }, [teamList, heartbeats, latestTelemetry, attendanceList, integrityEvents, adminAlerts, schedulesList, projectsList]);
 
   // High-Level Metrics
   const metrics = useMemo(() => {
@@ -662,7 +797,14 @@ export default function TrackingHealthMonitor() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-xs text-slate-300">
-              {filteredSummaries.length === 0 ? (
+              {!teamLoaded && loading ? (
+                <tr>
+                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                    <RefreshCw className="w-7 h-7 mx-auto mb-2 text-cyan-400 animate-spin" />
+                    <p className="font-semibold text-slate-300">Synchronizing workforce tracking telemetry...</p>
+                  </td>
+                </tr>
+              ) : filteredSummaries.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 text-center text-slate-500">
                     <ShieldAlert className="w-10 h-10 mx-auto mb-2 text-slate-600 opacity-60" />
@@ -896,12 +1038,12 @@ export default function TrackingHealthMonitor() {
                 </div>
 
                 {/* Last Known Coordinates Card */}
-                {selectedEmpSummary.lastKnownLocation && (
+                {selectedEmpSummary.lastKnownLocation?.latitude != null && selectedEmpSummary.lastKnownLocation?.longitude != null && (
                   <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between">
                     <div>
                       <span className="text-[11px] text-slate-500 block">Last Known GPS Location</span>
                       <div className="font-mono text-cyan-400 text-xs font-semibold mt-0.5">
-                        {selectedEmpSummary.lastKnownLocation.latitude.toFixed(6)}, {selectedEmpSummary.lastKnownLocation.longitude.toFixed(6)}
+                        {Number(selectedEmpSummary.lastKnownLocation.latitude).toFixed(6)}, {Number(selectedEmpSummary.lastKnownLocation.longitude).toFixed(6)}
                       </div>
                       <div className="text-[11px] text-slate-400 mt-0.5">
                         {selectedEmpSummary.lastKnownLocation.address || 'GPS Coordinate Fix'}
@@ -920,20 +1062,20 @@ export default function TrackingHealthMonitor() {
                 )}
 
                 {/* Active Alerts for this Employee */}
-                {adminAlerts.filter(a => a.employeeId === selectedEmpSummary.employeeId && a.status !== 'RESOLVED').length > 0 && (
+                {adminAlerts.filter(a => (a.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase() && a.status !== 'RESOLVED').length > 0 && (
                   <div className="space-y-2">
                     <h3 className="text-xs font-bold text-rose-400 flex items-center gap-1.5 uppercase tracking-wider">
                       <AlertTriangle className="w-4 h-4 text-rose-400" />
                       Active Compliance Alerts
                     </h3>
                     <div className="space-y-2">
-                      {adminAlerts.filter(a => a.employeeId === selectedEmpSummary.employeeId && a.status !== 'RESOLVED').map(al => (
+                      {adminAlerts.filter(a => (a.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase() && a.status !== 'RESOLVED').map(al => (
                         <div key={al.id} className="p-3 rounded-xl bg-rose-950/20 border border-rose-900/40 flex items-center justify-between">
                           <div>
                             <div className="font-bold text-rose-300 text-xs">{al.title}</div>
                             <div className="text-[11px] text-slate-400 mt-0.5">{al.message}</div>
                             <div className="text-[10px] text-slate-500 font-mono mt-1">
-                              Status: {al.status} • Recorded: {new Date(al.createdAt?.toDate?.() || al.createdAt).toLocaleTimeString()}
+                              Status: {al.status} • Recorded: {(parseTimestamp(al.createdAt) || new Date()).toLocaleTimeString()}
                             </div>
                           </div>
 
@@ -985,7 +1127,7 @@ export default function TrackingHealthMonitor() {
                       <button
                         type="button"
                         onClick={() => {
-                          const al = adminAlerts.find(a => a.employeeId === selectedEmpSummary.employeeId && a.status !== 'RESOLVED');
+                          const al = adminAlerts.find(a => (a.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase() && a.status !== 'RESOLVED');
                           if (al) handleResolveAlert(al.id);
                         }}
                         className="px-3 py-1 rounded-lg bg-cyan-500 text-slate-950 font-bold"
@@ -1005,7 +1147,7 @@ export default function TrackingHealthMonitor() {
                     </span>
                   </h3>
 
-                  {integrityEvents.filter(e => e.employeeId === selectedEmpSummary.employeeId).length === 0 ? (
+                  {integrityEvents.filter(e => (e.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase()).length === 0 ? (
                     <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-slate-500">
                       <CheckCircle2 className="w-5 h-5 text-emerald-400 mx-auto mb-1 opacity-70" />
                       No tracking interruptions recorded for this employee today.
@@ -1013,7 +1155,7 @@ export default function TrackingHealthMonitor() {
                   ) : (
                     <div className="space-y-2.5">
                       {integrityEvents
-                        .filter(e => e.employeeId === selectedEmpSummary.employeeId)
+                        .filter(e => (e.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase())
                         .map((evt) => (
                           <div
                             key={evt.id}
@@ -1069,7 +1211,7 @@ export default function TrackingHealthMonitor() {
               {/* Modal Footer */}
               <div className="p-4 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between">
                 <span className="text-[11px] text-slate-500">
-                  APEC Compliance Monitoring Engine v1.0.18
+                  APEC Compliance Monitoring Engine v1.0.20
                 </span>
                 <button
                   type="button"
