@@ -68,7 +68,7 @@ export const SantaSleighAnimation: React.FC = React.memo(() => {
 
   return (
     <div
-      className="fixed inset-0 pointer-events-none z-40 overflow-hidden select-none"
+      className="apec-festive-no-print print:hidden fixed inset-0 pointer-events-none z-40 overflow-hidden select-none"
       aria-hidden="true"
     >
       <style>{`

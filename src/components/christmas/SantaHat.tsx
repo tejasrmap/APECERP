@@ -31,7 +31,7 @@ export const SantaHat: React.FC<SantaHatProps> = ({ className = '', size = 'lett
 
   return (
     <div
-      className={`absolute pointer-events-none select-none z-10 ${sizeClasses[size]} ${className}`}
+      className={`apec-festive-no-print print:hidden absolute pointer-events-none select-none z-10 ${sizeClasses[size]} ${className}`}
       aria-hidden="true"
     >
       <svg

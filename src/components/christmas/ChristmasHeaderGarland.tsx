@@ -17,7 +17,7 @@ export const ChristmasHeaderGarland: React.FC = React.memo(() => {
 
   return (
     <div
-      className="absolute top-0 left-0 right-0 h-6 sm:h-8 pointer-events-none z-10 overflow-hidden select-none"
+      className="apec-festive-no-print print:hidden absolute top-0 left-0 right-0 h-6 sm:h-8 pointer-events-none z-10 overflow-hidden select-none"
       aria-hidden="true"
     >
       <style>{`

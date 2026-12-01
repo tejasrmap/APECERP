@@ -66,7 +66,7 @@ export const ChristmasSnowOverlay: React.FC = React.memo(() => {
 
   return (
     <div
-      className="fixed inset-0 pointer-events-none z-[15] overflow-hidden"
+      className="apec-festive-no-print print:hidden fixed inset-0 pointer-events-none z-[15] overflow-hidden"
       aria-hidden="true"
       style={{ contain: 'layout style paint' }}
     >

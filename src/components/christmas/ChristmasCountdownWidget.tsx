@@ -26,7 +26,7 @@ export const ChristmasCountdownWidget: React.FC = React.memo(() => {
     <button
       type="button"
       onClick={handleClick}
-      className="festive-header-pill flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-gradient-to-r from-emerald-950/40 via-slate-900/90 to-amber-950/40 border border-amber-500/35 hover:border-amber-400/50 shadow-[0_0_8px_rgba(251,191,36,0.12)] text-xs font-semibold transition-all duration-200 active:scale-95 group shrink-0 cursor-pointer"
+      className="apec-festive-no-print print:hidden festive-header-pill flex items-center gap-1 sm:gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-gradient-to-r from-emerald-950/40 via-slate-900/90 to-amber-950/40 border border-amber-500/35 hover:border-amber-400/50 shadow-[0_0_8px_rgba(251,191,36,0.12)] text-xs font-semibold transition-all duration-200 active:scale-95 group shrink-0 cursor-pointer"
       title="Click to view Christmas Countdown & Festive Greeting"
       aria-label="Christmas Countdown"
     >

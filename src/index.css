@@ -332,3 +332,13 @@ svg.lucide:not(.animate-spin) {
 * {
   -webkit-tap-highlight-color: transparent;
 }
+
+/* Isolate formal document printing / PDF exports from all festive Christmas decorations */
+@media print {
+  .apec-festive-no-print,
+  .apec-festive-no-print * {
+    display: none !important;
+    visibility: hidden !important;
+    animation: none !important;
+  }
+}

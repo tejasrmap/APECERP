@@ -131,12 +131,14 @@ export default function Login() {
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_30%,#05070c_80%)]" />
       </div>
 
-      {/* Global Christmas Crystal Snowfall & Header Garland (Isolated) */}
-      <ErrorBoundary fallback={null}>
-        <ChristmasHeaderGarland />
-        <ChristmasSnowOverlay />
-        <ChristmasTreeWidget />
-      </ErrorBoundary>
+      {/* Global Christmas Crystal Snowfall & Header Garland (Isolated & Print-Excluded) */}
+      <div className="apec-festive-no-print print:hidden">
+        <ErrorBoundary fallback={null}>
+          <ChristmasHeaderGarland />
+          <ChristmasSnowOverlay />
+          <ChristmasTreeWidget />
+        </ErrorBoundary>
+      </div>
 
       <motion.div
         initial={{ opacity: 0, y: 15 }}

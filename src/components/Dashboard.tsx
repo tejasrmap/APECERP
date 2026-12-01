@@ -618,15 +618,17 @@ export default function Dashboard() {
         )}
       </AnimatePresence>
 
-      {/* ── GLOBAL CHRISTMAS 2026 FESTIVE EXPERIENCE (Error-Isolated) ── */}
-      <ErrorBoundary moduleName="Christmas Festive Experience" fallback={null}>
-        <ChristmasSnowOverlay />
-        <ChristmasTreeWidget />
-        <SantaSleighAnimation />
-        <ChristmasCountdownModal />
-        <ChristmasCelebrationModal />
-        <ChristmasPunchToast />
-      </ErrorBoundary>
+      {/* ── GLOBAL CHRISTMAS 2026 FESTIVE EXPERIENCE (Error-Isolated & Print-Excluded) ── */}
+      <div className="apec-festive-no-print print:hidden">
+        <ErrorBoundary moduleName="Christmas Festive Experience" fallback={null}>
+          <ChristmasSnowOverlay />
+          <ChristmasTreeWidget />
+          <SantaSleighAnimation />
+          <ChristmasCountdownModal />
+          <ChristmasCelebrationModal />
+          <ChristmasPunchToast />
+        </ErrorBoundary>
+      </div>
 
     </div>
   );

@@ -30,7 +30,7 @@ export const ChristmasTreeWidget: React.FC = React.memo(() => {
 
   return (
     <div
-      className="fixed bottom-0 right-2 sm:right-6 z-30 select-none group cursor-pointer pointer-events-auto"
+      className="apec-festive-no-print print:hidden fixed bottom-0 right-2 sm:right-6 z-30 select-none group cursor-pointer pointer-events-auto"
       style={{
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         paddingRight: 'env(safe-area-inset-right, 0px)',
