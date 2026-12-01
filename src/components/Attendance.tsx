@@ -801,13 +801,29 @@ export default function Attendance() {
 
   useEffect(() => {
     const savedId = localStorage.getItem('apec_bg_watcher_id');
-    if (savedId && selectedEmpId && trackingRestoredForEmpRef.current !== selectedEmpId) {
-      trackingRestoredForEmpRef.current = selectedEmpId;
-      bgWatcherIdRef.current = savedId;
-      startBackgroundTracking(selectedEmpId, selectedEmpName, selectedEmpEmail);
-      // Only run web JS timer if not running native Android foreground service
-      if (!Capacitor.isNativePlatform()) {
-        startPeriodicLocationTimer(selectedEmpId, selectedEmpName, selectedEmpEmail);
+    const savedAndroidTracking = localStorage.getItem('apec_android_tracking_active') === 'true';
+    const isAndroidNative = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+
+    if (selectedEmpId && trackingRestoredForEmpRef.current !== selectedEmpId) {
+      if (isAndroidNative && (savedAndroidTracking || isPunchedInToday)) {
+        trackingRestoredForEmpRef.current = selectedEmpId;
+        // Restore Android foreground service only if not already actively running
+        NativeTracking.getTrackingIntegrityStatus?.()
+          .then((st: any) => {
+            if (!st?.isTrackingActive) {
+              startBackgroundTracking(selectedEmpId, selectedEmpName, selectedEmpEmail);
+            }
+          })
+          .catch(() => {
+            startBackgroundTracking(selectedEmpId, selectedEmpName, selectedEmpEmail);
+          });
+      } else if (!isAndroidNative && savedId) {
+        trackingRestoredForEmpRef.current = selectedEmpId;
+        bgWatcherIdRef.current = savedId;
+        startBackgroundTracking(selectedEmpId, selectedEmpName, selectedEmpEmail);
+        if (!Capacitor.isNativePlatform()) {
+          startPeriodicLocationTimer(selectedEmpId, selectedEmpName, selectedEmpEmail);
+        }
       }
     }
     return () => {
@@ -816,7 +832,7 @@ export default function Attendance() {
         bgTimerRef.current = null;
       }
     };
-  }, [selectedEmpId, selectedEmpName, selectedEmpEmail]);
+  }, [selectedEmpId, selectedEmpName, selectedEmpEmail, isPunchedInToday]);
 
   // Start periodic 1-minute location tracking timer
   const startPeriodicLocationTimer = (empId: string, empName: string, empEmail: string) => {
@@ -874,6 +890,15 @@ export default function Attendance() {
       const platform = Capacitor.getPlatform();
 
       if (platform === 'android') {
+        // Ensure native location permission is granted while Activity is in foreground
+        try {
+          if (typeof NativeTracking.requestLocationPermission === 'function') {
+            await NativeTracking.requestLocationPermission();
+          }
+        } catch (permErr) {
+          console.warn("Native location permission prompt check skipped:", permErr);
+        }
+
         // Do NOT call stopBackgroundTracking() before startTracking() on Android:
         // clearing SharedPreferences + stopService() immediately before startForegroundService()
         // creates an OS race condition that can trigger ForegroundServiceDidNotStartInTimeException.
@@ -888,7 +913,10 @@ export default function Attendance() {
             console.warn("Could not retrieve initial idToken:", tErr);
           }
         }
-        const refreshToken = currentUser ? ((currentUser as any).refreshToken || (currentUser as any).stsTokenManager?.refreshToken) : null;
+        const userJson: any = currentUser ? (typeof currentUser.toJSON === 'function' ? currentUser.toJSON() : null) : null;
+        const refreshToken = currentUser
+          ? ((currentUser as any).refreshToken || (currentUser as any).stsTokenManager?.refreshToken || userJson?.stsTokenManager?.refreshToken || null)
+          : null;
 
         try {
           await NativeTracking.startTracking({
@@ -900,6 +928,7 @@ export default function Attendance() {
             refreshToken: refreshToken,
             projectId: projectId
           });
+          localStorage.setItem('apec_android_tracking_active', 'true');
           console.log("Started native FusedLocation background updates.");
         } catch (nativeErr) {
           console.error("Failed to start native FusedLocation updates:", nativeErr);
@@ -977,6 +1006,7 @@ export default function Attendance() {
 
     if (platform === 'android') {
       try {
+        localStorage.removeItem('apec_android_tracking_active');
         await NativeTracking.stopTracking();
         console.log("Stopped native FusedLocation background updates.");
       } catch (nativeErr) {
@@ -1168,21 +1198,29 @@ export default function Attendance() {
 
       // Handle mobile background location tracking hooks
       if (punchType === 'punch_in') {
-        // Request battery optimization bypass BEFORE starting tracking.
-        // This is critical on Android - without it the OS kills the service after ~2 mins.
-        if (Capacitor.isNativePlatform()) {
-          try {
-            await BatteryOpt.requestIgnore();
-            console.log('Battery optimization bypass requested.');
-          } catch (batteryErr) {
-            console.warn('Battery opt bypass request failed (non-fatal):', batteryErr);
-          }
-        }
-        startBackgroundTracking(
+        // CRITICAL ORDER: Start foreground LocationService FIRST while MainActivity is strictly
+        // in the foreground. Launching BatteryOpt Settings Activity BEFORE startForegroundService()
+        // moves the app into the background and triggers ForegroundServiceStartNotAllowedException!
+        await startBackgroundTracking(
           selectedUser.employeeId || 'APEC-MEMBER',
           selectedUser.name,
           selectedUser.email
         );
+
+        if (Capacitor.isNativePlatform()) {
+          try {
+            const optRes = await BatteryOpt.isIgnoring?.();
+            if (!optRes?.ignoring) {
+              setTimeout(() => {
+                BatteryOpt.requestIgnore().catch((batteryErr: any) => {
+                  console.warn('Battery opt bypass request failed (non-fatal):', batteryErr);
+                });
+              }, 800);
+            }
+          } catch (batteryErr) {
+            console.warn('Battery opt check failed (non-fatal):', batteryErr);
+          }
+        }
         // Only run web JS timer on non-native platforms to prevent GPS chip contention & CPU load
         if (!Capacitor.isNativePlatform()) {
           startPeriodicLocationTimer(

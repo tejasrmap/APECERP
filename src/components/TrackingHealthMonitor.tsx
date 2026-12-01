@@ -1,48 +1,49 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
+  Shield,
   ShieldAlert,
   Radio,
   MapPin,
   Clock,
   Battery,
-  Wifi,
   WifiOff,
   AlertTriangle,
   CheckCircle2,
-  XCircle,
-  RefreshCw,
   Search,
   Filter,
   Eye,
   ExternalLink,
-  ChevronRight,
-  User,
-  Calendar,
-  Building,
-  Briefcase,
+  Users,
   AlertOctagon,
   Bell,
-  Check,
+  RotateCcw,
   X
 } from 'lucide-react';
-import { collection, onSnapshot, query, where, updateDoc, doc, Timestamp, orderBy, limit } from 'firebase/firestore';
+import { collection, onSnapshot, query, where, updateDoc, doc, orderBy, limit } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
 import { db } from '../firebase';
-import SearchBar from './common/SearchBar';
 import {
   TrackingIntegrityStatus,
   TrackingIntegrityEvent,
   TrackingAdminAlert,
-  EmployeeTrackingHealthSummary,
-  LocationCoordinates
+  EmployeeTrackingHealthSummary
 } from '../types/trackingIntegrity';
 import { classifyTrackingStatus, INTEGRITY_THRESHOLDS } from '../utils/trackingIntegrityEngine';
 import { parseTimestamp, resolveEmployeeIdentity } from '../utils/liveTrackingService';
+import { AlertCommandCenter } from './tracking-monitor/AlertCommandCenter';
+import { EmployeeDetailsDrawer } from './tracking-monitor/EmployeeDetailsDrawer';
+import { MobileFiltersSheet } from './tracking-monitor/MobileFiltersSheet';
+import {
+  deriveAttentionItems,
+  formatDurationCompact,
+  formatTimestampShort,
+  getQuickFilterCounts,
+  getTrackingStatusPresentation
+} from './tracking-monitor/trackingMonitorUtils';
 
 export default function TrackingHealthMonitor() {
   const outletCtx = useOutletContext<any>() || {};
-  const { userProfile, isAdmin } = outletCtx;
+  const { userProfile } = outletCtx;
 
   // Authoritative directory & shift state fetched directly from Firestore
   // (Dashboard outletContext does not provide teamList/projectsList/schedulesList)
@@ -58,14 +59,16 @@ export default function TrackingHealthMonitor() {
   const [adminAlerts, setAdminAlerts] = useState<TrackingAdminAlert[]>([]);
   const [latestTelemetry, setLatestTelemetry] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
+  const [lastSyncAt, setLastSyncAt] = useState<Date | null>(null);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
   const [siteFilter, setSiteFilter] = useState<string>('ALL');
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
 
-  // Selected employee detail modal
+  // Selected employee detail drawer
   const [selectedEmpSummary, setSelectedEmpSummary] = useState<EmployeeTrackingHealthSummary | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isResolvingAlert, setIsResolvingAlert] = useState(false);
@@ -156,6 +159,7 @@ export default function TrackingHealthMonitor() {
         });
       });
       setHeartbeats(map);
+      setLastSyncAt(new Date());
       setLoading(false);
     }, (err) => {
       console.error('Tracking heartbeats subscription error:', err);
@@ -196,6 +200,7 @@ export default function TrackingHealthMonitor() {
     const unsub = onSnapshot(alertsQuery, (snap) => {
       const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as TrackingAdminAlert));
       setAdminAlerts(list);
+      setLastSyncAt(new Date());
     }, (err) => {
       console.error('Admin alerts subscription error:', err);
     });
@@ -231,6 +236,7 @@ export default function TrackingHealthMonitor() {
         });
       });
       setLatestTelemetry(map);
+      setLastSyncAt(new Date());
     }, (err) => {
       console.error('Telemetry query error:', err);
     });
@@ -456,13 +462,8 @@ export default function TrackingHealthMonitor() {
       }
 
       // 2. Status Filter
-      if (statusFilter !== 'ALL') {
-        if (statusFilter === 'ACTIVE' && s.trackingStatus !== 'ACTIVE') return false;
-        if (statusFilter === 'GPS_DISABLED' && s.trackingStatus !== 'GPS_DISABLED') return false;
-        if (statusFilter === 'PERMISSION_REVOKED' && s.trackingStatus !== 'PERMISSION_REVOKED') return false;
-        if (statusFilter === 'TRACKING_INTERRUPTED' && s.trackingStatus !== 'TRACKING_INTERRUPTED') return false;
-        if (statusFilter === 'HEARTBEAT_STALE' && s.trackingStatus !== 'HEARTBEAT_STALE') return false;
-        if (statusFilter === 'DEVICE_OFFLINE' && s.trackingStatus !== 'DEVICE_OFFLINE') return false;
+      if (statusFilter !== 'ALL' && s.trackingStatus !== statusFilter) {
+        return false;
       }
 
       // 3. Dept Filter
@@ -475,88 +476,53 @@ export default function TrackingHealthMonitor() {
     });
   }, [healthSummaries, searchQuery, statusFilter, deptFilter, siteFilter]);
 
-  // Duration Formatter Helper
-  const formatDuration = (ms?: number) => {
-    if (!ms || ms <= 0) return '0m';
-    const totalSecs = Math.floor(ms / 1000);
-    const mins = Math.floor(totalSecs / 60);
-    const hrs = Math.floor(mins / 60);
-    if (hrs > 0) {
-      return `${hrs}h ${mins % 60}m`;
-    }
-    return `${mins}m ${totalSecs % 60}s`;
-  };
+  const attentionItems = useMemo(
+    () => deriveAttentionItems(adminAlerts, healthSummaries),
+    [adminAlerts, healthSummaries]
+  );
 
-  // Status Badge UI Component
-  const renderStatusBadge = (status: TrackingIntegrityStatus) => {
-    switch (status) {
-      case 'ACTIVE':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shadow-sm">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            Active
-          </span>
-        );
-      case 'GPS_DISABLED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 shadow-sm">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" />
-            GPS Disabled
-          </span>
-        );
-      case 'PERMISSION_REVOKED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30">
-            <AlertTriangle className="w-3 h-3 text-amber-400" />
-            Permission Revoked
-          </span>
-        );
-      case 'TRACKING_INTERRUPTED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-orange-500/15 text-orange-400 border border-orange-500/30">
-            <AlertOctagon className="w-3 h-3 text-orange-400" />
-            Interrupted
-          </span>
-        );
-      case 'HEARTBEAT_STALE':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-yellow-500/10 text-yellow-400 border border-yellow-500/20">
-            <Clock className="w-3 h-3 text-yellow-400" />
-            Stale Heartbeat
-          </span>
-        );
-      case 'DEVICE_OFFLINE':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
-            <WifiOff className="w-3 h-3 text-slate-400" />
-            Offline
-          </span>
-        );
-      case 'LOCATION_UNAVAILABLE':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-500/10 text-purple-400 border border-purple-500/20">
-            <Radio className="w-3 h-3 text-purple-400" />
-            No GPS Fix
-          </span>
-        );
-      case 'RESTORED':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-            <CheckCircle2 className="w-3 h-3 text-cyan-400" />
-            Restored
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-400">
-            Unknown
-          </span>
-        );
-    }
-  };
+  const quickCounts = useMemo(
+    () => getQuickFilterCounts(healthSummaries),
+    [healthSummaries]
+  );
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || statusFilter !== 'ALL' || deptFilter !== 'ALL' || siteFilter !== 'ALL'
+  );
+
+  const activeFilterBadgeCount =
+    (statusFilter !== 'ALL' ? 1 : 0) +
+    (deptFilter !== 'ALL' ? 1 : 0) +
+    (siteFilter !== 'ALL' ? 1 : 0);
+
+  const clearAllFilters = useCallback(() => {
+    setSearchQuery('');
+    setStatusFilter('ALL');
+    setDeptFilter('ALL');
+    setSiteFilter('ALL');
+  }, []);
+
+  const toggleStatusFilter = useCallback((next: string) => {
+    setStatusFilter((prev) => (prev === next ? 'ALL' : next));
+  }, []);
+
+  const openEmployeeDrawer = useCallback((emp: EmployeeTrackingHealthSummary) => {
+    setSelectedEmpSummary(emp);
+    setIsResolvingAlert(false);
+    setResolutionNotes('');
+    setIsDetailModalOpen(true);
+  }, []);
+
+  const activeDrawerEmployee = useMemo(() => {
+    if (!selectedEmpSummary) return null;
+    return (
+      healthSummaries.find((s) => s.employeeId === selectedEmpSummary.employeeId) ||
+      selectedEmpSummary
+    );
+  }, [healthSummaries, selectedEmpSummary]);
 
   // Acknowledge Admin Alert
-  const handleAcknowledgeAlert = async (alertId: string) => {
+  const handleAcknowledgeAlert = useCallback(async (alertId: string) => {
     if (!db) return;
     try {
       await updateDoc(doc(db, 'admin_alerts', alertId), {
@@ -568,10 +534,10 @@ export default function TrackingHealthMonitor() {
     } catch (err) {
       console.error('Failed to acknowledge alert:', err);
     }
-  };
+  }, [userProfile]);
 
   // Resolve Admin Alert
-  const handleResolveAlert = async (alertId: string) => {
+  const handleResolveAlert = useCallback(async (alertId: string) => {
     if (!db) return;
     try {
       await updateDoc(doc(db, 'admin_alerts', alertId), {
@@ -586,647 +552,717 @@ export default function TrackingHealthMonitor() {
     } catch (err) {
       console.error('Failed to resolve alert:', err);
     }
-  };
+  }, [resolutionNotes, userProfile]);
+
+  const quickFilterTabs: Array<{ key: TrackingIntegrityStatus | 'ALL'; label: string; count: number }> = [
+    { key: 'ALL', label: 'All', count: quickCounts.ALL },
+    { key: 'ACTIVE', label: 'Healthy', count: quickCounts.ACTIVE },
+    { key: 'GPS_DISABLED', label: 'GPS Disabled', count: quickCounts.GPS_DISABLED },
+    { key: 'TRACKING_INTERRUPTED', label: 'Interrupted', count: quickCounts.TRACKING_INTERRUPTED },
+    { key: 'DEVICE_OFFLINE', label: 'Offline', count: quickCounts.DEVICE_OFFLINE },
+    { key: 'HEARTBEAT_STALE', label: 'Stale', count: quickCounts.HEARTBEAT_STALE },
+    { key: 'PERMISSION_REVOKED', label: 'Permission Issues', count: quickCounts.PERMISSION_REVOKED }
+  ];
+
+  const primaryKpis = [
+    {
+      key: 'ALL',
+      label: 'On Shift',
+      value: metrics.totalOnShift,
+      subtitle: 'Scheduled or clocked in',
+      icon: Users,
+      accent: 'border-cyan-500/25 bg-[#0b1324] hover:border-cyan-500/45',
+      valueClass: 'text-white',
+      iconClass: 'text-cyan-400 bg-cyan-500/10 border-cyan-500/25'
+    },
+    {
+      key: 'ACTIVE',
+      label: 'Actively Tracked',
+      value: metrics.active,
+      subtitle: 'GPS & heartbeat healthy',
+      icon: Radio,
+      accent: 'border-emerald-500/25 bg-[#091718] hover:border-emerald-500/45',
+      valueClass: 'text-emerald-400',
+      iconClass: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25'
+    },
+    {
+      key: 'GPS_DISABLED',
+      label: 'GPS Disabled',
+      value: metrics.gpsDisabled,
+      subtitle: 'Location Services OFF',
+      icon: AlertOctagon,
+      accent: 'border-rose-500/30 bg-[#180d16] hover:border-rose-500/50',
+      valueClass: 'text-rose-400',
+      iconClass: 'text-rose-400 bg-rose-500/10 border-rose-500/25'
+    },
+    {
+      key: 'TRACKING_INTERRUPTED',
+      label: 'Interrupted',
+      value: metrics.interrupted,
+      subtitle: 'Service or signal lost',
+      icon: AlertTriangle,
+      accent: 'border-amber-500/30 bg-[#17120c] hover:border-amber-500/50',
+      valueClass: 'text-amber-400',
+      iconClass: 'text-amber-400 bg-amber-500/10 border-amber-500/25'
+    }
+  ];
+
+  const secondaryMetrics = [
+    {
+      key: 'PERMISSION_REVOKED',
+      label: 'Permission Issues',
+      value: metrics.permissionIssues,
+      icon: ShieldAlert,
+      colorClass: 'text-amber-300',
+      clickable: true
+    },
+    {
+      key: 'DEVICE_OFFLINE',
+      label: 'Offline Devices',
+      value: metrics.offline,
+      icon: WifiOff,
+      colorClass: 'text-slate-300',
+      clickable: true
+    },
+    {
+      key: 'HEARTBEAT_STALE',
+      label: 'Stale Heartbeat',
+      value: metrics.staleHeartbeat,
+      icon: Clock,
+      colorClass: 'text-amber-300',
+      clickable: true
+    },
+    {
+      key: 'RESTORED',
+      label: 'Restored',
+      value: metrics.restored,
+      icon: CheckCircle2,
+      colorClass: 'text-cyan-300',
+      clickable: true
+    },
+    {
+      key: 'ALERTS',
+      label: 'Unresolved Alerts',
+      value: adminAlerts.length,
+      icon: Bell,
+      colorClass: adminAlerts.length > 0 ? 'text-rose-400' : 'text-slate-300',
+      clickable: false
+    }
+  ];
 
   return (
-    <div className="w-full flex-1 flex flex-col min-h-0 bg-[#05070c] text-slate-100 p-3 sm:p-5 lg:p-6 overflow-y-auto">
-      
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-              <ShieldAlert className="w-5 h-5 sm:w-6 sm:h-6" />
-            </div>
-            <div>
-              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white flex items-center gap-2">
-                Tracking Health & Compliance Monitor
-                <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                  Realtime Integrity
-                </span>
+    <div className="w-full flex-1 flex flex-col min-h-0 bg-[#050811] text-slate-100 px-3 pt-4 pb-24 sm:px-5 sm:pt-5 sm:pb-16 lg:px-6 overflow-y-auto overflow-x-hidden">
+      {/* 1. Command Center Header */}
+      <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 pb-4 mb-5 border-b border-slate-800/80">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <div className="p-2.5 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/25 shrink-0">
+            <Shield className="w-5 h-5 sm:w-6 sm:h-6" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+                Tracking Health Center
               </h1>
-              <p className="text-xs sm:text-[13px] text-slate-400">
-                Continuous GPS disablement detection, heartbeat auditing & shift compliance verification
-              </p>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold uppercase tracking-wider bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                LIVE MONITORING
+              </span>
+            </div>
+            <p className="text-xs sm:text-[13px] text-slate-400 mt-0.5">
+              Workforce location, device health &amp; compliance monitoring
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
+          {lastSyncAt && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0b1220] border border-slate-800 text-[11px] font-mono text-slate-400">
+              <Clock className="w-3.5 h-3.5 text-cyan-400" />
+              Updated {lastSyncAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            </span>
+          )}
+
+          {adminAlerts.length > 0 ? (
+            <a
+              href="#requires-attention"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/12 border border-rose-500/30 text-rose-300 text-xs font-semibold hover:bg-rose-500/20 transition-colors"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span>
+                {adminAlerts.length} Unresolved Alert{adminAlerts.length > 1 ? 's' : ''}
+              </span>
+            </a>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-semibold">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>Compliant</span>
+            </span>
+          )}
+        </div>
+      </header>
+
+      {/* 2. KPI Hierarchy: 4 Primary + 5 Secondary */}
+      <section aria-label="Primary tracking metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+        {primaryKpis.map((card) => {
+          const Icon = card.icon;
+          const isSelected = card.key !== 'ALL' && statusFilter === card.key;
+          return (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => (card.key === 'ALL' ? setStatusFilter('ALL') : toggleStatusFilter(card.key))}
+              className={`text-left p-3.5 sm:p-4 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between ${
+                card.accent
+              } ${isSelected ? 'ring-1 ring-cyan-400/70' : ''}`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-300 truncate">
+                  {card.label}
+                </span>
+                <span className={`p-1.5 rounded-lg border shrink-0 ${card.iconClass}`}>
+                  <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                </span>
+              </div>
+              <div className={`text-2xl sm:text-3xl font-bold font-mono tracking-tight ${card.valueClass}`}>
+                {card.value}
+              </div>
+              <div className="text-[11px] text-slate-400 mt-1 truncate">{card.subtitle}</div>
+            </button>
+          );
+        })}
+      </section>
+
+      <section aria-label="Secondary compliance metrics" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 mb-5">
+        {secondaryMetrics.map((item) => {
+          const Icon = item.icon;
+          const isSelected = item.clickable && statusFilter === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => {
+                if (item.clickable) {
+                  toggleStatusFilter(item.key);
+                } else {
+                  document.getElementById('requires-attention')?.scrollIntoView({ behavior: 'smooth' });
+                }
+              }}
+              className={`text-left px-3 py-2.5 rounded-xl bg-[#0b1220] border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                isSelected ? 'border-cyan-400/60 bg-[#0e192d]' : 'border-slate-800/85 hover:border-slate-700'
+              } ${item.key === 'ALERTS' ? 'col-span-2 sm:col-span-1' : ''}`}
+            >
+              <div className="min-w-0">
+                <div className="text-[11px] text-slate-400 truncate">{item.label}</div>
+                <div className={`text-base sm:text-lg font-bold font-mono mt-0.5 ${item.colorClass}`}>
+                  {item.value}
+                </div>
+              </div>
+              <Icon className={`w-4 h-4 shrink-0 opacity-80 ${item.colorClass}`} />
+            </button>
+          );
+        })}
+      </section>
+
+      {/* 3. Alert Command Center */}
+      <div id="requires-attention">
+        <AlertCommandCenter
+          items={attentionItems}
+          unresolvedCount={adminAlerts.length}
+          onInspectEmployee={openEmployeeDrawer}
+          onFilterByStatus={(st) => setStatusFilter(st)}
+        />
+      </div>
+
+      {/* 4. Search, Filters & Quick Status Chips */}
+      <section aria-label="Filters" className="rounded-xl bg-[#0b1220] border border-slate-800/90 p-3 sm:p-4 mb-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+          {/* Search Bar */}
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search employee, ID, department, role, or site..."
+              className="w-full h-10 bg-slate-950/90 border border-slate-800 rounded-xl pl-9 pr-20 text-xs sm:text-[13px] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60"
+            />
+            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">
+                {filteredSummaries.length}/{healthSummaries.length}
+              </span>
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
-        </div>
 
-        {/* Global Active Alerts Pill */}
-        {metrics.criticalAlerts > 0 && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-semibold animate-pulse">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>{metrics.criticalAlerts} Critical Alert{metrics.criticalAlerts > 1 ? 's' : ''} Require Attention</span>
+          {/* Mobile Filters Trigger */}
+          <div className="flex items-center gap-2 lg:hidden">
+            <button
+              type="button"
+              onClick={() => setShowMobileFilters(true)}
+              className="flex-1 h-10 px-3 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-200 flex items-center justify-center gap-2 hover:bg-slate-800 transition-colors"
+            >
+              <Filter className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Filters</span>
+              {activeFilterBadgeCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                  {activeFilterBadgeCount}
+                </span>
+              )}
+            </button>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="h-10 px-3 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset
+              </button>
+            )}
           </div>
-        )}
-      </div>
 
-      {/* 9 Executive Metric Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
-        
-        {/* Total On Shift */}
-        <div className="p-3 sm:p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-xs font-medium">On Shift</span>
-            <User className="w-4 h-4 text-cyan-400" />
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-white font-mono">{metrics.totalOnShift}</div>
-          <div className="text-[11px] text-slate-500 mt-1">Scheduled or clocked in</div>
-        </div>
-
-        {/* Actively Tracked */}
-        <div className="p-3 sm:p-4 rounded-xl bg-emerald-950/20 border border-emerald-900/40 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-emerald-400 mb-2">
-            <span className="text-xs font-medium">Actively Tracked</span>
-            <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-emerald-400 font-mono">{metrics.active}</div>
-          <div className="text-[11px] text-emerald-500/80 mt-1">GPS & heartbeat healthy</div>
-        </div>
-
-        {/* GPS Disabled */}
-        <div className="p-3 sm:p-4 rounded-xl bg-rose-950/30 border border-rose-900/50 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-rose-400 mb-2">
-            <span className="text-xs font-medium font-bold">GPS Disabled</span>
-            <AlertOctagon className="w-4 h-4 text-rose-400" />
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-rose-400 font-mono">{metrics.gpsDisabled}</div>
-          <div className="text-[11px] text-rose-400/80 mt-1">Location Services turned OFF</div>
-        </div>
-
-        {/* Permission Issues */}
-        <div className="p-3 sm:p-4 rounded-xl bg-amber-950/20 border border-amber-900/40 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-amber-400 mb-2">
-            <span className="text-xs font-medium">Permission Issues</span>
-            <AlertTriangle className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-amber-400 font-mono">{metrics.permissionIssues}</div>
-          <div className="text-[11px] text-amber-400/80 mt-1">Revoked or restricted</div>
-        </div>
-
-        {/* Tracking Interrupted */}
-        <div className="p-3 sm:p-4 rounded-xl bg-orange-950/20 border border-orange-900/40 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-orange-400 mb-2">
-            <span className="text-xs font-medium">Interrupted</span>
-            <XCircle className="w-4 h-4 text-orange-400" />
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-orange-400 font-mono">{metrics.interrupted}</div>
-          <div className="text-[11px] text-orange-400/80 mt-1">Service or fix lost</div>
-        </div>
-
-        {/* Offline Devices */}
-        <div className="p-3 sm:p-4 rounded-xl bg-slate-900/40 border border-slate-800/60 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-xs font-medium">Offline Devices</span>
-            <WifiOff className="w-4 h-4 text-slate-400" />
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-slate-300 font-mono">{metrics.offline}</div>
-          <div className="text-[11px] text-slate-500 mt-1">No network connectivity</div>
-        </div>
-
-        {/* Stale Heartbeat */}
-        <div className="p-3 sm:p-4 rounded-xl bg-yellow-950/20 border border-yellow-900/30 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-yellow-400 mb-2">
-            <span className="text-xs font-medium">Stale Heartbeat</span>
-            <Clock className="w-4 h-4 text-yellow-400" />
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-yellow-400 font-mono">{metrics.staleHeartbeat}</div>
-          <div className="text-[11px] text-yellow-500/80 mt-1">&gt; 3 mins without signal</div>
-        </div>
-
-        {/* Restored Today */}
-        <div className="p-3 sm:p-4 rounded-xl bg-cyan-950/20 border border-cyan-900/30 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-cyan-400 mb-2">
-            <span className="text-xs font-medium">Restored</span>
-            <CheckCircle2 className="w-4 h-4 text-cyan-400" />
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-cyan-400 font-mono">{metrics.restored}</div>
-          <div className="text-[11px] text-cyan-500/80 mt-1">Recovered after drop</div>
-        </div>
-
-        {/* Active Critical Alerts */}
-        <div className="p-3 sm:p-4 rounded-xl bg-rose-950/40 border border-rose-900/60 flex flex-col justify-between col-span-2 sm:col-span-1">
-          <div className="flex items-center justify-between text-rose-400 mb-2">
-            <span className="text-xs font-medium font-bold">Unresolved Alerts</span>
-            <Bell className="w-4 h-4 text-rose-400" />
-          </div>
-          <div className="text-xl sm:text-2xl font-bold text-rose-400 font-mono">{metrics.criticalAlerts}</div>
-          <div className="text-[11px] text-rose-400/80 mt-1">Awaiting admin review</div>
-        </div>
-
-      </div>
-
-      {/* Search & Filter Toolbar */}
-      <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800/80 mb-5 flex flex-col lg:flex-row items-center gap-3">
-        <div className="w-full lg:flex-1">
-          <SearchBar
-            value={searchQuery}
-            onChange={setSearchQuery}
-            placeholder="Search by employee name, ID, department, designation, or site..."
-            resultCount={filteredSummaries.length}
-          />
-        </div>
-
-        <div className="w-full lg:w-auto flex flex-wrap items-center gap-2.5">
-          {/* Status Filter */}
-          <div className="flex-1 sm:flex-none min-w-[140px]">
+          {/* Desktop Dropdowns */}
+          <div className="hidden lg:flex items-center gap-2 shrink-0">
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full h-11 bg-slate-900/80 border border-slate-800 rounded-xl px-3 text-xs text-slate-200 focus:outline-none focus:border-cyan-500/50"
+              aria-label="Filter by tracking status"
+              className="h-10 min-w-[155px] bg-slate-950/90 border border-slate-800 rounded-xl px-3 text-xs text-slate-200 focus:outline-none focus:border-cyan-500/60"
             >
               <option value="ALL">All Statuses</option>
-              <option value="ACTIVE">🟢 Active</option>
-              <option value="GPS_DISABLED">🔴 GPS Disabled</option>
-              <option value="PERMISSION_REVOKED">🟠 Permission Revoked</option>
-              <option value="TRACKING_INTERRUPTED">🟠 Interrupted</option>
-              <option value="HEARTBEAT_STALE">🟡 Stale Heartbeat</option>
-              <option value="DEVICE_OFFLINE">⚪ Device Offline</option>
+              <option value="ACTIVE">Healthy (Active)</option>
+              <option value="GPS_DISABLED">GPS Disabled</option>
+              <option value="PERMISSION_REVOKED">Permission Issues</option>
+              <option value="TRACKING_INTERRUPTED">Interrupted</option>
+              <option value="HEARTBEAT_STALE">Stale Heartbeat</option>
+              <option value="DEVICE_OFFLINE">Offline</option>
+              <option value="RESTORED">Restored</option>
             </select>
-          </div>
 
-          {/* Department Filter */}
-          {departments.length > 0 && (
-            <div className="flex-1 sm:flex-none min-w-[130px]">
+            {departments.length > 0 && (
               <select
                 value={deptFilter}
                 onChange={(e) => setDeptFilter(e.target.value)}
-                className="w-full h-11 bg-slate-900/80 border border-slate-800 rounded-xl px-3 text-xs text-slate-200 focus:outline-none focus:border-cyan-500/50"
+                aria-label="Filter by department"
+                className="h-10 min-w-[140px] max-w-[180px] bg-slate-950/90 border border-slate-800 rounded-xl px-3 text-xs text-slate-200 focus:outline-none focus:border-cyan-500/60"
               >
                 <option value="ALL">All Departments</option>
                 {departments.map((d) => (
                   <option key={d} value={d}>{d}</option>
                 ))}
               </select>
-            </div>
-          )}
+            )}
 
-          {/* Site Filter */}
-          {sites.length > 0 && (
-            <div className="flex-1 sm:flex-none min-w-[130px]">
+            {sites.length > 0 && (
               <select
                 value={siteFilter}
                 onChange={(e) => setSiteFilter(e.target.value)}
-                className="w-full h-11 bg-slate-900/80 border border-slate-800 rounded-xl px-3 text-xs text-slate-200 focus:outline-none focus:border-cyan-500/50"
+                aria-label="Filter by site"
+                className="h-10 min-w-[140px] max-w-[190px] bg-slate-950/90 border border-slate-800 rounded-xl px-3 text-xs text-slate-200 focus:outline-none focus:border-cyan-500/60"
               >
                 <option value="ALL">All Sites</option>
                 {sites.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
-            </div>
-          )}
+            )}
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
+                Clear
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Main Employee Tracking Health Table */}
-      <div className="flex-1 rounded-2xl bg-slate-900/50 border border-slate-800/80 overflow-hidden flex flex-col shadow-xl">
-        <div className="overflow-x-auto min-h-0 flex-1">
-          <table className="w-full text-left border-collapse min-w-[1000px]">
-            <thead>
-              <tr className="bg-slate-950/80 border-b border-slate-800/80 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                <th className="py-3.5 px-4">Employee</th>
-                <th className="py-3.5 px-3">Dept & Role</th>
-                <th className="py-3.5 px-3">Site / Shift</th>
-                <th className="py-3.5 px-3">Tracking Status</th>
-                <th className="py-3.5 px-3">GPS / Perm</th>
-                <th className="py-3.5 px-3">Last GPS Update</th>
-                <th className="py-3.5 px-3">Last Heartbeat</th>
-                <th className="py-3.5 px-3">Interruption</th>
-                <th className="py-3.5 px-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60 text-xs text-slate-300">
-              {!teamLoaded && loading ? (
-                <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
-                    <RefreshCw className="w-7 h-7 mx-auto mb-2 text-cyan-400 animate-spin" />
-                    <p className="font-semibold text-slate-300">Synchronizing workforce tracking telemetry...</p>
-                  </td>
-                </tr>
-              ) : filteredSummaries.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-500">
-                    <ShieldAlert className="w-10 h-10 mx-auto mb-2 text-slate-600 opacity-60" />
-                    <p className="font-semibold text-slate-400">No employee tracking records found</p>
-                    <p className="text-xs text-slate-600 mt-1">Try adjusting your search criteria or status filters</p>
-                  </td>
-                </tr>
-              ) : (
-                filteredSummaries.map((emp) => {
-                  return (
-                    <tr 
-                      key={emp.employeeId} 
-                      className={`hover:bg-slate-800/40 transition-colors ${
-                        emp.trackingStatus === 'GPS_DISABLED' ? 'bg-rose-950/10' : ''
-                      }`}
-                    >
-                      {/* Employee Info */}
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-cyan-400 text-xs shrink-0">
-                            {emp.name.slice(0, 2).toUpperCase()}
-                          </div>
-                          <div>
-                            <div className="font-semibold text-slate-100 flex items-center gap-1.5">
-                              {emp.name}
-                              {emp.activeAlertCount > 0 && (
-                                <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" title="Active Alert Pending" />
-                              )}
+        {/* Horizontal Quick Filter Chips */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          {quickFilterTabs.map((tab) => {
+            const active = statusFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  active
+                    ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                    : 'bg-slate-950/70 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span className={`font-mono text-[10px] px-1.5 py-0.2 rounded ${
+                  active ? 'bg-cyan-500/20 text-cyan-200' : 'bg-slate-900 text-slate-500'
+                }`}>
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 5. Workforce Monitoring List (Loading / Empty / Desktop Table / Mobile Cards) */}
+      {!teamLoaded && loading ? (
+        <div className="rounded-xl bg-[#0b1220] border border-slate-800/90 py-14 px-4 text-center">
+          <div className="w-7 h-7 mx-auto mb-3 rounded-full border-2 border-cyan-500/30 border-t-cyan-400 animate-spin" />
+          <p className="text-sm font-semibold text-slate-200">Synchronizing workforce tracking telemetry...</p>
+          <p className="text-xs text-slate-500 mt-1">Connecting to live Firestore attendance &amp; heartbeat streams</p>
+        </div>
+      ) : healthSummaries.length === 0 ? (
+        <div className="rounded-xl bg-[#0b1220] border border-slate-800/90 py-14 px-4 text-center">
+          <ShieldAlert className="w-9 h-9 mx-auto mb-2.5 text-slate-600" />
+          <p className="text-sm font-semibold text-slate-300">No active workforce directory records available</p>
+          <p className="text-xs text-slate-500 mt-1">Employees will appear here automatically once synced from the team directory.</p>
+        </div>
+      ) : filteredSummaries.length === 0 ? (
+        <div className="rounded-xl bg-[#0b1220] border border-slate-800/90 py-12 px-4 text-center space-y-3">
+          <Search className="w-8 h-8 mx-auto text-slate-600" />
+          <div>
+            <p className="text-sm font-semibold text-slate-200">No employees match current filters</p>
+            <p className="text-xs text-slate-500 mt-1">Adjust your search terms or clear status/site filters to inspect all employees.</p>
+          </div>
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs font-semibold text-cyan-300 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reset Filters
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* Desktop Employee Monitoring Table */}
+          <div className="hidden lg:block rounded-xl bg-[#0b1220] border border-slate-800/90 overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-[#0e1628] border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <th className="py-3 px-4">Employee</th>
+                    <th className="py-3 px-3">Dept &amp; Site</th>
+                    <th className="py-3 px-3">Tracking Status</th>
+                    <th className="py-3 px-3">GPS &amp; Permission</th>
+                    <th className="py-3 px-3">Last GPS</th>
+                    <th className="py-3 px-3">Last Heartbeat</th>
+                    <th className="py-3 px-3">Interruption</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70 text-xs text-slate-300">
+                  {filteredSummaries.map((emp) => {
+                    const statusMeta = getTrackingStatusPresentation(emp.trackingStatus);
+                    const gpsTs = formatTimestampShort(emp.lastGpsUpdate);
+                    const hbTs = formatTimestampShort(emp.lastHeartbeat);
+
+                    return (
+                      <tr
+                        key={emp.employeeId}
+                        className={`hover:bg-slate-800/35 transition-colors ${
+                          emp.trackingStatus === 'GPS_DISABLED' ? 'bg-rose-950/10' : ''
+                        }`}
+                      >
+                        {/* Employee */}
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-cyan-400 text-xs shrink-0">
+                              {emp.name.slice(0, 2).toUpperCase()}
                             </div>
-                            <div className="text-[11px] text-slate-500 font-mono">{emp.employeeId}</div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-100 flex items-center gap-1.5">
+                                <span className="truncate max-w-[180px]">{emp.name}</span>
+                                {emp.activeAlertCount > 0 && (
+                                  <span
+                                    className="w-2 h-2 rounded-full bg-rose-500 shrink-0"
+                                    title={`${emp.activeAlertCount} unresolved alert(s)`}
+                                  />
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono">{emp.employeeId}</div>
+                            </div>
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* Dept & Role */}
-                      <td className="py-3 px-3">
-                        <div className="text-slate-300 font-medium">{emp.department}</div>
-                        <div className="text-[11px] text-slate-500">{emp.designation}</div>
-                      </td>
+                        {/* Dept & Site */}
+                        <td className="py-3 px-3">
+                          <div className="text-slate-200 font-medium truncate max-w-[190px]">
+                            {emp.department} <span className="text-slate-500">•</span>{' '}
+                            <span className="text-slate-400 font-normal">{emp.designation}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5 truncate max-w-[190px]">
+                            <MapPin className="w-3 h-3 text-cyan-400 shrink-0" />
+                            <span className="truncate">{emp.assignedSite}</span>
+                            <span className="text-slate-600">•</span>
+                            <span className="text-slate-500 shrink-0">{emp.shiftName}</span>
+                          </div>
+                        </td>
 
-                      {/* Site / Shift */}
-                      <td className="py-3 px-3">
-                        <div className="text-slate-300 flex items-center gap-1">
-                          <MapPin className="w-3 h-3 text-cyan-400 shrink-0" />
-                          <span className="truncate max-w-[150px]">{emp.assignedSite}</span>
-                        </div>
-                        <div className="text-[11px] text-slate-500">{emp.shiftName}</div>
-                      </td>
-
-                      {/* Tracking Status */}
-                      <td className="py-3 px-3">
-                        {renderStatusBadge(emp.trackingStatus)}
-                      </td>
-
-                      {/* GPS & Permission status */}
-                      <td className="py-3 px-3">
-                        <div className="flex items-center gap-1.5">
-                          <span className={`text-[11px] font-mono font-semibold ${
-                            emp.gpsStatus === 'ENABLED' ? 'text-emerald-400' : 'text-rose-400 font-bold'
-                          }`}>
-                            GPS: {emp.gpsStatus}
+                        {/* Tracking Status */}
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${statusMeta.pillClass}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                            {statusMeta.label}
                           </span>
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          Perm: {emp.permissionStatus}
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* Last GPS Update */}
-                      <td className="py-3 px-3">
-                        {emp.lastGpsUpdate ? (
-                          <div>
-                            <div className="text-slate-300 font-mono text-[11px]">
-                              {new Date(emp.lastGpsUpdate).toLocaleTimeString()}
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              {new Date(emp.lastGpsUpdate).toLocaleDateString()}
-                            </div>
+                        {/* GPS & Permission */}
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border ${
+                              emp.gpsStatus === 'ENABLED'
+                                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                                : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                            }`}>
+                              GPS: {emp.gpsStatus}
+                            </span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                              emp.permissionStatus === 'GRANTED'
+                                ? 'bg-slate-900 text-cyan-300 border-slate-700'
+                                : emp.permissionStatus === 'REVOKED'
+                                ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                : 'bg-amber-500/12 text-amber-300 border-amber-500/25'
+                            }`}>
+                              {emp.permissionStatus}
+                            </span>
                           </div>
-                        ) : (
-                          <span className="text-slate-600 font-mono text-[11px]">No GPS fix</span>
-                        )}
-                      </td>
+                        </td>
 
-                      {/* Last Heartbeat */}
-                      <td className="py-3 px-3">
-                        {emp.lastHeartbeat ? (
-                          <div>
-                            <div className="text-slate-300 font-mono text-[11px]">
-                              {new Date(emp.lastHeartbeat).toLocaleTimeString()}
+                        {/* Last GPS Update */}
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {gpsTs ? (
+                            <div>
+                              <div className="text-slate-200 font-mono text-[11px]">{gpsTs.time}</div>
+                              <div className="text-[10px] text-slate-500">{gpsTs.date}</div>
                             </div>
-                            <div className="flex items-center gap-1 text-[10px] text-slate-500">
-                              {emp.batteryLevel !== undefined && (
-                                <span className="flex items-center gap-0.5">
-                                  <Battery className="w-2.5 h-2.5 text-cyan-400" />
-                                  {emp.batteryLevel}%
-                                </span>
-                              )}
-                              <span>•</span>
-                              <span>{emp.deviceStatus}</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-slate-600 font-mono text-[11px]">No heartbeat</span>
-                        )}
-                      </td>
-
-                      {/* Interruption Duration */}
-                      <td className="py-3 px-3">
-                        {emp.currentInterruptionDurationMs && emp.currentInterruptionDurationMs > 0 ? (
-                          <div className="text-rose-400 font-mono font-bold text-[11px]">
-                            {formatDuration(emp.currentInterruptionDurationMs)} (Ongoing)
-                          </div>
-                        ) : emp.totalShiftInterruptionDurationMs && emp.totalShiftInterruptionDurationMs > 0 ? (
-                          <div className="text-amber-400/90 font-mono text-[11px]">
-                            {formatDuration(emp.totalShiftInterruptionDurationMs)} total
-                          </div>
-                        ) : (
-                          <span className="text-slate-600 text-[11px]">None</span>
-                        )}
-                      </td>
-
-                      {/* Action Buttons */}
-                      <td className="py-3 px-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {emp.lastKnownLocation?.latitude && emp.lastKnownLocation?.longitude && (
-                            <a
-                              href={`https://www.google.com/maps/search/?api=1&query=${emp.lastKnownLocation.latitude},${emp.lastKnownLocation.longitude}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-400 hover:text-cyan-300 border border-slate-700 transition-colors"
-                              title="Inspect on Google Maps"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
+                          ) : (
+                            <span className="text-slate-600 font-mono text-[11px]">No GPS fix</span>
                           )}
+                        </td>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedEmpSummary(emp);
-                              setIsDetailModalOpen(true);
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-xs font-semibold flex items-center gap-1 transition-all"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            Details
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Employee Detail & Interruption Timeline Modal */}
-      <AnimatePresence>
-        {isDetailModalOpen && selectedEmpSummary && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
-            >
-              {/* Modal Header */}
-              <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center font-bold text-cyan-400">
-                    {selectedEmpSummary.name.slice(0, 2).toUpperCase()}
-                  </div>
-                  <div>
-                    <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
-                      {selectedEmpSummary.name}
-                      {renderStatusBadge(selectedEmpSummary.trackingStatus)}
-                    </h2>
-                    <p className="text-xs text-slate-400 font-mono">
-                      {selectedEmpSummary.employeeId} • {selectedEmpSummary.department} • {selectedEmpSummary.designation}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsDetailModalOpen(false)}
-                  className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Modal Body */}
-              <div className="p-4 sm:p-5 overflow-y-auto space-y-5 text-xs text-slate-300">
-                
-                {/* Diagnostics Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
-                    <span className="text-[11px] text-slate-500 block mb-1">GPS Status</span>
-                    <span className={`font-mono font-bold ${
-                      selectedEmpSummary.gpsStatus === 'ENABLED' ? 'text-emerald-400' : 'text-rose-400'
-                    }`}>
-                      {selectedEmpSummary.gpsStatus}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
-                    <span className="text-[11px] text-slate-500 block mb-1">Permission</span>
-                    <span className="font-mono text-cyan-400 font-bold">
-                      {selectedEmpSummary.permissionStatus}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
-                    <span className="text-[11px] text-slate-500 block mb-1">Device Connectivity</span>
-                    <span className={`font-mono font-bold ${
-                      selectedEmpSummary.deviceStatus === 'ONLINE' ? 'text-emerald-400' : 'text-slate-400'
-                    }`}>
-                      {selectedEmpSummary.deviceStatus}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
-                    <span className="text-[11px] text-slate-500 block mb-1">Battery Level</span>
-                    <span className="font-mono text-slate-200 font-bold">
-                      {selectedEmpSummary.batteryLevel !== undefined ? `${selectedEmpSummary.batteryLevel}%` : 'N/A'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Last Known Coordinates Card */}
-                {selectedEmpSummary.lastKnownLocation?.latitude != null && selectedEmpSummary.lastKnownLocation?.longitude != null && (
-                  <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between">
-                    <div>
-                      <span className="text-[11px] text-slate-500 block">Last Known GPS Location</span>
-                      <div className="font-mono text-cyan-400 text-xs font-semibold mt-0.5">
-                        {Number(selectedEmpSummary.lastKnownLocation.latitude).toFixed(6)}, {Number(selectedEmpSummary.lastKnownLocation.longitude).toFixed(6)}
-                      </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        {selectedEmpSummary.lastKnownLocation.address || 'GPS Coordinate Fix'}
-                      </div>
-                    </div>
-                    <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${selectedEmpSummary.lastKnownLocation.latitude},${selectedEmpSummary.lastKnownLocation.longitude}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 font-semibold flex items-center gap-1.5 transition-colors"
-                    >
-                      <MapPin className="w-3.5 h-3.5" />
-                      Open Map
-                    </a>
-                  </div>
-                )}
-
-                {/* Active Alerts for this Employee */}
-                {adminAlerts.filter(a => (a.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase() && a.status !== 'RESOLVED').length > 0 && (
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-bold text-rose-400 flex items-center gap-1.5 uppercase tracking-wider">
-                      <AlertTriangle className="w-4 h-4 text-rose-400" />
-                      Active Compliance Alerts
-                    </h3>
-                    <div className="space-y-2">
-                      {adminAlerts.filter(a => (a.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase() && a.status !== 'RESOLVED').map(al => (
-                        <div key={al.id} className="p-3 rounded-xl bg-rose-950/20 border border-rose-900/40 flex items-center justify-between">
-                          <div>
-                            <div className="font-bold text-rose-300 text-xs">{al.title}</div>
-                            <div className="text-[11px] text-slate-400 mt-0.5">{al.message}</div>
-                            <div className="text-[10px] text-slate-500 font-mono mt-1">
-                              Status: {al.status} • Recorded: {(parseTimestamp(al.createdAt) || new Date()).toLocaleTimeString()}
+                        {/* Last Heartbeat */}
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {hbTs ? (
+                            <div>
+                              <div className="text-slate-200 font-mono text-[11px]">{hbTs.time}</div>
+                              <div className="flex items-center gap-1 text-[10px] text-slate-500">
+                                {emp.batteryLevel !== undefined && (
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Battery className="w-2.5 h-2.5 text-cyan-400" />
+                                    {emp.batteryLevel}%
+                                  </span>
+                                )}
+                                <span>•</span>
+                                <span>{emp.deviceStatus}</span>
+                              </div>
                             </div>
-                          </div>
+                          ) : (
+                            <span className="text-slate-600 font-mono text-[11px]">No heartbeat</span>
+                          )}
+                        </td>
 
-                          <div className="flex items-center gap-2">
-                            {al.status === 'ACTIVE' && (
-                              <button
-                                type="button"
-                                onClick={() => handleAcknowledgeAlert(al.id)}
-                                className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 font-semibold transition-colors"
+                        {/* Interruption */}
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {emp.currentInterruptionDurationMs && emp.currentInterruptionDurationMs > 0 ? (
+                            <span className="text-rose-400 font-mono font-semibold text-[11px]">
+                              {formatDurationCompact(emp.currentInterruptionDurationMs)} (Active)
+                            </span>
+                          ) : emp.totalShiftInterruptionDurationMs && emp.totalShiftInterruptionDurationMs > 0 ? (
+                            <span className="text-amber-300 font-mono text-[11px]">
+                              {formatDurationCompact(emp.totalShiftInterruptionDurationMs)} total
+                            </span>
+                          ) : (
+                            <span className="text-slate-500 text-[11px]">None</span>
+                          )}
+                        </td>
+
+                        {/* Actions */}
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {emp.lastKnownLocation?.latitude != null && emp.lastKnownLocation?.longitude != null && (
+                              <a
+                                href={`https://www.google.com/maps/search/?api=1&query=${emp.lastKnownLocation.latitude},${emp.lastKnownLocation.longitude}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-cyan-400 hover:text-cyan-300 border border-slate-700/80 transition-colors"
+                                title="Open last known coordinates in Google Maps"
                               >
-                                Acknowledge
-                              </button>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
                             )}
                             <button
                               type="button"
-                              onClick={() => {
-                                setIsResolvingAlert(true);
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 font-semibold transition-colors"
+                              onClick={() => openEmployeeDrawer(emp)}
+                              className="px-2.5 py-1.5 rounded-lg bg-cyan-500/12 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
                             >
-                              Resolve
+                              <Eye className="w-3.5 h-3.5" />
+                              Details
                             </button>
                           </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Mobile & Tablet Employee Monitoring Cards */}
+          <div className="lg:hidden space-y-2.5">
+            {filteredSummaries.map((emp) => {
+              const statusMeta = getTrackingStatusPresentation(emp.trackingStatus);
+              const gpsTs = formatTimestampShort(emp.lastGpsUpdate);
+              const hbTs = formatTimestampShort(emp.lastHeartbeat);
+
+              return (
+                <article
+                  key={emp.employeeId}
+                  className={`rounded-xl bg-[#0b1220] border p-3.5 space-y-3 ${
+                    emp.trackingStatus === 'GPS_DISABLED' ? 'border-rose-500/35' : 'border-slate-800/90'
+                  }`}
+                >
+                  {/* Card Top Row */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-cyan-400 text-xs shrink-0">
+                        {emp.name.slice(0, 2).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-white truncate flex items-center gap-1.5">
+                          <span className="truncate">{emp.name}</span>
+                          {emp.activeAlertCount > 0 && (
+                            <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                          )}
                         </div>
-                      ))}
+                        <div className="text-[11px] font-mono text-slate-400 truncate">
+                          {emp.employeeId} • {emp.department}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                )}
 
-                {/* Resolve Form Dialog */}
-                {isResolvingAlert && (
-                  <div className="p-3.5 rounded-xl bg-slate-950 border border-cyan-500/30 space-y-2">
-                    <span className="text-xs font-semibold text-cyan-400 block">Add Resolution Note:</span>
-                    <input
-                      type="text"
-                      value={resolutionNotes}
-                      onChange={(e) => setResolutionNotes(e.target.value)}
-                      placeholder="e.g. Employee informed location services were enabled after break..."
-                      className="w-full h-10 bg-slate-900 border border-slate-700 rounded-xl px-3 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
-                    />
-                    <div className="flex justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setIsResolvingAlert(false)}
-                        className="px-3 py-1 text-slate-400 hover:text-white"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const al = adminAlerts.find(a => (a.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase() && a.status !== 'RESOLVED');
-                          if (al) handleResolveAlert(al.id);
-                        }}
-                        className="px-3 py-1 rounded-lg bg-cyan-500 text-slate-950 font-bold"
-                      >
-                        Submit Resolution
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Interruption Timeline */}
-                <div className="space-y-3">
-                  <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                    <span>Shift Interruption Timeline</span>
-                    <span className="text-slate-500 font-mono text-[11px] normal-case">
-                      {selectedEmpSummary.shiftInterruptionCount} Events Logged
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${statusMeta.pillClass}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                      {statusMeta.label}
                     </span>
-                  </h3>
+                  </div>
 
-                  {integrityEvents.filter(e => (e.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase()).length === 0 ? (
-                    <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-slate-500">
-                      <CheckCircle2 className="w-5 h-5 text-emerald-400 mx-auto mb-1 opacity-70" />
-                      No tracking interruptions recorded for this employee today.
+                  {/* Site / Shift */}
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 bg-slate-950/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
+                    <span className="flex items-center gap-1 min-w-0 truncate">
+                      <MapPin className="w-3 h-3 text-cyan-400 shrink-0" />
+                      <span className="truncate text-slate-300">{emp.assignedSite}</span>
+                    </span>
+                    <span className="text-slate-500 shrink-0">{emp.shiftName}</span>
+                  </div>
+
+                  {/* Diagnostics Mini Grid */}
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-lg bg-slate-950/60 border border-slate-800/70 px-2.5 py-1.5">
+                      <span className="text-[10px] text-slate-500 block">GPS / Permission</span>
+                      <span className={`font-mono font-semibold ${
+                        emp.gpsStatus === 'ENABLED' ? 'text-emerald-300' : 'text-rose-400'
+                      }`}>
+                        {emp.gpsStatus}
+                      </span>
+                      <span className="text-slate-500 mx-1">/</span>
+                      <span className="font-mono text-slate-300">{emp.permissionStatus}</span>
                     </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {integrityEvents
-                        .filter(e => (e.employeeId || '').toLowerCase() === selectedEmpSummary.employeeId.toLowerCase())
-                        .map((evt) => (
-                          <div
-                            key={evt.id}
-                            className={`p-3 rounded-xl border flex items-start justify-between ${
-                              evt.status === 'OPEN'
-                                ? 'bg-rose-950/20 border-rose-900/50'
-                                : 'bg-slate-950/60 border-slate-800'
-                            }`}
-                          >
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-2">
-                                <span className={`font-semibold ${
-                                  evt.eventType === 'GPS_DISABLED' ? 'text-rose-400' : 'text-amber-400'
-                                }`}>
-                                  {evt.eventType.replace(/_/g, ' ')}
-                                </span>
-                                <span className={`text-[10px] px-2 py-0.5 rounded font-mono ${
-                                  evt.status === 'OPEN'
-                                    ? 'bg-rose-500/20 text-rose-300 font-bold'
-                                    : 'bg-emerald-500/20 text-emerald-300'
-                                }`}>
-                                  {evt.status}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-slate-400">
-                                Started: {new Date(evt.startTime).toLocaleTimeString()}
-                                {evt.recoveryTime && ` • Recovered: ${new Date(evt.recoveryTime).toLocaleTimeString()}`}
-                              </div>
-                              {evt.durationMs !== undefined && evt.durationMs > 0 && (
-                                <div className="text-[11px] font-mono text-cyan-400">
-                                  Duration: {formatDuration(evt.durationMs)}
-                                </div>
-                              )}
-                            </div>
-                            {evt.lastValidGpsLocation && (
-                              <a
-                                href={`https://www.google.com/maps/search/?api=1&query=${evt.lastValidGpsLocation.latitude},${evt.lastValidGpsLocation.longitude}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-cyan-400 hover:text-cyan-300 text-[11px] font-semibold flex items-center gap-1 hover:underline"
-                              >
-                                GPS Pin <ExternalLink className="w-3 h-3" />
-                              </a>
-                            )}
-                          </div>
-                        ))}
+
+                    <div className="rounded-lg bg-slate-950/60 border border-slate-800/70 px-2.5 py-1.5">
+                      <span className="text-[10px] text-slate-500 block">Last GPS / Heartbeat</span>
+                      <span className="font-mono text-slate-200">
+                        {gpsTs ? gpsTs.time : '--'} / {hbTs ? hbTs.time : '--'}
+                      </span>
+                      {emp.batteryLevel !== undefined && (
+                        <span className="text-cyan-400 font-mono ml-1.5">
+                          ({emp.batteryLevel}%)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Interruption Banner if present */}
+                  {((emp.currentInterruptionDurationMs && emp.currentInterruptionDurationMs > 0) ||
+                    (emp.totalShiftInterruptionDurationMs && emp.totalShiftInterruptionDurationMs > 0)) && (
+                    <div className="text-[11px] font-mono px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300">
+                      {emp.currentInterruptionDurationMs && emp.currentInterruptionDurationMs > 0
+                        ? `Ongoing Interruption: ${formatDurationCompact(emp.currentInterruptionDurationMs)}`
+                        : `Shift Interruptions: ${formatDurationCompact(emp.totalShiftInterruptionDurationMs)}`}
                     </div>
                   )}
-                </div>
 
-              </div>
-
-              {/* Modal Footer */}
-              <div className="p-4 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between">
-                <span className="text-[11px] text-slate-500">
-                  APEC Compliance Monitoring Engine v1.0.20
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setIsDetailModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
-                >
-                  Close
-                </button>
-              </div>
-
-            </motion.div>
+                  {/* Actions Row */}
+                  <div className="flex items-center justify-end gap-2 pt-0.5">
+                    {emp.lastKnownLocation?.latitude != null && emp.lastKnownLocation?.longitude != null && (
+                      <a
+                        href={`https://www.google.com/maps/search/?api=1&query=${emp.lastKnownLocation.latitude},${emp.lastKnownLocation.longitude}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700/80 text-[11px] font-semibold text-cyan-300 inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Map
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEmployeeDrawer(emp)}
+                      className="px-3 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/35 text-[11px] font-semibold text-cyan-300 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      View Details
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
-        )}
-      </AnimatePresence>
+        </>
+      )}
 
+      {/* Mobile Filters Bottom Sheet */}
+      <MobileFiltersSheet
+        isOpen={showMobileFilters}
+        onClose={() => setShowMobileFilters(false)}
+        statusFilter={statusFilter}
+        setStatusFilter={setStatusFilter}
+        deptFilter={deptFilter}
+        setDeptFilter={setDeptFilter}
+        siteFilter={siteFilter}
+        setSiteFilter={setSiteFilter}
+        departments={departments}
+        sites={sites}
+        onClearAll={clearAllFilters}
+      />
+
+      {/* Employee Compliance & Timeline Drawer */}
+      <EmployeeDetailsDrawer
+        employee={activeDrawerEmployee}
+        isOpen={isDetailModalOpen}
+        onClose={() => setIsDetailModalOpen(false)}
+        adminAlerts={adminAlerts}
+        integrityEvents={integrityEvents}
+        isResolvingAlert={isResolvingAlert}
+        setIsResolvingAlert={setIsResolvingAlert}
+        resolutionNotes={resolutionNotes}
+        setResolutionNotes={setResolutionNotes}
+        onAcknowledgeAlert={handleAcknowledgeAlert}
+        onResolveAlert={handleResolveAlert}
+      />
     </div>
   );
 }

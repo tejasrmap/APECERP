@@ -91,8 +91,9 @@ export default function TrackingStatusBanner({ isPunchedIn, employeeId }: Tracki
     );
   }
 
-  // 2. Permission Revoked Warning
-  if (permissionStatus === 'REVOKED' || permissionStatus === 'RESTRICTED') {
+  // 2. Permission Revoked or Missing "Allow all the time" Background Permission
+  if (permissionStatus === 'REVOKED' || permissionStatus === 'RESTRICTED' || permissionStatus === 'FINE' || permissionStatus === 'COARSE') {
+    const isWhileUsingOnly = permissionStatus === 'FINE' || permissionStatus === 'COARSE';
     return (
       <div className="w-full mb-4 p-3.5 sm:p-4 rounded-2xl bg-amber-950/40 border border-amber-500/40 shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
@@ -101,10 +102,12 @@ export default function TrackingStatusBanner({ isPunchedIn, employeeId }: Tracki
           </div>
           <div>
             <h4 className="text-xs sm:text-sm font-bold text-amber-200">
-              Location Permission Required
+              {isWhileUsingOnly ? 'Enable Background Location ("Allow all the time")' : 'Location Permission Required'}
             </h4>
             <p className="text-[11px] sm:text-xs text-amber-300/80 mt-0.5 leading-relaxed">
-              Location permission is required for on-duty tracking. Please set permissions to &quot;Allow all the time&quot;.
+              {isWhileUsingOnly
+                ? 'Android may pause GPS when your screen locks or app is minimized. Open App Permissions -> Location and select "Allow all the time".'
+                : 'Location permission is required for on-duty tracking. Please set permissions to "Allow all the time".'}
             </p>
           </div>
         </div>
@@ -112,10 +115,10 @@ export default function TrackingStatusBanner({ isPunchedIn, employeeId }: Tracki
         <button
           type="button"
           onClick={openAppPermissionSettings}
-          className="w-full sm:w-auto px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-md shrink-0"
+          className="w-full sm:w-auto px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-md shrink-0 cursor-pointer"
         >
           <Settings className="w-3.5 h-3.5" />
-          Fix Permissions
+          {isWhileUsingOnly ? 'Allow All The Time' : 'Fix Permissions'}
         </button>
       </div>
     );

@@ -97,9 +97,46 @@ public class LocationService extends Service {
         @Override
         public void run() {
             sendHeartbeatToFirestore();
+            ensureActiveLocationFix();
             heartbeatHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS);
         }
     };
+
+    /**
+     * Active background location watchdog: if OS/Doze paused periodic LocationCallbacks
+     * for > 70 seconds, actively poll FusedLocation / LocationManager inside the heartbeat tick.
+     */
+    private void ensureActiveLocationFix() {
+        try {
+            SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+            if (prefs.getString("employeeId", null) == null) return;
+            long lastUpdate = prefs.getLong("last_bg_update_time", 0);
+            if (System.currentTimeMillis() - lastUpdate < 70_000L) {
+                return;
+            }
+
+            boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            boolean hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            if (!hasFine && !hasCoarse) return;
+
+            if (fusedLocationClient != null) {
+                fusedLocationClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+                    .addOnSuccessListener(new OnSuccessListener<Location>() {
+                        @Override
+                        public void onSuccess(Location location) {
+                            if (location != null) {
+                                Log.d(TAG, "Watchdog currentLocation fix: " + location.getLatitude() + ", " + location.getLongitude());
+                                sendLocationToFirestore(location, false);
+                            }
+                        }
+                    });
+            }
+        } catch (SecurityException se) {
+            Log.w(TAG, "Watchdog location permission missing", se);
+        } catch (Exception e) {
+            Log.w(TAG, "Watchdog currentLocation skipped", e);
+        }
+    }
 
     @Override
     public void onCreate() {
@@ -186,7 +223,7 @@ public class LocationService extends Service {
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("APEC Shift Tracking Active")
                 .setContentText("Recording location for on-duty field operations.")
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_location)
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -406,7 +443,8 @@ public class LocationService extends Service {
             LocationRequest locationRequest = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 60_000L)
                     .setMinUpdateIntervalMillis(30_000L)
                     .setMinUpdateDistanceMeters(0)
-                    .setMaxUpdateDelayMillis(90_000L)
+                    .setMaxUpdateDelayMillis(75_000L)
+                    .setWaitForAccurateLocation(false)
                     .build();
 
             fusedLocationClient.requestLocationUpdates(locationRequest, locationCallback, bgLooper);
@@ -551,7 +589,7 @@ public class LocationService extends Service {
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("APEC Shift Tracking Active")
                 .setContentText(text)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_location)
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -681,6 +719,26 @@ public class LocationService extends Service {
                     }
 
                     int respCode = conn.getResponseCode();
+                    if (respCode == 401 || respCode == 403) {
+                        Log.w(TAG, "Telemetry token rejected (" + respCode + "); invalidating cache and retrying once.");
+                        invalidateCachedIdToken();
+                        String freshToken = getOrRefreshIdToken(apiKey, refreshToken);
+                        if (freshToken != null) {
+                            conn.disconnect();
+                            conn = (HttpURLConnection) url.openConnection();
+                            conn.setRequestMethod("POST");
+                            conn.setRequestProperty("Content-Type", "application/json");
+                            conn.setRequestProperty("Authorization", "Bearer " + freshToken);
+                            conn.setDoOutput(true);
+                            conn.setConnectTimeout(10000);
+                            conn.setReadTimeout(10000);
+                            try (OutputStream osRetry = conn.getOutputStream()) {
+                                osRetry.write(postData);
+                            }
+                            respCode = conn.getResponseCode();
+                        }
+                    }
+
                     if (respCode == 200 || respCode == 201) {
                         Log.d(TAG, "Telemetry write OK: lat=" + latitude + ", lng=" + longitude);
                         SimpleDateFormat timeFormat = new SimpleDateFormat("hh:mm:ss a", Locale.getDefault());
@@ -1201,6 +1259,26 @@ public class LocationService extends Service {
                     }
 
                     int respCode = conn.getResponseCode();
+                    if (respCode == 401 || respCode == 403) {
+                        Log.w(TAG, "Telemetry token rejected (" + respCode + "); invalidating cache and retrying once.");
+                        invalidateCachedIdToken();
+                        String freshToken = getOrRefreshIdToken(apiKey, refreshToken);
+                        if (freshToken != null) {
+                            conn.disconnect();
+                            conn = (HttpURLConnection) url.openConnection();
+                            conn.setRequestMethod("POST");
+                            conn.setRequestProperty("Content-Type", "application/json");
+                            conn.setRequestProperty("Authorization", "Bearer " + freshToken);
+                            conn.setDoOutput(true);
+                            conn.setConnectTimeout(10000);
+                            conn.setReadTimeout(10000);
+                            try (OutputStream osRetry = conn.getOutputStream()) {
+                                osRetry.write(postData);
+                            }
+                            respCode = conn.getResponseCode();
+                        }
+                    }
+
                     if (respCode == 200 || respCode == 201) {
                         sentCount++;
                     } else {
@@ -1223,6 +1301,15 @@ public class LocationService extends Service {
         } catch (Exception e) {
             Log.e(TAG, "Error sending offline queue", e);
         }
+    }
+
+    private synchronized void invalidateCachedIdToken() {
+        cachedIdToken = null;
+        cachedIdTokenExpiry = 0;
+        try {
+            SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+            prefs.edit().remove("idToken").remove("idTokenExpiry").apply();
+        } catch (Exception ignored) {}
     }
 
     private synchronized String getOrRefreshIdToken(String apiKey, String refreshToken) {

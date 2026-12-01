@@ -13,14 +13,47 @@ import android.provider.Settings;
 import android.util.Log;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
-@CapacitorPlugin(name = "NativeTracking")
+@CapacitorPlugin(
+    name = "NativeTracking",
+    permissions = {
+        @Permission(
+            strings = {
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            },
+            alias = "location"
+        )
+    }
+)
 public class NativeTrackingPlugin extends Plugin {
     private static final String TAG = "APEC_NativeTracking";
+
+    @PluginMethod
+    public void requestLocationPermission(PluginCall call) {
+        if (getPermissionState("location") == PermissionState.GRANTED) {
+            JSObject res = new JSObject();
+            res.put("granted", true);
+            call.resolve(res);
+            return;
+        }
+        requestPermissionForAlias("location", call, "locationPermsCallback");
+    }
+
+    @PermissionCallback
+    private void locationPermsCallback(PluginCall call) {
+        boolean granted = getPermissionState("location") == PermissionState.GRANTED;
+        JSObject res = new JSObject();
+        res.put("granted", granted);
+        call.resolve(res);
+    }
 
     @PluginMethod
     public void startTracking(PluginCall call) {
@@ -38,9 +71,6 @@ public class NativeTrackingPlugin extends Plugin {
                 return;
             }
 
-            // CRITICAL: Verify location permissions BEFORE calling startForegroundService()
-            // On Android 12+/14+ (targetSdk 36), calling startForegroundService without location
-            // permission causes SecurityException / ForegroundServiceDidNotStartInTimeException crash!
             Context ctx = getContext();
             boolean hasFine = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
             boolean hasCoarse = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
@@ -51,17 +81,42 @@ public class NativeTrackingPlugin extends Plugin {
             }
 
             SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
-            prefs.edit()
+            SharedPreferences.Editor editor = prefs.edit()
                 .putString("employeeId", employeeId)
                 .putString("userName", userName != null ? userName : "")
                 .putString("userEmail", userEmail != null ? userEmail : "")
                 .putString("apiKey", apiKey != null ? apiKey : "")
-                .putString("idToken", idToken != null ? idToken : "")
-                .putLong("idTokenExpiry", System.currentTimeMillis() + (50 * 60 * 1000L))
-                .putString("refreshToken", refreshToken != null ? refreshToken : "")
                 .putString("projectId", projectId)
-                .putLong("last_bg_update_time", 0)
-                .commit(); // commit() synchronously so LocationService.onStartCommand always reads employeeId immediately!
+                .putLong("last_bg_update_time", 0);
+
+            if (idToken != null && !idToken.trim().isEmpty()) {
+                editor.putString("idToken", idToken)
+                      .putLong("idTokenExpiry", System.currentTimeMillis() + (50 * 60 * 1000L));
+            }
+            if (refreshToken != null && !refreshToken.trim().isEmpty()) {
+                editor.putString("refreshToken", refreshToken);
+            }
+            editor.commit(); // commit synchronously so LocationService reads active session immediately
+
+            // Avoid Android 12+ ForegroundServiceStartNotAllowedException if called while backgrounded without bg permission
+            boolean hasBgLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            boolean isActivityForeground = getActivity() != null && !getActivity().isFinishing();
+
+            if (LocationService.isRunning()) {
+                // Already running cleanly; startService refreshes notification/timers without background FGS violation
+                Intent serviceIntent = new Intent(ctx, LocationService.class);
+                ctx.startService(serviceIntent);
+                Log.d(TAG, "Native LocationService refreshed for: " + employeeId);
+                call.resolve();
+                return;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBgLocation && !isActivityForeground) {
+                Log.w(TAG, "Activity not foreground and missing background permission; deferring FGS start.");
+                call.reject("App must be in foreground or have background location permission.");
+                return;
+            }
 
             Intent serviceIntent = new Intent(ctx, LocationService.class);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -80,7 +135,7 @@ public class NativeTrackingPlugin extends Plugin {
     @PluginMethod
     public void stopTracking(PluginCall call) {
         SharedPreferences prefs = getContext().getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
-        prefs.edit().clear().apply();
+        prefs.edit().clear().commit();
 
         try {
             Intent serviceIntent = new Intent(getContext(), LocationService.class);
@@ -98,7 +153,7 @@ public class NativeTrackingPlugin extends Plugin {
         try {
             Context ctx = getContext();
             LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
-            
+
             boolean gpsEnabled = false;
             boolean networkLocationEnabled = false;
             if (lm != null) {
@@ -110,7 +165,6 @@ public class NativeTrackingPlugin extends Plugin {
                 networkLocationEnabled = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
             }
 
-            // Permissions
             boolean fineLocation = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
             boolean coarseLocation = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
             boolean bgLocation = true;
@@ -127,14 +181,12 @@ public class NativeTrackingPlugin extends Plugin {
                 permStatus = "COARSE";
             }
 
-            // SharedPreferences check
             SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
             String empId = prefs.getString("employeeId", null);
-            boolean isTrackingActive = empId != null;
+            boolean isTrackingActive = empId != null && LocationService.isRunning();
             long lastLocationTime = prefs.getLong("last_bg_update_time", 0);
             long lastHeartbeatTime = prefs.getLong("last_heartbeat_time", 0);
 
-            // Battery
             int batteryLevel = -1;
             BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
             if (bm != null) {
@@ -146,6 +198,8 @@ public class NativeTrackingPlugin extends Plugin {
             ret.put("networkLocationEnabled", networkLocationEnabled);
             ret.put("permissionStatus", permStatus);
             ret.put("isTrackingActive", isTrackingActive);
+            ret.put("serviceRunning", LocationService.isRunning());
+            ret.put("hasSessionConfig", empId != null);
             ret.put("batteryLevel", batteryLevel);
             ret.put("lastLocationTime", lastLocationTime);
             ret.put("lastHeartbeatTime", lastHeartbeatTime);

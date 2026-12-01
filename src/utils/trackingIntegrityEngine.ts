@@ -113,10 +113,13 @@ export function classifyTrackingStatus(inputs: TrackingStateInputs): TrackingInt
 interface NativeTrackingPluginInterface {
   startTracking(options: any): Promise<void>;
   stopTracking(): Promise<void>;
+  requestLocationPermission?(): Promise<{ granted: boolean }>;
   getTrackingIntegrityStatus?(): Promise<{
     gpsEnabled: boolean;
     permissionStatus: string;
     isTrackingActive: boolean;
+    serviceRunning?: boolean;
+    hasSessionConfig?: boolean;
     batteryLevel?: number;
     lastLocationTime?: number;
     lastHeartbeatTime?: number;
