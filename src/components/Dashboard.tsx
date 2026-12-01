@@ -316,11 +316,11 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="h-[100dvh] w-full flex font-sans text-slate-200 overflow-hidden relative selection:bg-cyan-500/15 selection:text-cyan-400">
+    <div className="apec-app-shell h-[100dvh] w-full flex font-sans text-slate-200 overflow-hidden relative selection:bg-cyan-500/15 selection:text-cyan-400 print:block print:h-auto print:min-h-0 print:overflow-visible print:static print:bg-white print:text-slate-900">
       
       {/* Background Ambience - Single Lightweight Layer (Zero Multi-Layer GPU Bloat) */}
       <div
-        className="absolute inset-0 z-0 pointer-events-none"
+        className="apec-bg-ambience print:hidden absolute inset-0 z-0 pointer-events-none"
         style={{
           contain: 'strict',
           backgroundImage:
@@ -345,7 +345,7 @@ export default function Dashboard() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed lg:relative z-50 w-64 h-full glass-sidebar flex flex-col transition-transform duration-300 ease-out shadow-2xl lg:shadow-none lg:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
+        className={`print:hidden fixed lg:relative z-50 w-64 h-full glass-sidebar flex flex-col transition-transform duration-300 ease-out shadow-2xl lg:shadow-none lg:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
         style={{
           paddingTop: 'env(safe-area-inset-top, 0px)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
@@ -446,10 +446,10 @@ export default function Dashboard() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col min-w-0 z-10 relative overflow-hidden h-full">
+      <main className="flex-1 flex flex-col min-w-0 z-10 relative overflow-hidden h-full print:block print:h-auto print:min-h-0 print:overflow-visible print:static print:bg-white print:text-slate-900">
         {/* Header */}
         <header 
-          className="border-b border-slate-800 bg-[#0a101d]/95 flex items-center justify-between px-3 sm:px-4 lg:px-8 shrink-0 relative z-20 min-h-[3.5rem] sm:min-h-[4rem]"
+          className="print:hidden border-b border-slate-800 bg-[#0a101d]/95 flex items-center justify-between px-3 sm:px-4 lg:px-8 shrink-0 relative z-20 min-h-[3.5rem] sm:min-h-[4rem]"
           style={{
             paddingTop: 'env(safe-area-inset-top, 0px)',
           }}
@@ -550,17 +550,17 @@ export default function Dashboard() {
 
         {/* Dashboard Content Switcher */}
         <div 
-          className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 relative"
+          className="apec-scroll-container flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 relative print:block print:h-auto print:min-h-0 print:overflow-visible print:static print:p-0"
           style={{
             paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))',
             paddingLeft: 'max(0.75rem, env(safe-area-inset-left, 0px))',
             paddingRight: 'max(0.75rem, env(safe-area-inset-right, 0px))'
           }}
         >
-          <div className="max-w-7xl mx-auto h-full flex flex-col">
+          <div className="apec-content-wrap max-w-7xl mx-auto h-full flex flex-col print:block print:h-auto print:min-h-0 print:max-w-none print:m-0 print:p-0">
             {/* Database Connection Warning Banner */}
             {firestoreError && activeTab !== 'My Profile' && (
-              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs flex items-start gap-3 shrink-0 mb-6">
+              <div className="print:hidden p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs flex items-start gap-3 shrink-0 mb-6">
                 <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-500" />
                 <div>
                   <h4 className="font-bold text-sm text-white">Firestore Connection Warning</h4>
@@ -590,7 +590,7 @@ export default function Dashboard() {
               navigate('/dashboard/workforce');
               setActiveToast(null);
             }}
-            className="fixed z-40 bottom-4 left-3 right-3 sm:bottom-6 sm:right-6 sm:left-auto sm:max-w-sm bg-[#0e1422] border border-cyan-500/30 p-3.5 sm:p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group pointer-events-auto"
+            className="print:hidden fixed z-40 bottom-4 left-3 right-3 sm:bottom-6 sm:right-6 sm:left-auto sm:max-w-sm bg-[#0e1422] border border-cyan-500/30 p-3.5 sm:p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group pointer-events-auto"
           >
             <div className="w-10 h-10 rounded-full bg-cyan-950/40 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shrink-0">
               <MessageSquare className="w-5 h-5" />

@@ -108,6 +108,7 @@ export interface DepartmentBreakdownRow {
   completed: number;
   active: number;
   missingPunchOuts: number;
+  exceptions: number;
 }
 
 export interface SiteBreakdownRow {
@@ -116,6 +117,22 @@ export interface SiteBreakdownRow {
   uniqueEmployees: number;
   active: number;
   completed: number;
+}
+
+export interface DurationAnalysis {
+  validCompletedCount: number;
+  excludedCount: number;
+  totalRecordedMs: number;
+  totalRecordedDisplay: string;
+  averageCompletedMs: number | null;
+  averageCompletedDisplay: string;
+  longestSessionMs: number | null;
+  longestSessionDisplay: string;
+  longestSessionEmployee: string | null;
+  shortestValidSessionMs: number | null;
+  shortestValidSessionDisplay: string;
+  shortestValidSessionEmployee: string | null;
+  calculationRule: string;
 }
 
 export interface AttendanceReportSummary {
@@ -139,10 +156,12 @@ export interface AttendanceReportResult {
   endDateStr: string;
   sessions: AttendanceReportSession[];
   summary: AttendanceReportSummary;
+  durationAnalysis: DurationAnalysis;
   departmentBreakdown: DepartmentBreakdownRow[];
   siteBreakdown: SiteBreakdownRow[];
   auditItems: AuditReviewItem[];
   narrative: string;
+  keyObservations: string[];
 }
 
 const RAW_COORD_REGEX = /^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/;
@@ -717,12 +736,24 @@ export function buildAttendanceReport({
 
   const deptMap = new Map<
     string,
-    { empSet: Set<string>; sessions: number; completed: number; active: number; missingPunchOuts: number }
+    {
+      empSet: Set<string>;
+      sessions: number;
+      completed: number;
+      active: number;
+      missingPunchOuts: number;
+      exceptions: number;
+    }
   >();
   const siteMap = new Map<
     string,
     { empSet: Set<string>; sessions: number; active: number; completed: number }
   >();
+
+  let longestSessionMs: number | null = null;
+  let longestSessionEmployee: string | null = null;
+  let shortestValidSessionMs: number | null = null;
+  let shortestValidSessionEmployee: string | null = null;
 
   sessions.forEach((s) => {
     uniqueEmpSet.add(s.canonicalEmployeeKey);
@@ -731,6 +762,14 @@ export function buildAttendanceReport({
       if (s.durationMs !== null && s.durationMs >= 0) {
         totalCompletedDurationMs += s.durationMs;
         validCompletedForAvg++;
+        if (longestSessionMs === null || s.durationMs > longestSessionMs) {
+          longestSessionMs = s.durationMs;
+          longestSessionEmployee = s.employeeName;
+        }
+        if (shortestValidSessionMs === null || s.durationMs < shortestValidSessionMs) {
+          shortestValidSessionMs = s.durationMs;
+          shortestValidSessionEmployee = s.employeeName;
+        }
       }
     } else if (s.status === 'ACTIVE') {
       activeSessions++;
@@ -740,7 +779,8 @@ export function buildAttendanceReport({
       missingCheckIns++;
     }
 
-    if (s.auditFlags.length > 0) {
+    const hasException = s.auditFlags.length > 0;
+    if (hasException) {
       attendanceExceptions++;
     }
 
@@ -751,6 +791,7 @@ export function buildAttendanceReport({
         completed: 0,
         active: 0,
         missingPunchOuts: 0,
+        exceptions: 0,
       });
     }
     const dEntry = deptMap.get(s.department)!;
@@ -759,6 +800,7 @@ export function buildAttendanceReport({
     if (s.status === 'COMPLETED') dEntry.completed++;
     if (s.status === 'ACTIVE') dEntry.active++;
     if (s.status === 'MISSING_PUNCH_OUT') dEntry.missingPunchOuts++;
+    if (hasException) dEntry.exceptions++;
 
     if (!siteMap.has(s.siteName)) {
       siteMap.set(s.siteName, {
@@ -783,6 +825,7 @@ export function buildAttendanceReport({
       completed: d.completed,
       active: d.active,
       missingPunchOuts: d.missingPunchOuts,
+      exceptions: d.exceptions,
     }))
     .sort((a, b) => b.sessions - a.sessions);
 
@@ -801,6 +844,30 @@ export function buildAttendanceReport({
       ? Math.round(totalCompletedDurationMs / validCompletedForAvg)
       : null;
 
+  const excludedDurationCount = sessions.length - validCompletedForAvg;
+  const durationAnalysis: DurationAnalysis = {
+    validCompletedCount: validCompletedForAvg,
+    excludedCount: excludedDurationCount,
+    totalRecordedMs: totalCompletedDurationMs,
+    totalRecordedDisplay:
+      validCompletedForAvg > 0 ? formatReportDuration(totalCompletedDurationMs) : '-',
+    averageCompletedMs: averageCompletedDurationMs,
+    averageCompletedDisplay:
+      averageCompletedDurationMs !== null ? formatReportDuration(averageCompletedDurationMs) : '-',
+    longestSessionMs,
+    longestSessionDisplay:
+      longestSessionMs !== null ? formatReportDuration(longestSessionMs) : '-',
+    longestSessionEmployee,
+    shortestValidSessionMs,
+    shortestValidSessionDisplay:
+      shortestValidSessionMs !== null ? formatReportDuration(shortestValidSessionMs) : '-',
+    shortestValidSessionEmployee,
+    calculationRule:
+      validCompletedForAvg > 0
+        ? `Calculated strictly from ${validCompletedForAvg} verified completed session(s) with non-negative duration. ${excludedDurationCount} active, missing punch-out, or incomplete record(s) excluded.`
+        : 'No verified completed sessions with valid duration exist in this dataset. Active and incomplete records are excluded.',
+  };
+
   const summary: AttendanceReportSummary = {
     totalRecords: sessions.length,
     rawLogCount: filteredLogs.length,
@@ -816,6 +883,8 @@ export function buildAttendanceReport({
   };
 
   let narrative: string;
+  const keyObservations: string[] = [];
+
   if (summary.totalRecords === 0) {
     narrative = `No attendance records matched the selected reporting period (${startDateStr} to ${endDateStr}) and active filters.`;
   } else {
@@ -828,6 +897,41 @@ export function buildAttendanceReport({
         ? `, and ${summary.missingPunchOuts} session${summary.missingPunchOuts === 1 ? ' has' : 's have'} a missing punch-out`
         : '';
     narrative = `The report contains ${summary.totalRecords} attendance record${summary.totalRecords === 1 ? '' : 's'} across ${summary.uniqueEmployees} unique employee${summary.uniqueEmployees === 1 ? '' : 's'}. ${summary.completedSessions} session${summary.completedSessions === 1 ? ' has' : 's have'} been completed, while ${summary.activeSessions} session${summary.activeSessions === 1 ? ' remains' : 's remain'} active${missingPart}. ${exceptionSentence}`;
+
+    if (siteBreakdown.length > 0) {
+      const topSite = siteBreakdown[0];
+      const topPct = Math.round((topSite.sessions / summary.totalRecords) * 100);
+      keyObservations.push(
+        `Highest site activity occurred at ${topSite.site} with ${topSite.sessions} attendance record(s) (${topPct}% of total) across ${topSite.uniqueEmployees} employee(s).`
+      );
+    }
+    if (departmentBreakdown.length > 1) {
+      const topDept = departmentBreakdown[0];
+      keyObservations.push(
+        `${topDept.department} recorded the largest departmental share with ${topDept.sessions} session(s) across ${topDept.uniqueEmployees} employee(s).`
+      );
+    }
+    if (summary.activeSessions > 0) {
+      keyObservations.push(
+        `${summary.activeSessions} session(s) remain active with punch-out pending as of report generation.`
+      );
+    }
+    if (summary.missingPunchOuts > 0) {
+      keyObservations.push(
+        `${summary.missingPunchOuts} session(s) from prior shifts or exceeding 16 hours lack a recorded punch-out and are excluded from completed duration totals.`
+      );
+    }
+    if (summary.multipleSessionEmployees > 0) {
+      keyObservations.push(
+        `${summary.multipleSessionEmployees} employee(s) recorded multiple legitimate non-overlapping work sessions during this period.`
+      );
+    }
+    if (validCompletedForAvg > 0) {
+      keyObservations.push(
+        `Verified completed work totals ${durationAnalysis.totalRecordedDisplay} across ${validCompletedForAvg} session(s), averaging ${durationAnalysis.averageCompletedDisplay} per completed session.`
+      );
+    }
+    keyObservations.push(exceptionSentence);
   }
 
   return {
@@ -837,10 +941,12 @@ export function buildAttendanceReport({
     endDateStr,
     sessions,
     summary,
+    durationAnalysis,
     departmentBreakdown,
     siteBreakdown,
     auditItems,
     narrative,
+    keyObservations,
   };
 }
 

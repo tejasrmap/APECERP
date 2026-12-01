@@ -233,7 +233,7 @@ export default function Reports() {
   const { summary, departmentBreakdown, siteBreakdown, auditItems, sessions } = report;
 
   return (
-    <div className="space-y-6 pb-20 sm:pb-12 print:bg-white print:text-slate-900 print:p-0 print:m-0">
+    <div className="space-y-6 pb-20 sm:pb-12 print:block print:space-y-0 print:bg-white print:text-slate-900 print:p-0 print:m-0">
       {/* Executive A4 Landscape Print & PDF Overrides */}
       <style
         dangerouslySetInnerHTML={{
@@ -245,41 +245,45 @@ export default function Reports() {
             @bottom-left {
               content: "APEC Power Solutions Pvt. Ltd. — Confidential / Internal Use";
               font-family: Inter, system-ui, sans-serif;
-              font-size: 7.5pt;
-              color: #64748b;
+              font-size: 8.5pt;
+              color: #475569;
             }
             @bottom-center {
-              content: "Period: ${startDateStr} to ${endDateStr}";
+              content: "Reporting Period: ${startDateStr} to ${endDateStr}";
               font-family: Inter, system-ui, sans-serif;
-              font-size: 7.5pt;
-              color: #64748b;
+              font-size: 8.5pt;
+              color: #475569;
             }
             @bottom-right {
               content: "Page " counter(page) " of " counter(pages);
               font-family: Inter, system-ui, sans-serif;
-              font-size: 7.5pt;
-              font-weight: 600;
-              color: #334155;
+              font-size: 8.5pt;
+              font-weight: 700;
+              color: #0f294a;
             }
           }
-          html, body, #root, main, .max-w-7xl {
+          html, body, #root, .apec-app-shell, main, .apec-scroll-container, .apec-content-wrap, .max-w-7xl {
             background: #ffffff !important;
             background-color: #ffffff !important;
             color: #0f172a !important;
             width: 100% !important;
+            max-width: none !important;
             height: auto !important;
-            min-height: auto !important;
+            min-height: 0 !important;
             max-height: none !important;
             overflow: visible !important;
+            overflow-x: visible !important;
+            overflow-y: visible !important;
             position: static !important;
             display: block !important;
             margin: 0 !important;
             padding: 0 !important;
+            transform: none !important;
             box-shadow: none !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
-          aside, nav, main > header, .sidebar, .print\\:hidden, .apec-festive-no-print {
+          aside, nav, main > header, .sidebar, .apec-bg-ambience, .print\\:hidden, .apec-festive-no-print {
             display: none !important;
             visibility: hidden !important;
           }
@@ -289,10 +293,14 @@ export default function Reports() {
             background: #ffffff !important;
             color: #0f172a !important;
           }
-          .apec-register-table thead {
+          .apec-page-break-before {
+            break-before: page !important;
+            page-break-before: always !important;
+          }
+          .apec-executive-print-root table thead {
             display: table-header-group !important;
           }
-          .apec-register-table tr {
+          .apec-executive-print-root table tr {
             break-inside: avoid !important;
             page-break-inside: avoid !important;
           }

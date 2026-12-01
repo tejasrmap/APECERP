@@ -380,7 +380,84 @@ assert(
   'CSV preserves ACTIVE SESSION / Punch Out Pending parity with report & PDF'
 );
 
-// 6. Empty report behavior
+// 6. Duration analysis, department exceptions, and factual observations
+assert(
+  complexReport.durationAnalysis.validCompletedCount === 3 &&
+    complexReport.durationAnalysis.excludedCount === 2,
+  'Working duration analysis strictly includes 3 completed sessions and excludes 2 active/missing sessions'
+);
+assert(
+  complexReport.durationAnalysis.longestSessionDisplay === '08h 15m' &&
+    complexReport.durationAnalysis.shortestValidSessionDisplay === '00h 02m',
+  'Duration analysis tracks longest and shortest valid completed sessions accurately'
+);
+const totalDeptExceptions = complexReport.departmentBreakdown.reduce((a, d) => a + d.exceptions, 0);
+const totalDeptSessions = complexReport.departmentBreakdown.reduce((a, d) => a + d.sessions, 0);
+assert(
+  totalDeptExceptions === complexReport.summary.attendanceExceptions &&
+    totalDeptSessions === complexReport.summary.totalRecords,
+  'Department table totals (sessions & exceptions) reconcile 100% with Executive Summary'
+);
+assert(
+  complexReport.keyObservations.length >= 4 &&
+    complexReport.keyObservations.some((o) => o.includes('missing punch-out') || o.includes('lack a recorded punch-out')),
+  'Key factual observations are generated strictly from filtered metrics'
+);
+
+// 7. Large dataset scale test (110 completed sessions across 10 employees over 11 days)
+const largeTeam: EmployeeProfile[] = Array.from({ length: 10 }, (_, idx) => ({
+  id: `lt-${idx + 1}`,
+  employeeId: `APEC-L${String(idx + 1).padStart(2, '0')}`,
+  name: `Technician ${idx + 1}`,
+  email: `tech${idx + 1}@apecpowersolutions.com`,
+  department: idx % 2 === 0 ? 'Solar Installation' : 'EV Infrastructure',
+  designation: 'Field Engineer',
+}));
+const largeLogs: AttendanceLogInput[] = [];
+for (let d = 1; d <= 11; d++) {
+  const dayStr = `2026-11-${String(d).padStart(2, '0')}`;
+  largeTeam.forEach((emp, eIdx) => {
+    largeLogs.push({
+      id: `lg-${d}-${eIdx}-in`,
+      employeeId: emp.employeeId,
+      projectName: eIdx % 2 === 0 ? 'Hyderabad Solar Plant' : 'Vijayawada EV Hub',
+      type: 'punch_in',
+      timestamp: `${dayStr}T03:30:00.000Z`,
+      location: { latitude: 17.4 + eIdx * 0.01, longitude: 78.4 + eIdx * 0.01, address: `Site Sector ${eIdx + 1}` },
+    });
+    largeLogs.push({
+      id: `lg-${d}-${eIdx}-out`,
+      employeeId: emp.employeeId,
+      projectName: eIdx % 2 === 0 ? 'Hyderabad Solar Plant' : 'Vijayawada EV Hub',
+      type: 'punch_out',
+      timestamp: `${dayStr}T11:30:00.000Z`,
+      location: { latitude: 17.4 + eIdx * 0.01, longitude: 78.4 + eIdx * 0.01, address: `Site Sector ${eIdx + 1}` },
+    });
+  });
+}
+const largeFiltered = filterAttendanceLogs({
+  logs: largeLogs,
+  teamList: largeTeam,
+  startDateStr: '2026-11-01',
+  endDateStr: '2026-11-11',
+});
+const largeReport = buildAttendanceReport({
+  filteredLogs: largeFiltered,
+  teamList: largeTeam,
+  startDateStr: '2026-11-01',
+  endDateStr: '2026-11-11',
+  nowMs: Date.parse('2026-11-12T10:00:00.000Z'),
+});
+const largeCsvRows = buildAttendanceCsvContent(largeReport).split('\n').length - 1;
+assert(
+  largeReport.summary.totalRecords === 110 &&
+    largeReport.sessions.length === 110 &&
+    largeCsvRows === 110 &&
+    largeReport.durationAnalysis.totalRecordedDisplay === '880h 00m',
+  '110-record multi-page report reconciles summary, register, CSV, and total working duration (880h 00m)'
+);
+
+// 8. Empty report behavior
 const emptyReport = buildAttendanceReport({
   filteredLogs: [],
   teamList: teamFixture,
@@ -389,6 +466,7 @@ const emptyReport = buildAttendanceReport({
 });
 assert(emptyReport.summary.totalRecords === 0, 'Empty report totalRecords === 0');
 assert(emptyReport.summary.uniqueEmployees === 0, 'Empty report uniqueEmployees === 0');
+assert(emptyReport.keyObservations.length === 0, 'Empty report does not fabricate observations');
 assert(
   emptyReport.narrative.includes('No attendance records matched'),
   'Empty report narrative explains zero matching records cleanly'

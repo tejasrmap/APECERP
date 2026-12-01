@@ -333,10 +333,46 @@ svg.lucide:not(.animate-spin) {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Isolate formal document printing / PDF exports from all festive Christmas decorations */
+/* Isolate formal document printing / PDF exports cleanly across all ancestor containers */
 @media print {
+  html,
+  body,
+  #root,
+  .apec-app-shell,
+  .apec-scroll-container,
+  .apec-content-wrap,
+  main,
+  .max-w-7xl {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    overflow-x: visible !important;
+    overflow-y: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+    contain: none !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html {
+    font-size: 10pt !important;
+  }
+
   .apec-festive-no-print,
-  .apec-festive-no-print * {
+  .apec-festive-no-print *,
+  .apec-bg-ambience {
     display: none !important;
     visibility: hidden !important;
     animation: none !important;
