@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Poppins:wght@300;400;500;600;700;800;900&display=swap');
 @import "tailwindcss";
 
 @theme {
@@ -118,7 +117,9 @@ body {
   .backdrop-blur-sm,
   .backdrop-blur-md,
   .backdrop-blur-lg,
-  .backdrop-blur-xl {
+  .backdrop-blur-xl,
+  .backdrop-blur-2xl,
+  .backdrop-blur-3xl {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -138,7 +139,9 @@ body {
 .platform-native .backdrop-blur-sm,
 .platform-native .backdrop-blur-md,
 .platform-native .backdrop-blur-lg,
-.platform-native .backdrop-blur-xl {
+.platform-native .backdrop-blur-xl,
+.platform-native .backdrop-blur-2xl,
+.platform-native .backdrop-blur-3xl {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
@@ -153,9 +156,6 @@ body {
     linear-gradient(to right, rgba(6, 182, 212, 0.03) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(6, 182, 212, 0.03) 1px, transparent 1px);
   background-size: 32px 32px;
-  /* Hoist to own compositing layer so grid never triggers main-thread paints */
-  will-change: transform;
-  transform: translateZ(0);
   contain: strict;
 }
 

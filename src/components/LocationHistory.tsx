@@ -14,6 +14,7 @@ import {
 import { collection, query, where, getDocs, Timestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { resolveEmployeeHex } from './colorUtils';
 
 interface TelemetryPoint {

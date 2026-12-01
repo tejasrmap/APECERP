@@ -38,6 +38,14 @@ public class MainActivity extends BridgeActivity {
         // Register WebView render-process crash recovery so OOM/GPU renderer kills on OxygenOS/Mali
         // recover gracefully instead of terminating the entire app with "APEC ERP keeps stopping".
         if (this.bridge != null) {
+            try {
+                WebView webView = this.bridge.getWebView();
+                if (webView != null) {
+                    webView.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
+                    webView.setScrollbarFadingEnabled(true);
+                }
+            } catch (Throwable ignored) {}
+
             this.bridge.addWebViewListener(new WebViewListener() {
                 @Override
                 public boolean onRenderProcessGone(WebView webView, RenderProcessGoneDetail detail) {

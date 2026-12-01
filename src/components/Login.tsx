@@ -157,7 +157,6 @@ export default function Login() {
               >
                 <div className="text-center mb-6">
                   <div className="relative w-16 h-16 rounded-full bg-slate-900 border border-slate-700/80 flex items-center justify-center mx-auto mb-3 shadow-md shrink-0">
-                    <SantaHat size="lg" />
                     <div className="w-full h-full rounded-full overflow-hidden p-1 flex items-center justify-center">
                       <img 
                         src="/logo.jpeg" 
@@ -171,8 +170,14 @@ export default function Login() {
                       />
                     </div>
                   </div>
-                  <h2 className="text-xl sm:text-2xl font-bold text-slate-100 tracking-tight">APEC ERP Portal</h2>
-                  <p className="text-xs text-slate-400 mt-1">Enterprise Operations & Workforce Management</p>
+                  <h2 className="text-xl sm:text-2xl font-bold text-slate-100 tracking-tight inline-flex items-baseline justify-center">
+                    <span className="relative inline-block">
+                      <SantaHat size="letterALg" />
+                      A
+                    </span>
+                    <span>PEC ERP Portal</span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">Enterprise Operations &amp; Workforce Management</p>
                 </div>
 
                 {/* Login Method Selector */}

@@ -13,6 +13,7 @@ import { collection, onSnapshot, addDoc, doc, deleteDoc, updateDoc, Timestamp } 
 import { useOutletContext } from 'react-router-dom';
 import { db } from '../firebase';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import SearchBar from './common/SearchBar';
 
 

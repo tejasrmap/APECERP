@@ -176,8 +176,8 @@ public class LocationService extends Service {
             }
         };
 
-        // Start a dedicated background thread for location callbacks
-        serviceHandlerThread = new HandlerThread("LocationServiceThread");
+        // Start a dedicated background-priority thread for location callbacks
+        serviceHandlerThread = new HandlerThread("LocationServiceThread", android.os.Process.THREAD_PRIORITY_BACKGROUND);
         serviceHandlerThread.start();
 
         locationCallback = new LocationCallback() {
@@ -439,7 +439,7 @@ public class LocationService extends Service {
 
     private void startLocationUpdates() {
         if (serviceHandlerThread == null || !serviceHandlerThread.isAlive()) {
-            serviceHandlerThread = new HandlerThread("LocationServiceThread");
+            serviceHandlerThread = new HandlerThread("LocationServiceThread", android.os.Process.THREAD_PRIORITY_BACKGROUND);
             serviceHandlerThread.start();
         }
         Looper bgLooper = serviceHandlerThread.getLooper();
@@ -452,7 +452,7 @@ public class LocationService extends Service {
             LocationRequest locationRequest = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 60_000L)
                     .setMinUpdateIntervalMillis(30_000L)
                     .setMinUpdateDistanceMeters(0)
-                    .setMaxUpdateDelayMillis(75_000L)
+                    .setMaxUpdateDelayMillis(65_000L)
                     .setWaitForAccurateLocation(false)
                     .build();
 

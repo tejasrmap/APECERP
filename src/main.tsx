@@ -4,7 +4,6 @@ import {BrowserRouter} from 'react-router-dom';
 import {Capacitor} from '@capacitor/core';
 import App from './App.tsx';
 import './index.css';
-import 'leaflet/dist/leaflet.css';
 
 // Tag native mobile WebView early so CSS disables heavy GPU backdrop-filter blurs
 if (typeof document !== 'undefined' && Capacitor.isNativePlatform()) {

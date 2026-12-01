@@ -40,6 +40,7 @@ import {
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import { db } from '../firebase';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { resolveEmployeeHex } from './colorUtils';
 import { 
   isValidCoordinate,

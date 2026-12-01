@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   LayoutDashboard, 
@@ -48,6 +48,8 @@ import {
 export default function Dashboard() {
   const navigate = useNavigate();
   const location = useLocation();
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
   // Automatically close sidebar when navigation path changes
@@ -155,7 +157,7 @@ export default function Dashboard() {
           const msgTime = msg.timestamp?.toDate ? msg.timestamp.toDate().getTime() : Date.now();
 
           if (msgTime > listenerInitTime - 5000) {
-            const isChatPage = location.pathname === '/dashboard/workforce';
+            const isChatPage = pathnameRef.current === '/dashboard/workforce';
             const isBackground = document.hidden;
 
             if (!isChatPage || isBackground) {
@@ -213,7 +215,7 @@ export default function Dashboard() {
     return () => {
       unsubscribe();
     };
-  }, [user?.email, location.pathname]);
+  }, [user?.email]);
 
   useEffect(() => {
     if (!db) {
@@ -316,38 +318,18 @@ export default function Dashboard() {
   return (
     <div className="h-[100dvh] w-full flex font-sans text-slate-200 overflow-hidden relative selection:bg-cyan-500/15 selection:text-cyan-400">
       
-      {/* Background Ambience - Hardware Accelerated & Zero-Blur Cost */}
-      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none" style={{ contain: 'strict', transform: 'translateZ(0)' }}>
-        {/* Top-left Cyan Ambience */}
-        <div 
-          className="absolute top-[-20%] left-[-10%] w-[55vw] h-[55vh] rounded-full pointer-events-none"
-          style={{
-            background: 'radial-gradient(circle, rgba(6, 182, 212, 0.12) 0%, rgba(6, 182, 212, 0.03) 45%, transparent 70%)',
-            transform: 'translateZ(0)',
-          }}
-        />
-        {/* Bottom-right Rose Ambience */}
-        <div 
-          className="absolute bottom-[-20%] right-[-10%] w-[65vw] h-[65vh] rounded-full pointer-events-none"
-          style={{
-            background: 'radial-gradient(circle, rgba(244, 63, 94, 0.08) 0%, rgba(244, 63, 94, 0.02) 50%, transparent 70%)',
-            transform: 'translateZ(0)',
-          }}
-        />
-        
-        {/* Tech Dotted Grid */}
-        <div 
-          className="absolute inset-0 opacity-20 pointer-events-none" 
-          style={{ 
-            backgroundImage: 'radial-gradient(rgba(6, 182, 212, 0.12) 1px, transparent 1px)', 
-            backgroundSize: '24px 24px',
-            transform: 'translateZ(0)'
-          }} 
-        />
-        
-        {/* Vignette fade to center */}
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_30%,var(--bg-app)_80%)] pointer-events-none" style={{ transform: 'translateZ(0)' }} />
-      </div>
+      {/* Background Ambience - Single Lightweight Layer (Zero Multi-Layer GPU Bloat) */}
+      <div
+        className="absolute inset-0 z-0 pointer-events-none"
+        style={{
+          contain: 'strict',
+          backgroundImage:
+            'radial-gradient(circle at 12% 10%, rgba(6, 182, 212, 0.11) 0%, transparent 45%), ' +
+            'radial-gradient(circle at 88% 92%, rgba(244, 63, 94, 0.08) 0%, transparent 48%), ' +
+            'radial-gradient(rgba(6, 182, 212, 0.06) 1px, transparent 1px)',
+          backgroundSize: '100% 100%, 100% 100%, 24px 24px',
+        }}
+      />
 
       {/* Mobile Sidebar Overlay */}
       {isSidebarOpen && (
@@ -355,7 +337,7 @@ export default function Dashboard() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-slate-950/40 z-40 lg:hidden backdrop-blur-sm cursor-pointer"
+          className="fixed inset-0 bg-slate-950/65 z-40 lg:hidden cursor-pointer"
           onClick={() => setIsSidebarOpen(false)}
           onTouchStart={() => setIsSidebarOpen(false)}
         />
@@ -372,17 +354,20 @@ export default function Dashboard() {
       >
         <div className="p-6 flex items-center border-b border-slate-800/80">
           <div className="flex items-center gap-3">
-             <div className="relative w-9 h-9 rounded-full bg-slate-900/60 flex items-center justify-center border border-slate-700/80 shadow-md shrink-0">
-               <SantaHat size="md" />
-               <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
-                 <img src="/logo.jpeg" alt="APEC Logo" className="w-full h-full object-contain p-0.5" onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = '/logo.png';
-                 }} />
-               </div>
+             <div className="relative w-9 h-9 rounded-full bg-slate-900/60 flex items-center justify-center border border-slate-700/80 shadow-md shrink-0 overflow-hidden">
+               <img src="/logo.jpeg" alt="APEC Logo" className="w-full h-full object-contain p-0.5" onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).src = '/logo.png';
+               }} />
              </div>
              <div>
-                 <h1 className="font-bold text-lg text-slate-100 leading-tight">APEC</h1>
-                 <p className="text-[9px] text-cyan-405 font-bold uppercase tracking-widest text-cyan-400">ERP System</p>
+                 <h1 className="font-bold text-lg text-slate-100 leading-tight inline-flex items-baseline">
+                   <span className="relative inline-block">
+                     <SantaHat size="letterA" />
+                     A
+                   </span>
+                   <span>PEC</span>
+                 </h1>
+                 <p className="text-[9px] font-bold uppercase tracking-widest text-cyan-400">ERP System</p>
              </div>
           </div>
         </div>
@@ -464,7 +449,7 @@ export default function Dashboard() {
       <main className="flex-1 flex flex-col min-w-0 z-10 relative overflow-hidden h-full">
         {/* Header */}
         <header 
-          className="border-b border-slate-800 bg-slate-900/70 backdrop-blur-md flex items-center justify-between px-3 sm:px-4 lg:px-8 shrink-0 relative z-20 min-h-[3.5rem] sm:min-h-[4rem]"
+          className="border-b border-slate-800 bg-[#0a101d]/95 flex items-center justify-between px-3 sm:px-4 lg:px-8 shrink-0 relative z-20 min-h-[3.5rem] sm:min-h-[4rem]"
           style={{
             paddingTop: 'env(safe-area-inset-top, 0px)',
           }}
@@ -605,7 +590,7 @@ export default function Dashboard() {
               navigate('/dashboard/workforce');
               setActiveToast(null);
             }}
-            className="fixed z-40 bottom-4 left-3 right-3 sm:bottom-6 sm:right-6 sm:left-auto sm:max-w-sm bg-[#0e1422]/95 backdrop-blur-md border border-cyan-500/30 p-3.5 sm:p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group pointer-events-auto"
+            className="fixed z-40 bottom-4 left-3 right-3 sm:bottom-6 sm:right-6 sm:left-auto sm:max-w-sm bg-[#0e1422] border border-cyan-500/30 p-3.5 sm:p-4 rounded-2xl shadow-[0_10px_35px_rgba(6,182,212,0.15)] flex gap-3 cursor-pointer hover:border-cyan-500/50 transition-all group pointer-events-auto"
           >
             <div className="w-10 h-10 rounded-full bg-cyan-950/40 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shrink-0">
               <MessageSquare className="w-5 h-5" />
