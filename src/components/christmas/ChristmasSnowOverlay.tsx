@@ -8,53 +8,53 @@ interface Snowflake {
   duration: number; // seconds
   delay: number; // seconds
   opacity: number;
-  swayDistance: number; // px
-  type: 'crystal' | 'circle' | 'diamond';
+  driftDir: 'A' | 'B';
 }
 
 /**
- * APEC ERP — Lightweight, Subtle Global Crystal Snowfall Overlay
- * Specially optimized for Android mobile devices and desktop views.
- * Uses lightweight GPU transforms, low opacity, slow drift, and pointer-events: none.
+ * APEC ERP — Ultra-Lightweight Global Snowfall Overlay
+ * Optimized for both modern and older Android phones (Android 7+ / low-RAM WebViews):
+ * - Uses pure static translate3d keyframes (no rotate, no CSS variables in keyframes, no SVG blur).
+ * - Uses at most 5–6 tiny lightweight circles on mobile/older devices (no extra will-change layer bloat).
+ * - Pauses automatically in background, low-battery (<15%), or prefers-reduced-motion.
  */
 export const ChristmasSnowOverlay: React.FC = React.memo(() => {
-  const { config, isFestiveSeason, info, lifecycleState, performanceTier } = useChristmas();
+  const { config, isFestiveSeason, lifecycleState, performanceTier } = useChristmas();
 
-  // If app is in background or low-power/degraded mode, stop rendering snowflakes completely
   const shouldRender = config.enabled &&
     config.snowEnabled &&
     isFestiveSeason &&
     lifecycleState.isForeground &&
     performanceTier !== 'low';
 
-  // Generate randomized snowflakes once on mount to avoid re-renders
   const snowflakes = useMemo<Snowflake[]>(() => {
     if (!shouldRender) return [];
 
+    const nav: any = typeof navigator !== 'undefined' ? navigator : {};
+    const isOlderLowRam = (nav.deviceMemory && nav.deviceMemory <= 3) || (nav.hardwareConcurrency && nav.hardwareConcurrency <= 2);
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    // Strictly 5-6 flakes on mobile, 14 on desktop
-    const count = isMobile ? Math.min(6, config.snowParticleCountMobile) : config.snowParticleCountDesktop;
+
+    // 5 gentle flakes on low-RAM/older phones, 6 on mobile, desktop count on wide screens
+    const count = isOlderLowRam
+      ? 5
+      : isMobile
+      ? Math.min(6, config.snowParticleCountMobile)
+      : Math.min(18, config.snowParticleCountDesktop);
 
     const list: Snowflake[] = [];
     for (let i = 0; i < count; i++) {
-      // Much smaller flakes on mobile (1.5px to 3.0px) vs desktop (2px to 4px)
-      const size = isMobile ? Math.random() * 1.5 + 1.5 : Math.random() * 2 + 2;
-      // Slower fall (16s to 24s)
-      const duration = Math.random() * 8 + 16;
-      // Gentle opacity (0.12 to 0.35) so UI elements are never obscured
-      const opacity = Math.random() * 0.23 + 0.12;
-      // Very small sway on mobile
-      const swayDistance = (Math.random() - 0.5) * (isMobile ? 14 : 26);
+      const size = isMobile ? (i % 2 === 0 ? 3 : 4) : (i % 3 === 0 ? 4.5 : 3.5);
+      const duration = 15 + ((i * 3) % 8);
+      const opacity = 0.38 + ((i % 4) * 0.08);
 
       list.push({
         id: i,
-        left: Math.random() * 96 + 2,
+        left: Math.round(((i + 0.5) / count) * 92 + 4),
         size,
         duration,
-        delay: -(Math.random() * 20),
+        delay: -((i * 2.7) % 16),
         opacity,
-        swayDistance,
-        type: i % 2 === 0 ? 'circle' : 'diamond',
+        driftDir: i % 2 === 0 ? 'A' : 'B',
       });
     }
     return list;
@@ -68,18 +68,29 @@ export const ChristmasSnowOverlay: React.FC = React.memo(() => {
     <div
       className="fixed inset-0 pointer-events-none z-[15] overflow-hidden"
       aria-hidden="true"
-      style={{ contain: 'strict' }}
+      style={{ contain: 'layout style paint' }}
     >
       <style>{`
-        @keyframes snowfallSubtle {
+        @keyframes snowfallDriftA {
           0% {
-            transform: translate3d(0, -15px, 0) rotate(0deg);
+            transform: translate3d(0, -12px, 0);
           }
           50% {
-            transform: translate3d(var(--sway), 50vh, 0) rotate(180deg);
+            transform: translate3d(10px, 50vh, 0);
           }
           100% {
-            transform: translate3d(0, 105vh, 0) rotate(360deg);
+            transform: translate3d(-4px, 104vh, 0);
+          }
+        }
+        @keyframes snowfallDriftB {
+          0% {
+            transform: translate3d(0, -12px, 0);
+          }
+          50% {
+            transform: translate3d(-10px, 50vh, 0);
+          }
+          100% {
+            transform: translate3d(4px, 104vh, 0);
           }
         }
         @media (prefers-reduced-motion: reduce) {
@@ -93,50 +104,16 @@ export const ChristmasSnowOverlay: React.FC = React.memo(() => {
       {snowflakes.map((flake) => (
         <div
           key={flake.id}
-          className="snow-particle absolute top-0 text-white"
+          className="snow-particle absolute top-0 rounded-full bg-white/80"
           style={{
             left: `${flake.left}%`,
+            width: `${flake.size}px`,
+            height: `${flake.size}px`,
             opacity: flake.opacity,
-            animation: `snowfallSubtle ${flake.duration}s linear infinite`,
+            animation: `snowfallDrift${flake.driftDir} ${flake.duration}s linear infinite`,
             animationDelay: `${flake.delay}s`,
-            ['--sway' as any]: `${flake.swayDistance}px`,
-            willChange: 'transform',
           }}
-        >
-          {flake.type === 'crystal' ? (
-            <svg
-              width={flake.size * 2}
-              height={flake.size * 2}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.2"
-              className="text-cyan-100/80"
-            >
-              <line x1="12" y1="2" x2="12" y2="22" />
-              <line x1="2" y1="12" x2="22" y2="12" />
-              <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
-              <line x1="19.07" y1="4.93" x2="4.93" y2="19.07" />
-            </svg>
-          ) : flake.type === 'diamond' ? (
-            <div
-              style={{
-                width: `${flake.size}px`,
-                height: `${flake.size}px`,
-                transform: 'rotate(45deg)',
-              }}
-              className="bg-white/70"
-            />
-          ) : (
-            <div
-              style={{
-                width: `${flake.size}px`,
-                height: `${flake.size}px`,
-              }}
-              className="rounded-full bg-white/75"
-            />
-          )}
-        </div>
+        />
       ))}
     </div>
   );

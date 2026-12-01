@@ -222,7 +222,7 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
           </span>
         )}
       </div>
-      
+
       <div className="text-center py-2 mb-2">
         <div className="text-3xl font-black text-slate-100 tracking-wide font-mono drop-shadow-md">
           {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
@@ -238,7 +238,7 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
           <span className="text-cyan-400">{workSessionData.progressPercent}%</span>
         </div>
         <div className="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-800 shadow-inner">
-          <div 
+          <div
             className="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 rounded-full transition-[width] duration-300 relative"
             style={{ width: `${workSessionData.progressPercent}%` }}
           />
@@ -270,9 +270,9 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
 export default function Attendance() {
   const { triggerPunchCelebration, isFestiveSeason } = useChristmas();
   const outletCtx = useOutletContext<any>() || {};
-  const setFirestoreError = outletCtx.setFirestoreError || (() => {});
+  const setFirestoreError = outletCtx.setFirestoreError || (() => { });
   const isDbActionLoading = outletCtx.isDbActionLoading || false;
-  const setIsDbActionLoading = outletCtx.setIsDbActionLoading || (() => {});
+  const setIsDbActionLoading = outletCtx.setIsDbActionLoading || (() => { });
   const isAdmin = Boolean(outletCtx.isAdmin);
   const userProfile = outletCtx.userProfile || null;
 
@@ -361,13 +361,13 @@ export default function Attendance() {
       const end = safeToDate(l.endDate);
       const check = safeToDate(todayStr);
       if (isNaN(start.getTime()) || isNaN(end.getTime())) return false;
-      start.setHours(0,0,0,0);
-      end.setHours(23,59,59,999);
-      check.setHours(0,0,0,0);
-      
+      start.setHours(0, 0, 0, 0);
+      end.setHours(23, 59, 59, 999);
+      check.setHours(0, 0, 0, 0);
+
       const isIdMatch = l.employeeId === (selectedUser.employeeId || 'APEC-MEMBER');
       const isEmailMatch = l.employeeEmail?.toLowerCase() === selectedUser.email?.toLowerCase();
-      
+
       return (isIdMatch || isEmailMatch) && check >= start && check <= end;
     });
   }, [selectedUser, leavesList]);
@@ -727,7 +727,7 @@ export default function Attendance() {
     }
 
     setIsFallbackMode(false);
-    
+
     // Safety timeout to prevent infinite loading state
     const fallbackTimer = setTimeout(() => {
       setIsLogsLoading(false);
@@ -745,7 +745,7 @@ export default function Attendance() {
       q = query(attendanceRef, limit(120));
     }
 
-    let unsub = () => {};
+    let unsub = () => { };
     try {
       unsub = onSnapshot(q, (snapshot) => {
         clearTimeout(fallbackTimer);
@@ -1378,359 +1378,359 @@ export default function Attendance() {
           <ErrorBoundary moduleName="Attendance Punch Interface">
             <div className="glass-card rounded-2xl border border-white/10 p-5 space-y-5 shadow-xl relative overflow-hidden h-full flex flex-col">
 
-            <div className="flex justify-between items-center border-b border-slate-800/80 pb-3">
-              <h3 className="text-sm font-extrabold uppercase tracking-widest text-slate-100 flex items-center gap-1.5">
-                <Camera className="w-4 h-4 text-cyan-400" />
-                Verified Attendance Punch
-              </h3>
-              <span className="text-[10px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded border border-slate-900">
-                SECURE SHA-256
-              </span>
-            </div>
+              <div className="flex justify-between items-center border-b border-slate-800/80 pb-3">
+                <h3 className="text-sm font-extrabold uppercase tracking-widest text-slate-100 flex items-center gap-1.5">
+                  <Camera className="w-4 h-4 text-cyan-400" />
+                  Verified Attendance Punch
+                </h3>
+                <span className="text-[10px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded border border-slate-900">
+                  SECURE SHA-256
+                </span>
+              </div>
 
-            {/* Simulated Profiles Dropdown for Dev/Test fallbacks */}
-            {isAdmin && teamList.length > 0 && (
-              <div className="space-y-1 bg-slate-950/40 p-3 rounded-xl border border-slate-900 relative">
-                <label className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500 block mb-1">
-                  Console Simulator (Select Team Member)
-                </label>
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setIsSimulatedTechDropdownOpen(!isSimulatedTechDropdownOpen)}
-                    className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-lg py-2 px-3 text-xs focus:outline-none focus:border-cyan-500 cursor-pointer flex justify-between items-center text-left"
-                  >
-                    <span>
-                      {selectedUser
-                        ? `${selectedUser.name || 'Team Member'} (${selectedUser.employeeId || 'N/A'}) - ${selectedUser.role || 'Staff'}`
-                        : 'Select Team Member...'}
+              {/* Simulated Profiles Dropdown for Dev/Test fallbacks */}
+              {isAdmin && teamList.length > 0 && (
+                <div className="space-y-1 bg-slate-950/40 p-3 rounded-xl border border-slate-900 relative">
+                  <label className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500 block mb-1">
+                    Console Simulator (Select Team Member)
+                  </label>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setIsSimulatedTechDropdownOpen(!isSimulatedTechDropdownOpen)}
+                      className="w-full bg-slate-900 border border-slate-800 text-slate-200 rounded-lg py-2 px-3 text-xs focus:outline-none focus:border-cyan-500 cursor-pointer flex justify-between items-center text-left"
+                    >
+                      <span>
+                        {selectedUser
+                          ? `${selectedUser.name || 'Team Member'} (${selectedUser.employeeId || 'N/A'}) - ${selectedUser.role || 'Staff'}`
+                          : 'Select Team Member...'}
+                      </span>
+                      <ChevronDown className={`w-3.5 h-3.5 text-slate-500 transition-transform ${isSimulatedTechDropdownOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                    <AnimatePresence>
+                      {isSimulatedTechDropdownOpen && (
+                        <>
+                          <div className="fixed inset-0 z-10" onClick={() => setIsSimulatedTechDropdownOpen(false)} />
+                          <motion.div
+                            initial={{ opacity: 0, y: -4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            className="absolute z-20 w-full mt-1 bg-slate-900 border border-slate-800 rounded-lg max-h-48 overflow-y-auto shadow-2xl p-1 space-y-0.5"
+                          >
+                            {teamList.map((t) => (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedUser(t);
+                                  setIsSimulatedTechDropdownOpen(false);
+                                }}
+                                className={`w-full text-left px-2.5 py-1.5 rounded text-xs font-semibold ${selectedUser?.id === t.id
+                                  ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
+                                  : 'text-slate-300 hover:bg-slate-800 border border-transparent'
+                                  }`}
+                              >
+                                {t.name} ({t.employeeId || 'N/A'}) - {t.role}
+                              </button>
+                            ))}
+                          </motion.div>
+                        </>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                </div>
+              )}
+
+              {/* Profile Display Box */}
+              {selectedUser && (
+                <div className="flex items-center gap-3 p-3 bg-slate-900/40 border border-slate-800/60 rounded-xl">
+                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700 flex items-center justify-center text-xs font-bold text-slate-200 shrink-0">
+                    {(selectedUser.name || 'User').slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-xs font-bold text-slate-100 truncate">{selectedUser.name || 'Team Member'}</h4>
+                    <p className="text-[9.5px] text-cyan-400 font-bold font-mono tracking-wide leading-tight">{selectedUser.employeeId || 'APEC-MEMBER'}</p>
+                    <p className="text-[9.5px] text-slate-500 truncate">{selectedUser.email || 'No email registered'}</p>
+                  </div>
+                  <div className="text-right">
+                    <span className="inline-block px-2 py-0.5 bg-slate-950 border border-slate-900 rounded text-[9px] font-bold text-rose-500 uppercase tracking-widest leading-none">
+                      {selectedUser.branch || selectedUser.department || 'Vijayawada'}
                     </span>
-                    <ChevronDown className={`w-3.5 h-3.5 text-slate-500 transition-transform ${isSimulatedTechDropdownOpen ? 'rotate-180' : ''}`} />
-                  </button>
-                  <AnimatePresence>
-                    {isSimulatedTechDropdownOpen && (
-                      <>
-                        <div className="fixed inset-0 z-10" onClick={() => setIsSimulatedTechDropdownOpen(false)} />
-                        <motion.div
-                          initial={{ opacity: 0, y: -4 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -4 }}
-                          className="absolute z-20 w-full mt-1 bg-slate-900 border border-slate-800 rounded-lg max-h-48 overflow-y-auto shadow-2xl p-1 space-y-0.5"
-                        >
-                          {teamList.map((t) => (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedUser(t);
-                                setIsSimulatedTechDropdownOpen(false);
-                              }}
-                              className={`w-full text-left px-2.5 py-1.5 rounded text-xs font-semibold ${selectedUser?.id === t.id
-                                ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20'
-                                : 'text-slate-300 hover:bg-slate-800 border border-transparent'
-                                }`}
-                            >
-                              {t.name} ({t.employeeId || 'N/A'}) - {t.role}
-                            </button>
-                          ))}
-                        </motion.div>
-                      </>
+                  </div>
+                </div>
+              )}
+
+              {/* Today's Assignment Sub-card */}
+              {selectedUser && (
+                <div className={`p-3 border rounded-xl space-y-2 ${activeLeave ? 'bg-rose-950/20 border-rose-900/30' : 'bg-slate-900/40 border-slate-800/60'}`}>
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    <span className="flex items-center gap-1">
+                      <Calendar className={`w-3.5 h-3.5 ${activeLeave ? 'text-rose-400' : 'text-cyan-400'}`} />
+                      Today's Assignment
+                    </span>
+                    {activeLeave ? (
+                      <span className="text-[9px] text-rose-400 font-mono font-bold bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
+                        ON LEAVE
+                      </span>
+                    ) : (
+                      <span className="text-[9px] text-cyan-400 font-mono">
+                        {activeShift ? activeShift.time : 'No Shift Scheduled'}
+                      </span>
                     )}
-                  </AnimatePresence>
+                  </div>
+                  {activeLeave ? (
+                    <div className="space-y-1 mt-1">
+                      <p className="text-xs font-bold text-rose-300">
+                        {activeLeave.leaveType} Leave Approved
+                      </p>
+                      <p className="text-[10px] text-rose-400/70 italic leading-tight">
+                        You are officially on leave today. Attendance punch is not required.
+                      </p>
+                    </div>
+                  ) : activeShift ? (
+                    <div className="space-y-1">
+                      <div className="flex justify-between items-start">
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-200">
+                            {activeShift.projectName}
+                          </h4>
+                          <p className="text-[10px] text-slate-400">
+                            Site: {activeProject?.site || 'APEC Site'}
+                          </p>
+                        </div>
+                        {resolvedCoordinates && (
+                          <div className="text-right text-[9px] text-slate-500 font-mono">
+                            <span>{resolvedCoordinates.latitude.toFixed(4)}, {resolvedCoordinates.longitude.toFixed(4)}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-slate-500 italic">
+                      No active project shift scheduled for today. Geofencing verification will be marked as unscheduled.
+                    </p>
+                  )}
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Profile Display Box */}
-            {selectedUser && (
-              <div className="flex items-center gap-3 p-3 bg-slate-900/40 border border-slate-800/60 rounded-xl">
-                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700 flex items-center justify-center text-xs font-bold text-slate-200 shrink-0">
-                  {(selectedUser.name || 'User').slice(0, 2).toUpperCase()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h4 className="text-xs font-bold text-slate-100 truncate">{selectedUser.name || 'Team Member'}</h4>
-                  <p className="text-[9.5px] text-cyan-400 font-bold font-mono tracking-wide leading-tight">{selectedUser.employeeId || 'APEC-MEMBER'}</p>
-                  <p className="text-[9.5px] text-slate-500 truncate">{selectedUser.email || 'No email registered'}</p>
-                </div>
-                <div className="text-right">
-                  <span className="inline-block px-2 py-0.5 bg-slate-950 border border-slate-900 rounded text-[9px] font-bold text-rose-500 uppercase tracking-widest leading-none">
-                    {selectedUser.branch || selectedUser.department || 'Vijayawada'}
-                  </span>
-                </div>
-              </div>
-            )}
+              {/* Capture Panel Viewport */}
+              <div className="relative aspect-video rounded-xl bg-slate-950/80 border border-slate-800 overflow-hidden flex flex-col items-center justify-center shadow-inner group">
+                {/* Success Badge */}
+                <AnimatePresence>
+                  {punchSuccess && (
+                    <motion.div
+                      initial={{ scale: 0.8, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      exit={{ scale: 0.8, opacity: 0 }}
+                      className="absolute inset-0 bg-[#070a13]/90 backdrop-blur-md flex flex-col items-center justify-center text-center p-4 z-20"
+                    >
+                      <div className="w-14 h-14 rounded-full bg-emerald-950/20 border border-emerald-500/30 flex items-center justify-center text-emerald-500 mb-3 shadow-[0_0_15px_rgba(16,185,129,0.1)]">
+                        <CheckCircle2 className="w-8 h-8" />
+                      </div>
+                      <h4 className="text-sm font-bold text-slate-100 uppercase tracking-wider">Punch Success</h4>
+                      <p className="text-xs text-slate-400 mt-1">
+                        {punchSuccess.type === 'punch_in' ? 'PUNCHED IN' : 'PUNCHED OUT'} successfully registered.
+                      </p>
+                      <p className="text-[10px] text-slate-500 font-mono mt-1">
+                        {punchSuccess.time.toLocaleTimeString()} · SECURE INTEGRITY
+                      </p>
+                      {punchSuccess.duration && (
+                        <div className="mt-3 px-3 py-1.5 bg-emerald-500/10 border border-emerald-500/20 rounded-lg">
+                          <p className="text-xs font-bold text-emerald-400">Session Duration: {punchSuccess.duration}</p>
+                        </div>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
-            {/* Today's Assignment Sub-card */}
-            {selectedUser && (
-              <div className={`p-3 border rounded-xl space-y-2 ${activeLeave ? 'bg-rose-950/20 border-rose-900/30' : 'bg-slate-900/40 border-slate-800/60'}`}>
+                {/* Viewport content */}
+                {!capturedPhoto && isCameraActive && (
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    className="w-full h-full object-cover scale-x-[-1]"
+                  />
+                )}
+
+                {capturedPhoto && (
+                  <img
+                    src={capturedPhoto}
+                    alt="Captured frame"
+                    className="w-full h-full object-cover"
+                  />
+                )}
+
+                {/* Camera Offline Display */}
+                {!isCameraActive && !capturedPhoto && (
+                  <div className="text-center p-6 flex flex-col items-center gap-2">
+                    <VideoOff className="w-8 h-8 text-slate-700 animate-pulse" />
+                    <p className="text-xs font-semibold text-slate-500">APEC Camera feed deactivated</p>
+                    <p className="text-[9px] text-slate-600 max-w-[200px]">Stand inside camera viewpoint and start system stream</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Location Status Card */}
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
                   <span className="flex items-center gap-1">
-                    <Calendar className={`w-3.5 h-3.5 ${activeLeave ? 'text-rose-400' : 'text-cyan-400'}`} />
-                    Today's Assignment
+                    <MapPin className="w-3.5 h-3.5 text-cyan-500" /> Location Registry
                   </span>
-                  {activeLeave ? (
-                    <span className="text-[9px] text-rose-400 font-mono font-bold bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
-                      ON LEAVE
-                    </span>
-                  ) : (
-                    <span className="text-[9px] text-cyan-400 font-mono">
-                      {activeShift ? activeShift.time : 'No Shift Scheduled'}
-                    </span>
-                  )}
-                </div>
-                {activeLeave ? (
-                  <div className="space-y-1 mt-1">
-                    <p className="text-xs font-bold text-rose-300">
-                      {activeLeave.leaveType} Leave Approved
-                    </p>
-                    <p className="text-[10px] text-rose-400/70 italic leading-tight">
-                      You are officially on leave today. Attendance punch is not required.
-                    </p>
-                  </div>
-                ) : activeShift ? (
-                  <div className="space-y-1">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <h4 className="text-xs font-bold text-slate-200">
-                          {activeShift.projectName}
-                        </h4>
-                        <p className="text-[10px] text-slate-400">
-                          Site: {activeProject?.site || 'APEC Site'}
-                        </p>
-                      </div>
-                      {resolvedCoordinates && (
-                        <div className="text-right text-[9px] text-slate-500 font-mono">
-                          <span>{resolvedCoordinates.latitude.toFixed(4)}, {resolvedCoordinates.longitude.toFixed(4)}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-[10px] text-slate-500 italic">
-                    No active project shift scheduled for today. Geofencing verification will be marked as unscheduled.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Capture Panel Viewport */}
-            <div className="relative aspect-video rounded-xl bg-slate-950/80 border border-slate-800 overflow-hidden flex flex-col items-center justify-center shadow-inner group">
-              {/* Success Badge */}
-              <AnimatePresence>
-                {punchSuccess && (
-                  <motion.div
-                    initial={{ scale: 0.8, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0.8, opacity: 0 }}
-                    className="absolute inset-0 bg-[#070a13]/90 backdrop-blur-md flex flex-col items-center justify-center text-center p-4 z-20"
-                  >
-                    <div className="w-14 h-14 rounded-full bg-emerald-950/20 border border-emerald-500/30 flex items-center justify-center text-emerald-500 mb-3 shadow-[0_0_15px_rgba(16,185,129,0.1)]">
-                      <CheckCircle2 className="w-8 h-8" />
-                    </div>
-                    <h4 className="text-sm font-bold text-slate-100 uppercase tracking-wider">Punch Success</h4>
-                    <p className="text-xs text-slate-400 mt-1">
-                      {punchSuccess.type === 'punch_in' ? 'PUNCHED IN' : 'PUNCHED OUT'} successfully registered.
-                    </p>
-                    <p className="text-[10px] text-slate-500 font-mono mt-1">
-                      {punchSuccess.time.toLocaleTimeString()} · SECURE INTEGRITY
-                    </p>
-                    {punchSuccess.duration && (
-                      <div className="mt-3 px-3 py-1.5 bg-emerald-500/10 border border-emerald-500/20 rounded-lg">
-                        <p className="text-xs font-bold text-emerald-400">Session Duration: {punchSuccess.duration}</p>
-                      </div>
-                    )}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Viewport content */}
-              {!capturedPhoto && isCameraActive && (
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  className="w-full h-full object-cover scale-x-[-1]"
-                />
-              )}
-
-              {capturedPhoto && (
-                <img
-                  src={capturedPhoto}
-                  alt="Captured frame"
-                  className="w-full h-full object-cover"
-                />
-              )}
-
-              {/* Camera Offline Display */}
-              {!isCameraActive && !capturedPhoto && (
-                <div className="text-center p-6 flex flex-col items-center gap-2">
-                  <VideoOff className="w-8 h-8 text-slate-700 animate-pulse" />
-                  <p className="text-xs font-semibold text-slate-500">APEC Camera feed deactivated</p>
-                  <p className="text-[9px] text-slate-600 max-w-[200px]">Stand inside camera viewpoint and start system stream</p>
-                </div>
-              )}
-            </div>
-
-            {/* Location Status Card */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                <span className="flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5 text-cyan-500" /> Location Registry
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowProminentDisclosure(true)}
-                    className="text-[9px] text-slate-400 hover:text-cyan-400 font-bold flex items-center gap-1 cursor-pointer border border-slate-800 hover:border-cyan-500/30 px-1.5 py-0.5 rounded bg-slate-900/60 transition-colors uppercase tracking-wider leading-none"
-                    title="View Google Play Location Disclosure"
-                  >
-                    📋 Location Notice
-                  </button>
-                  {Capacitor.isNativePlatform() ? (
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setShowAndroidOptimizationsModal(true)}
-                      className="text-[9px] text-cyan-400 hover:text-cyan-300 font-extrabold flex items-center gap-1 cursor-pointer border border-cyan-500/20 px-1.5 py-0.5 rounded bg-cyan-500/5 hover:bg-cyan-500/10 transition-colors uppercase tracking-wider leading-none"
+                      onClick={() => setShowProminentDisclosure(true)}
+                      className="text-[9px] text-slate-400 hover:text-cyan-400 font-bold flex items-center gap-1 cursor-pointer border border-slate-800 hover:border-cyan-500/30 px-1.5 py-0.5 rounded bg-slate-900/60 transition-colors uppercase tracking-wider leading-none"
+                      title="View Google Play Location Disclosure"
                     >
-                      ⚙️ Setup Guide
+                      📋 Location Notice
                     </button>
+                    {Capacitor.isNativePlatform() ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowAndroidOptimizationsModal(true)}
+                        className="text-[9px] text-cyan-400 hover:text-cyan-300 font-extrabold flex items-center gap-1 cursor-pointer border border-cyan-500/20 px-1.5 py-0.5 rounded bg-cyan-500/5 hover:bg-cyan-500/10 transition-colors uppercase tracking-wider leading-none"
+                      >
+                        ⚙️ Setup Guide
+                      </button>
+                    ) : (
+                      <span>GPS Core Status</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-3 bg-slate-950/60 border border-slate-900 rounded-xl space-y-2 text-xs font-mono">
+                  {isLocationLoading ? (
+                    <div className="flex items-center gap-2 text-slate-400">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                      <span>Resolving GPS coordinates...</span>
+                    </div>
+                  ) : coords ? (
+                    <div className="space-y-1">
+                      <div className="flex justify-between items-center text-slate-400 text-[10px]">
+                        <span>LAT: {coords.latitude.toFixed(6)}</span>
+                        <span>LON: {coords.longitude.toFixed(6)}</span>
+                        <span className="text-slate-500">Acc: &plusmn;{Math.round(coords.accuracy)}m</span>
+                      </div>
+                      <div className="border-t border-slate-800/80 my-1 pt-1">
+                        {isGeocoding ? (
+                          <div className="flex items-center gap-1.5 text-slate-500 text-[10px]">
+                            <Loader2 className="w-3 h-3 animate-spin text-cyan-500" />
+                            <span>Reverse geocoding address...</span>
+                          </div>
+                        ) : address ? (
+                          <p className="text-slate-300 text-[10.5px] leading-relaxed line-clamp-2" title={address}>
+                            {address}
+                          </p>
+                        ) : (
+                          <span className="text-slate-500 text-[10px]">Address geocode unavailable</span>
+                        )}
+                      </div>
+                    </div>
                   ) : (
-                    <span>GPS Core Status</span>
+                    <div className="flex items-center gap-2 text-slate-500 text-[10.5px]">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>GPS telemetry inactive. Telemetry will resolve on device capture.</span>
+                    </div>
+                  )}
+
+                  {locationError && (
+                    <div className="p-2.5 bg-rose-950/20 border border-rose-500/20 rounded-lg text-rose-500 text-[10px] flex items-start gap-1.5 leading-relaxed">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{locationError}</span>
+                    </div>
+                  )}
+                  {cameraError && (
+                    <div className="p-2.5 bg-rose-950/20 border border-rose-500/20 rounded-lg text-rose-500 text-[10px] flex items-start gap-1.5 leading-relaxed">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{cameraError}</span>
+                    </div>
                   )}
                 </div>
               </div>
 
-              <div className="p-3 bg-slate-950/60 border border-slate-900 rounded-xl space-y-2 text-xs font-mono">
-                {isLocationLoading ? (
-                  <div className="flex items-center gap-2 text-slate-400">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                    <span>Resolving GPS coordinates...</span>
-                  </div>
-                ) : coords ? (
-                  <div className="space-y-1">
-                    <div className="flex justify-between items-center text-slate-400 text-[10px]">
-                      <span>LAT: {coords.latitude.toFixed(6)}</span>
-                      <span>LON: {coords.longitude.toFixed(6)}</span>
-                      <span className="text-slate-500">Acc: &plusmn;{Math.round(coords.accuracy)}m</span>
-                    </div>
-                    <div className="border-t border-slate-800/80 my-1 pt-1">
-                      {isGeocoding ? (
-                        <div className="flex items-center gap-1.5 text-slate-500 text-[10px]">
-                          <Loader2 className="w-3 h-3 animate-spin text-cyan-500" />
-                          <span>Reverse geocoding address...</span>
-                        </div>
-                      ) : address ? (
-                        <p className="text-slate-300 text-[10.5px] leading-relaxed line-clamp-2" title={address}>
-                          {address}
-                        </p>
-                      ) : (
-                        <span className="text-slate-500 text-[10px]">Address geocode unavailable</span>
-                      )}
-                    </div>
-                  </div>
+              {/* Actions Control Toolbar */}
+              <div className="flex gap-2">
+                {!isCameraActive && !capturedPhoto ? (
+                  <button
+                    type="button"
+                    onClick={startCamera}
+                    className="flex-1 py-3 bg-slate-900 border border-slate-800 hover:border-cyan-500/30 hover:text-cyan-400 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer"
+                  >
+                    <Video className="w-4 h-4 text-cyan-500" />
+                    Activate Camera Feed
+                  </button>
                 ) : (
-                  <div className="flex items-center gap-2 text-slate-500 text-[10.5px]">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>GPS telemetry inactive. Telemetry will resolve on device capture.</span>
-                  </div>
-                )}
+                  <div className="flex w-full gap-2">
+                    <button
+                      type="button"
+                      onClick={captureInfo}
+                      disabled={isLocationLoading || isGeocoding}
+                      className="flex-1 py-3 bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer disabled:opacity-50"
+                    >
+                      {isLocationLoading || isGeocoding ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
+                      ) : (
+                        <Camera className="w-4 h-4 text-slate-950" />
+                      )}
+                      Capture Snapshot & GPS
+                    </button>
 
-                {locationError && (
-                  <div className="p-2.5 bg-rose-950/20 border border-rose-500/20 rounded-lg text-rose-500 text-[10px] flex items-start gap-1.5 leading-relaxed">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{locationError}</span>
-                  </div>
-                )}
-                {cameraError && (
-                  <div className="p-2.5 bg-rose-950/20 border border-rose-500/20 rounded-lg text-rose-500 text-[10px] flex items-start gap-1.5 leading-relaxed">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{cameraError}</span>
+                    {(capturedPhoto || coords) && (
+                      <button
+                        type="button"
+                        onClick={handleReset}
+                        className="px-3 py-3 bg-slate-900 border border-slate-800 hover:text-slate-100 hover:border-slate-700 rounded-xl text-xs transition-all flex items-center justify-center active:scale-[0.99] cursor-pointer"
+                        title="Reset Stream"
+                      >
+                        <RefreshCw className="w-4 h-4 text-slate-400" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
-            </div>
 
-            {/* Actions Control Toolbar */}
-            <div className="flex gap-2">
-              {!isCameraActive && !capturedPhoto ? (
+              {/* Punch in/out triggers */}
+              <div className="flex gap-3 pt-2 border-t border-slate-800/80">
                 <button
                   type="button"
-                  onClick={startCamera}
-                  className="flex-1 py-3 bg-slate-900 border border-slate-800 hover:border-cyan-500/30 hover:text-cyan-400 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer"
+                  onClick={() => handlePunch('punch_in')}
+                  disabled={!capturedPhoto || !coords || isDbActionLoading}
+                  className="flex-1 py-3.5 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-450 text-white rounded-xl text-xs font-bold uppercase tracking-wider shadow-[0_4px_14px_rgba(16,185,129,0.15)] hover:shadow-lg transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-30 disabled:cursor-not-allowed disabled:shadow-none"
                 >
-                  <Video className="w-4 h-4 text-cyan-500" />
-                  Activate Camera Feed
-                </button>
-              ) : (
-                <div className="flex w-full gap-2">
-                  <button
-                    type="button"
-                    onClick={captureInfo}
-                    disabled={isLocationLoading || isGeocoding}
-                    className="flex-1 py-3 bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer disabled:opacity-50"
-                  >
-                    {isLocationLoading || isGeocoding ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
-                    ) : (
-                      <Camera className="w-4 h-4 text-slate-950" />
-                    )}
-                    Capture Snapshot & GPS
-                  </button>
-
-                  {(capturedPhoto || coords) && (
-                    <button
-                      type="button"
-                      onClick={handleReset}
-                      className="px-3 py-3 bg-slate-900 border border-slate-800 hover:text-slate-100 hover:border-slate-700 rounded-xl text-xs transition-all flex items-center justify-center active:scale-[0.99] cursor-pointer"
-                      title="Reset Stream"
-                    >
-                      <RefreshCw className="w-4 h-4 text-slate-400" />
-                    </button>
+                  {isDbActionLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Clock className="w-4 h-4" />
                   )}
-                </div>
-              )}
+                  Punch In
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handlePunch('punch_out')}
+                  disabled={!capturedPhoto || !coords || isDbActionLoading}
+                  className="flex-1 py-3.5 bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-450 text-white rounded-xl text-xs font-bold uppercase tracking-wider shadow-[0_4px_14px_rgba(244,63,94,0.15)] hover:shadow-lg transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-30 disabled:cursor-not-allowed disabled:shadow-none"
+                >
+                  {isDbActionLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Clock className="w-4 h-4" />
+                  )}
+                  Punch Out
+                </button>
+              </div>
+
+              {/* EMPLOYEE TRACKING INTEGRITY STATUS */}
+              <TrackingStatusBanner isPunchedIn={isPunchedInToday} employeeId={selectedUser?.employeeId} />
+
+              {/* EMPLOYEE WORK SESSION */}
+              <ErrorBoundary moduleName="Work Session Widget">
+                <WorkSessionWidget logs={logs} selectedUser={selectedUser} />
+              </ErrorBoundary>
+
             </div>
-
-            {/* Punch in/out triggers */}
-            <div className="flex gap-3 pt-2 border-t border-slate-800/80">
-              <button
-                type="button"
-                onClick={() => handlePunch('punch_in')}
-                disabled={!capturedPhoto || !coords || isDbActionLoading}
-                className="flex-1 py-3.5 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-450 text-white rounded-xl text-xs font-bold uppercase tracking-wider shadow-[0_4px_14px_rgba(16,185,129,0.15)] hover:shadow-lg transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-30 disabled:cursor-not-allowed disabled:shadow-none"
-              >
-                {isDbActionLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Clock className="w-4 h-4" />
-                )}
-                Punch In
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handlePunch('punch_out')}
-                disabled={!capturedPhoto || !coords || isDbActionLoading}
-                className="flex-1 py-3.5 bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-450 text-white rounded-xl text-xs font-bold uppercase tracking-wider shadow-[0_4px_14px_rgba(244,63,94,0.15)] hover:shadow-lg transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-30 disabled:cursor-not-allowed disabled:shadow-none"
-              >
-                {isDbActionLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Clock className="w-4 h-4" />
-                )}
-                Punch Out
-              </button>
-            </div>
-
-            {/* EMPLOYEE TRACKING INTEGRITY STATUS */}
-            <TrackingStatusBanner isPunchedIn={isPunchedInToday} employeeId={selectedUser?.employeeId} />
-
-            {/* EMPLOYEE WORK SESSION */}
-            <ErrorBoundary moduleName="Work Session Widget">
-              <WorkSessionWidget logs={logs} selectedUser={selectedUser} />
-            </ErrorBoundary>
-
-          </div>
           </ErrorBoundary>
         </div>
 
@@ -1739,293 +1739,293 @@ export default function Attendance() {
           <div className="xl:absolute xl:inset-0 h-full w-full">
             <div className="glass-card rounded-2xl border border-white/10 p-5 space-y-5 shadow-xl h-full flex flex-col">
 
-            {/* Header controls & export */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-800/80 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wide">
-                  Attendance History Registry
-                </h3>
-                <p className="text-[10px] text-slate-400 mt-0.5">Showing verified logs matching filter credentials</p>
-              </div>
-
-              {isUserAdmin && (
-                <button
-                  type="button"
-                  onClick={handleExportCSV}
-                  disabled={filteredLogs.length === 0}
-                  className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  <Download className="w-4 h-4" />
-                  Export CSV
-                </button>
-              )}
-            </div>
-
-            {/* Filter Bar */}
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-slate-950/40 p-3 sm:p-4 rounded-2xl border border-slate-800/80 items-center">
-
-              {/* Search Bar */}
-              <div className="sm:col-span-6">
-                <SearchBar
-                  value={searchTerm}
-                  onChange={setSearchTerm}
-                  placeholder="Search by name, ID, address..."
-                  onClear={() => setSearchTerm('')}
-                  resultCount={filteredLogs.length}
-                />
-              </div>
-
-              {/* Type Filter */}
-              <div className="sm:col-span-3 relative h-11 sm:h-12">
-                <select
-                  value={typeFilter}
-                  onChange={(e) => setTypeFilter(e.target.value as any)}
-                  className="w-full h-full appearance-none bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 text-slate-200 rounded-xl sm:rounded-2xl pl-3.5 pr-8 text-xs sm:text-[13px] focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
-                >
-                  <option value="all">All Punches</option>
-                  <option value="punch_in">Punch In Only</option>
-                  <option value="punch_out">Punch Out Only</option>
-                </select>
-                <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
-                  <ChevronDown className="w-4 h-4" />
+              {/* Header controls & export */}
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-800/80 pb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wide">
+                    Attendance History Registry
+                  </h3>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Showing verified logs matching filter credentials</p>
                 </div>
-              </div>
 
-              {/* Date Filter */}
-              <div className="sm:col-span-3 h-11 sm:h-12">
-                <input
-                  type="date"
-                  value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
-                  className="w-full h-full bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 text-slate-200 rounded-xl sm:rounded-2xl px-3 text-xs sm:text-[13px] font-mono focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
-                />
-              </div>
-
-            </div>
-
-            {/* Log View List */}
-            <ErrorBoundary moduleName="Attendance History Registry">
-              {isLogsLoading ? (
-                <div className="space-y-3.5 flex-1 overflow-y-auto pr-1 no-scrollbar max-h-[600px] xl:max-h-none">
-                  {[1, 2, 3, 4].map(idx => (
-                    <div key={idx} className="p-3.5 rounded-xl bg-slate-950/40 border border-slate-900/60 flex gap-3.5 animate-pulse">
-                      <div className="w-14 h-14 rounded-lg bg-slate-900 shrink-0" />
-                      <div className="flex-1 space-y-2 py-0.5">
-                        <div className="flex justify-between items-center">
-                          <div className="h-3 w-28 bg-slate-800 rounded" />
-                          <div className="h-4 w-16 bg-slate-800 rounded" />
-                        </div>
-                        <div className="h-2.5 w-40 bg-slate-850 rounded" />
-                        <div className="h-2.5 w-48 bg-slate-900 rounded" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : filteredLogs.length === 0 ? (
-                <div className="py-16 text-center border-2 border-dashed border-slate-800/80 rounded-xl flex flex-col items-center gap-2">
-                  <Search className="w-10 h-10 text-slate-700" />
-                  <p className="text-xs font-semibold text-slate-400">No logs match your filter search</p>
+                {isUserAdmin && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setSearchTerm('');
-                      setTypeFilter('all');
-                      setDateFilter('');
-                    }}
-                    className="text-[10px] text-cyan-400 font-bold hover:underline cursor-pointer"
+                    onClick={handleExportCSV}
+                    disabled={filteredLogs.length === 0}
+                    className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    Reset Filtering Parameters
+                    <Download className="w-4 h-4" />
+                    Export CSV
                   </button>
+                )}
+              </div>
+
+              {/* Filter Bar */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-slate-950/40 p-3 sm:p-4 rounded-2xl border border-slate-800/80 items-center">
+
+                {/* Search Bar */}
+                <div className="sm:col-span-6">
+                  <SearchBar
+                    value={searchTerm}
+                    onChange={setSearchTerm}
+                    placeholder="Search by name, ID, address..."
+                    onClear={() => setSearchTerm('')}
+                    resultCount={filteredLogs.length}
+                  />
                 </div>
-              ) : (
-                <div className="space-y-3.5 xl:flex-1 xl:overflow-y-auto xl:pr-1 no-scrollbar">
-                  {visibleLogs.map((log) => {
-                    const isPunchIn = log.type === 'punch_in';
-                    const logDate = safeToDate(log.timestamp);
 
-                    let workDuration = '';
-                    let punchInTime = '';
-                    if (!isPunchIn && log.employeeId) {
-                      const key = `${log.employeeId}_${logDate.toDateString()}`;
-                      const correspondingPunchInDate = punchInLookup.get(key);
-                      if (correspondingPunchInDate && correspondingPunchInDate.getTime() < logDate.getTime()) {
-                        const inTime = correspondingPunchInDate.getTime();
-                        const diffMs = logDate.getTime() - inTime;
-                        const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
-                        const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-                        workDuration = `${diffHrs}h ${diffMins}m`;
-                        punchInTime = correspondingPunchInDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                      }
-                    }
+                {/* Type Filter */}
+                <div className="sm:col-span-3 relative h-11 sm:h-12">
+                  <select
+                    value={typeFilter}
+                    onChange={(e) => setTypeFilter(e.target.value as any)}
+                    className="w-full h-full appearance-none bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 text-slate-200 rounded-xl sm:rounded-2xl pl-3.5 pr-8 text-xs sm:text-[13px] focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
+                  >
+                    <option value="all">All Punches</option>
+                    <option value="punch_in">Punch In Only</option>
+                    <option value="punch_out">Punch Out Only</option>
+                  </select>
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
+                    <ChevronDown className="w-4 h-4" />
+                  </div>
+                </div>
 
-                    return (
-                      <div
-                        key={log.id}
-                        className="scroll-list-item p-3.5 rounded-xl bg-slate-950/40 border border-slate-900/60 hover:border-slate-800 transition-colors flex gap-3.5"
-                      >
-                        {/* Photo Thumbnail */}
-                        <div
-                          onClick={() => {
-                            if (log.photoUrl) {
-                              setViewerPhoto({
-                                url: log.photoUrl,
-                                name: `${log.userName || 'Employee'} (${log.employeeId || 'ID'}) - ${isPunchIn ? 'Punch In' : 'Punch Out'}`
-                              });
-                            }
-                          }}
-                          className="w-14 h-14 rounded-lg bg-slate-950 border border-slate-800 overflow-hidden shrink-0 cursor-pointer hover:border-cyan-500/50 relative group"
-                          title="Click to view photo"
-                        >
-                          {log.photoUrl ? (
-                            <>
-                              <img
-                                src={log.photoUrl}
-                                alt="Punch"
-                                loading="lazy"
-                                decoding="async"
-                                className="w-full h-full object-cover"
-                              />
-                              <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                                <Eye className="w-3.5 h-3.5 text-white" />
-                              </div>
-                            </>
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center bg-slate-900">
-                              <Camera className="w-4 h-4 text-slate-600" />
-                            </div>
-                          )}
-                        </div>
+                {/* Date Filter */}
+                <div className="sm:col-span-3 h-11 sm:h-12">
+                  <input
+                    type="date"
+                    value={dateFilter}
+                    onChange={(e) => setDateFilter(e.target.value)}
+                    className="w-full h-full bg-slate-900/70 border border-slate-800/90 hover:border-slate-700/80 focus:border-cyan-500/60 focus:ring-2 focus:ring-cyan-500/20 text-slate-200 rounded-xl sm:rounded-2xl px-3 text-xs sm:text-[13px] font-mono focus:outline-none transition-all cursor-pointer shadow-[inset_0_2px_4px_rgba(0,0,0,0.2)]"
+                  />
+                </div>
 
-                        {/* Log details */}
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <h4 className="text-xs font-bold text-slate-100 truncate flex items-center gap-1.5">
-                                {log.userName || 'APEC Staff'}
-                                <span className="text-[8.5px] font-mono text-slate-500 bg-slate-950 px-1 py-0.2 rounded border border-slate-900">
-                                  {log.employeeId || 'MEMBER'}
-                                </span>
-                              </h4>
-                              <p className="text-[9.5px] text-slate-400 font-mono mt-0.5">{log.userEmail || ''}</p>
-                            </div>
-                            {/* Punch Type Badge */}
-                            <div className="flex flex-col items-end gap-1.5 shrink-0">
-                              <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${isPunchIn
-                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 shadow-[0_0_8px_rgba(16,185,129,0.05)]'
-                                : 'bg-rose-500/10 text-rose-455 border-rose-500/20 shadow-[0_0_8px_rgba(244,63,94,0.05)]'
-                                }`}>
-                                {isPunchIn ? 'Punch In' : 'Punch Out'}
-                              </span>
-                              {isPunchIn && log.geofenceStatus && (
-                                <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${log.geofenceStatus.status === 'Verified'
-                                  ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20 shadow-[0_0_8px_rgba(6,182,212,0.05)]'
-                                  : log.geofenceStatus.status === 'Off-Site'
-                                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/20 shadow-[0_0_8px_rgba(245,158,11,0.05)]'
-                                    : 'bg-slate-500/10 text-slate-400 border-slate-500/20'
-                                  }`}>
-                                  {log.geofenceStatus.status === 'Verified' && '📍 Verified On-Site'}
-                                  {log.geofenceStatus.status === 'Off-Site' && `⚠️ Off-Site (${((Number(log.geofenceStatus.distanceMeters) || 0) / 1000).toFixed(2)} km)`}
-                                  {log.geofenceStatus.status === 'Unscheduled' && 'Unscheduled'}
-                                </span>
-                              )}
-                            </div>
+              </div>
+
+              {/* Log View List */}
+              <ErrorBoundary moduleName="Attendance History Registry">
+                {isLogsLoading ? (
+                  <div className="space-y-3.5 flex-1 overflow-y-auto pr-1 no-scrollbar max-h-[600px] xl:max-h-none">
+                    {[1, 2, 3, 4].map(idx => (
+                      <div key={idx} className="p-3.5 rounded-xl bg-slate-950/40 border border-slate-900/60 flex gap-3.5 animate-pulse">
+                        <div className="w-14 h-14 rounded-lg bg-slate-900 shrink-0" />
+                        <div className="flex-1 space-y-2 py-0.5">
+                          <div className="flex justify-between items-center">
+                            <div className="h-3 w-28 bg-slate-800 rounded" />
+                            <div className="h-4 w-16 bg-slate-800 rounded" />
                           </div>
-
-                          {/* Location address */}
-                          <div className="pt-1 flex flex-col gap-0.5 text-[10px] text-slate-450 leading-relaxed font-mono">
-                            <div 
-                              onClick={() => setExpandedLocationLogId(expandedLocationLogId === log.id ? null : log.id)}
-                              className="flex items-start gap-1 cursor-pointer group/loc"
-                              title="Click to expand/collapse full address"
-                            >
-                              <MapPin className="w-3 h-3 text-slate-500 group-hover/loc:text-cyan-400 shrink-0 mt-0.5 transition-colors" />
-                              <span className={`flex-1 transition-all ${expandedLocationLogId === log.id ? 'break-words text-slate-300' : 'truncate'} group-hover/loc:text-slate-300`}>
-                                {log.location?.address || 'Unknown coordinates'}
-                              </span>
-                            </div>
-                            {isPunchIn && log.geofenceStatus && log.geofenceStatus.assignedProjectName && (
-                              <div className="text-[9.5px] text-slate-500 pl-4">
-                                Assigned Target: <span className="text-slate-400 font-semibold">{log.geofenceStatus.assignedProjectName}</span>
-                              </div>
-                            )}
-                            {!isPunchIn && workDuration && (
-                              <div className="flex items-center gap-3 mt-2 p-2 bg-slate-900/60 rounded-lg border border-slate-800">
-                                <div className="flex items-center gap-1.5 text-emerald-400">
-                                  <Clock className="w-3.5 h-3.5" />
-                                  <span className="font-semibold text-[10px]">In: {punchInTime}</span>
-                                </div>
-                                <div className="w-px h-3 bg-slate-700"></div>
-                                <div className="flex items-center gap-1.5 text-cyan-400">
-                                  <Loader2 className="w-3.5 h-3.5" />
-                                  <span className="font-semibold text-[10px]">Work Duration: {workDuration}</span>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Date and actions */}
-                          <div className="pt-1.5 border-t border-slate-900/60 flex flex-wrap justify-between items-center gap-2 text-[9px] text-slate-500 font-mono">
-                            <div className="flex items-center gap-1.5">
-                              <Calendar className="w-3 h-3" />
-                              <span>{logDate.toLocaleDateString()}</span>
-                              <span className="text-slate-700">|</span>
-                              <Clock className={`w-3 h-3 ${isPunchIn ? 'text-emerald-400' : 'text-rose-400'}`} />
-                              <span className={`${isPunchIn ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}`}>
-                                {logDate.toLocaleTimeString()}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-2.5 shrink-0">
-                              {/* Map trigger link */}
-                              {log.location?.latitude && log.location?.longitude && (
-                                <a
-                                  href={`https://www.google.com/maps/search/?api=1&query=${log.location.latitude},${log.location.longitude}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 hover:underline font-bold"
-                                >
-                                  <MapIcon className="w-3 h-3" />
-                                  Inspect GPS Map
-                                </a>
-                              )}
-
-                              {/* Admin Delete Action */}
-                              {isUserAdmin && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setDeletingLog(log);
-                                    setDeleteReason('');
-                                  }}
-                                  className="text-rose-400 hover:text-rose-300 flex items-center gap-1 hover:underline font-bold transition-colors cursor-pointer"
-                                  title="Delete attendance record (Admin only)"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  Delete
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
+                          <div className="h-2.5 w-40 bg-slate-850 rounded" />
+                          <div className="h-2.5 w-48 bg-slate-900 rounded" />
                         </div>
                       </div>
-                    );
-                  })}
+                    ))}
+                  </div>
+                ) : filteredLogs.length === 0 ? (
+                  <div className="py-16 text-center border-2 border-dashed border-slate-800/80 rounded-xl flex flex-col items-center gap-2">
+                    <Search className="w-10 h-10 text-slate-700" />
+                    <p className="text-xs font-semibold text-slate-400">No logs match your filter search</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchTerm('');
+                        setTypeFilter('all');
+                        setDateFilter('');
+                      }}
+                      className="text-[10px] text-cyan-400 font-bold hover:underline cursor-pointer"
+                    >
+                      Reset Filtering Parameters
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-3.5 xl:flex-1 xl:overflow-y-auto xl:pr-1 no-scrollbar">
+                    {visibleLogs.map((log) => {
+                      const isPunchIn = log.type === 'punch_in';
+                      const logDate = safeToDate(log.timestamp);
 
-                  {filteredLogs.length > logLimit && (
-                    <div className="pt-2 pb-1 flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() => setLogLimit(prev => prev + 25)}
-                        className="px-4 py-2 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-cyan-400 text-xs font-semibold rounded-xl transition-all shadow-sm active:scale-95"
-                      >
-                        Load More Logs ({filteredLogs.length - logLimit} remaining)
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </ErrorBoundary>
+                      let workDuration = '';
+                      let punchInTime = '';
+                      if (!isPunchIn && log.employeeId) {
+                        const key = `${log.employeeId}_${logDate.toDateString()}`;
+                        const correspondingPunchInDate = punchInLookup.get(key);
+                        if (correspondingPunchInDate && correspondingPunchInDate.getTime() < logDate.getTime()) {
+                          const inTime = correspondingPunchInDate.getTime();
+                          const diffMs = logDate.getTime() - inTime;
+                          const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
+                          const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+                          workDuration = `${diffHrs}h ${diffMins}m`;
+                          punchInTime = correspondingPunchInDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                        }
+                      }
+
+                      return (
+                        <div
+                          key={log.id}
+                          className="scroll-list-item p-3.5 rounded-xl bg-slate-950/40 border border-slate-900/60 hover:border-slate-800 transition-colors flex gap-3.5"
+                        >
+                          {/* Photo Thumbnail */}
+                          <div
+                            onClick={() => {
+                              if (log.photoUrl) {
+                                setViewerPhoto({
+                                  url: log.photoUrl,
+                                  name: `${log.userName || 'Employee'} (${log.employeeId || 'ID'}) - ${isPunchIn ? 'Punch In' : 'Punch Out'}`
+                                });
+                              }
+                            }}
+                            className="w-14 h-14 rounded-lg bg-slate-950 border border-slate-800 overflow-hidden shrink-0 cursor-pointer hover:border-cyan-500/50 relative group"
+                            title="Click to view photo"
+                          >
+                            {log.photoUrl ? (
+                              <>
+                                <img
+                                  src={log.photoUrl}
+                                  alt="Punch"
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover"
+                                />
+                                <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                  <Eye className="w-3.5 h-3.5 text-white" />
+                                </div>
+                              </>
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center bg-slate-900">
+                                <Camera className="w-4 h-4 text-slate-600" />
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Log details */}
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <h4 className="text-xs font-bold text-slate-100 truncate flex items-center gap-1.5">
+                                  {log.userName || 'APEC Staff'}
+                                  <span className="text-[8.5px] font-mono text-slate-500 bg-slate-950 px-1 py-0.2 rounded border border-slate-900">
+                                    {log.employeeId || 'MEMBER'}
+                                  </span>
+                                </h4>
+                                <p className="text-[9.5px] text-slate-400 font-mono mt-0.5">{log.userEmail || ''}</p>
+                              </div>
+                              {/* Punch Type Badge */}
+                              <div className="flex flex-col items-end gap-1.5 shrink-0">
+                                <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${isPunchIn
+                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 shadow-[0_0_8px_rgba(16,185,129,0.05)]'
+                                  : 'bg-rose-500/10 text-rose-455 border-rose-500/20 shadow-[0_0_8px_rgba(244,63,94,0.05)]'
+                                  }`}>
+                                  {isPunchIn ? 'Punch In' : 'Punch Out'}
+                                </span>
+                                {isPunchIn && log.geofenceStatus && (
+                                  <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${log.geofenceStatus.status === 'Verified'
+                                    ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20 shadow-[0_0_8px_rgba(6,182,212,0.05)]'
+                                    : log.geofenceStatus.status === 'Off-Site'
+                                      ? 'bg-amber-500/10 text-amber-400 border-amber-500/20 shadow-[0_0_8px_rgba(245,158,11,0.05)]'
+                                      : 'bg-slate-500/10 text-slate-400 border-slate-500/20'
+                                    }`}>
+                                    {log.geofenceStatus.status === 'Verified' && '📍 Verified On-Site'}
+                                    {log.geofenceStatus.status === 'Off-Site' && `⚠️ Off-Site (${((Number(log.geofenceStatus.distanceMeters) || 0) / 1000).toFixed(2)} km)`}
+                                    {log.geofenceStatus.status === 'Unscheduled' && 'Unscheduled'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Location address */}
+                            <div className="pt-1 flex flex-col gap-0.5 text-[10px] text-slate-450 leading-relaxed font-mono">
+                              <div
+                                onClick={() => setExpandedLocationLogId(expandedLocationLogId === log.id ? null : log.id)}
+                                className="flex items-start gap-1 cursor-pointer group/loc"
+                                title="Click to expand/collapse full address"
+                              >
+                                <MapPin className="w-3 h-3 text-slate-500 group-hover/loc:text-cyan-400 shrink-0 mt-0.5 transition-colors" />
+                                <span className={`flex-1 transition-all ${expandedLocationLogId === log.id ? 'break-words text-slate-300' : 'truncate'} group-hover/loc:text-slate-300`}>
+                                  {log.location?.address || 'Unknown coordinates'}
+                                </span>
+                              </div>
+                              {isPunchIn && log.geofenceStatus && log.geofenceStatus.assignedProjectName && (
+                                <div className="text-[9.5px] text-slate-500 pl-4">
+                                  Assigned Target: <span className="text-slate-400 font-semibold">{log.geofenceStatus.assignedProjectName}</span>
+                                </div>
+                              )}
+                              {!isPunchIn && workDuration && (
+                                <div className="flex items-center gap-3 mt-2 p-2 bg-slate-900/60 rounded-lg border border-slate-800">
+                                  <div className="flex items-center gap-1.5 text-emerald-400">
+                                    <Clock className="w-3.5 h-3.5" />
+                                    <span className="font-semibold text-[10px]">In: {punchInTime}</span>
+                                  </div>
+                                  <div className="w-px h-3 bg-slate-700"></div>
+                                  <div className="flex items-center gap-1.5 text-cyan-400">
+                                    <Loader2 className="w-3.5 h-3.5" />
+                                    <span className="font-semibold text-[10px]">Work Duration: {workDuration}</span>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Date and actions */}
+                            <div className="pt-1.5 border-t border-slate-900/60 flex flex-wrap justify-between items-center gap-2 text-[9px] text-slate-500 font-mono">
+                              <div className="flex items-center gap-1.5">
+                                <Calendar className="w-3 h-3" />
+                                <span>{logDate.toLocaleDateString()}</span>
+                                <span className="text-slate-700">|</span>
+                                <Clock className={`w-3 h-3 ${isPunchIn ? 'text-emerald-400' : 'text-rose-400'}`} />
+                                <span className={`${isPunchIn ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}`}>
+                                  {logDate.toLocaleTimeString()}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                {/* Map trigger link */}
+                                {log.location?.latitude && log.location?.longitude && (
+                                  <a
+                                    href={`https://www.google.com/maps/search/?api=1&query=${log.location.latitude},${log.location.longitude}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 hover:underline font-bold"
+                                  >
+                                    <MapIcon className="w-3 h-3" />
+                                    Inspect GPS Map
+                                  </a>
+                                )}
+
+                                {/* Admin Delete Action */}
+                                {isUserAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeletingLog(log);
+                                      setDeleteReason('');
+                                    }}
+                                    className="text-rose-400 hover:text-rose-300 flex items-center gap-1 hover:underline font-bold transition-colors cursor-pointer"
+                                    title="Delete attendance record (Admin only)"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {filteredLogs.length > logLimit && (
+                      <div className="pt-2 pb-1 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setLogLimit(prev => prev + 25)}
+                          className="px-4 py-2 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-cyan-400 text-xs font-semibold rounded-xl transition-all shadow-sm active:scale-95"
+                        >
+                          Load More Logs ({filteredLogs.length - logLimit} remaining)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </ErrorBoundary>
 
             </div>
           </div>

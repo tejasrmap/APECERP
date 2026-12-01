@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import SecureSessionLoader from './SecureSessionLoader';
 import ErrorBoundary from './common/ErrorBoundary';
-import { SantaHat, ChristmasSnowOverlay } from './christmas';
+import { SantaHat, ChristmasSnowOverlay, ChristmasHeaderGarland, ChristmasTreeWidget } from './christmas';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -131,9 +131,11 @@ export default function Login() {
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_30%,#05070c_80%)]" />
       </div>
 
-      {/* Global Christmas Crystal Snowfall (Isolated) */}
+      {/* Global Christmas Crystal Snowfall & Header Garland (Isolated) */}
       <ErrorBoundary fallback={null}>
+        <ChristmasHeaderGarland />
         <ChristmasSnowOverlay />
+        <ChristmasTreeWidget />
       </ErrorBoundary>
 
       <motion.div

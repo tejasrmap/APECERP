@@ -116,10 +116,9 @@ export const SantaSleighAnimation: React.FC = React.memo(() => {
         className="absolute top-12 left-0 w-72 sm:w-80 h-28"
         style={{
           animation: 'flyAcrossScreen 9s cubic-bezier(0.25, 0.1, 0.25, 1) forwards',
-          willChange: 'transform',
         }}
       >
-        <svg viewBox="0 0 320 120" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-full h-full drop-shadow-[0_8px_16px_rgba(0,0,0,0.6)]">
+        <svg viewBox="0 0 320 120" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
           {/* Stardust Trail */}
           <path
             d="M 10 70 Q 60 65 110 72 Q 160 76 210 68"
@@ -221,7 +220,7 @@ export const SantaSleighAnimation: React.FC = React.memo(() => {
 
       {/* Santa Surprise Floating Pill */}
       {showSurprisePill && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-[#0c1322]/95 backdrop-blur-md border border-amber-400/40 shadow-[0_10px_30px_rgba(251,191,36,0.25)] text-amber-300 text-xs font-bold flex items-center gap-2 animate-bounce">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-[#0c1322]/95 border border-amber-400/40 text-amber-300 text-xs font-bold flex items-center gap-2">
           <span className="text-base">🎁</span>
           <span>Santa left a little Christmas surprise!</span>
         </div>

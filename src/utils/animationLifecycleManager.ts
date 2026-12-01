@@ -64,17 +64,16 @@ class AnimationLifecycleManager {
     }
 
     // 2. Determine initial performance tier
-    const isNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+    // Use 'adaptive' on Android & lower-spec older phones so lightweight snow and festive
+    // decoratives stay visible and smooth, reserving 'low' for reduced-motion, <15% battery, or killswitch.
     const isMobile = window.innerWidth < 768 || Capacitor.isNativePlatform();
     const nav: any = navigator;
     const deviceMemory = nav.deviceMemory || 4; // GB RAM estimate if supported
     const hardwareConcurrency = nav.hardwareConcurrency || 4;
 
-    if (isNativeAndroid || this.isEmergencyDisabled || this.isReducedMotion || deviceMemory <= 3 || hardwareConcurrency <= 2) {
-      // Native Android WebView (e.g. OnePlus Nord 2 / Mali-G77): enforce static festive 'low' tier
-      // to guarantee zero continuous GPU compositing loops, zero snowfall stalls, and zero OOM crashes.
+    if (this.isEmergencyDisabled || this.isReducedMotion) {
       this.performanceTier = 'low';
-    } else if (isMobile) {
+    } else if (isMobile || deviceMemory <= 3 || hardwareConcurrency <= 2) {
       this.performanceTier = 'adaptive';
     } else {
       this.performanceTier = 'full';
@@ -125,9 +124,14 @@ class AnimationLifecycleManager {
       }).catch(() => {});
     }
 
-    // 6. Start lightweight FPS degradation observer on mobile web only (skip on 'low' / native Android)
+    // 6. Start lightweight FPS degradation observer after initial hydration warm-up
+    // Uses conservative thresholds so older 30fps devices keep adaptive snow unless truly stalling.
     if (isMobile && this.performanceTier !== 'low') {
-      this.startFpsMonitoring();
+      setTimeout(() => {
+        if (this.isForeground && this.performanceTier !== 'low') {
+          this.startFpsMonitoring();
+        }
+      }, 4500);
     }
   }
 
@@ -167,7 +171,7 @@ class AnimationLifecycleManager {
       const delta = now - this.lastFrameTime;
       this.lastFrameTime = now;
 
-      if (delta > 45) { // Frame took > 45ms (< 22 FPS) = significant jank
+      if (delta > 75) { // Severe frame stall (< 13 FPS)
         this.jankCount++;
       }
 
@@ -175,9 +179,9 @@ class AnimationLifecycleManager {
       if (sampleFrames < maxSamples) {
         this.rafId = requestAnimationFrame(checkFrame);
       } else {
-        // If more than 8 jank frames occurred during 60 frames, downgrade tier!
-        if (this.jankCount >= 8) {
-          console.warn('Performance degradation detected on Android device, downgrading animation tier to LOW');
+        // Only downgrade if sustained severe stalls (>= 18 of 60 frames > 75ms)
+        if (this.jankCount >= 18) {
+          console.warn('Severe rendering stall detected on device, downgrading animation tier to LOW');
           this.performanceTier = 'low';
           this.notify();
         }

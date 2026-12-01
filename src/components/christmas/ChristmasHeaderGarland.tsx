@@ -36,31 +36,40 @@ export const ChristmasHeaderGarland: React.FC = React.memo(() => {
         }
       `}</style>
 
-      {/* Pine Swag Wire */}
+      {/* Pine Swag Wire & Subtle Fairy Lights */}
       <svg
-        className="w-full h-2 sm:h-2.5 text-emerald-900/30"
-        viewBox="0 0 1200 16"
+        className="w-full h-2.5 sm:h-3 text-emerald-700/45"
+        viewBox="0 0 1200 20"
         preserveAspectRatio="none"
-        fill="currentColor"
+        fill="none"
       >
-        <path d="M0,0 Q300,12 600,4 Q900,12 1200,0 L1200,0 L0,0 Z" />
+        <path
+          d="M0,0 Q150,14 300,3 Q450,15 600,3 Q750,15 900,3 Q1050,14 1200,0"
+          stroke="currentColor"
+          strokeWidth="2.5"
+        />
+        <circle cx="220" cy="7" r="2.2" fill="#fbbf24" opacity="0.75" />
+        <circle cx="450" cy="8" r="2.2" fill="#fb7185" opacity="0.75" />
+        <circle cx="600" cy="4" r="2.2" fill="#34d399" opacity="0.75" />
+        <circle cx="750" cy="8" r="2.2" fill="#38bdf8" opacity="0.75" />
+        <circle cx="980" cy="7" r="2.2" fill="#fbbf24" opacity="0.75" />
       </svg>
 
-      {/* Hanging Ornaments Array - Positioned in the middle void between left controls & right controls */}
-      <div className="relative w-full h-full flex justify-around px-24 sm:px-36 max-w-5xl mx-auto -mt-1">
+      {/* Hanging Ornaments Array - Visible on both mobile and desktop without obstructing header buttons */}
+      <div className="relative w-full h-full flex justify-around px-16 sm:px-36 max-w-5xl mx-auto -mt-1.5">
         
-        {/* Ornament 1: Ruby Glass Bauble (desktop/tablet only) */}
+        {/* Ornament 1: Ruby Glass Bauble */}
         <div
-          className="garland-item hidden sm:flex flex-col items-center origin-top"
+          className="garland-item flex flex-col items-center origin-top"
           style={{ animation: isLowTier ? 'none' : 'swingSubtleA 3.6s ease-in-out infinite' }}
         >
-          <div className="w-[1px] h-2.5 sm:h-3.5 bg-amber-400/50" />
-          <div className="w-3 sm:w-3.5 h-3 sm:h-3.5 rounded-full bg-gradient-to-br from-rose-400 to-rose-800 border border-rose-300/40 relative shadow-sm">
-            <div className="absolute top-0.5 left-0.5 w-0.8 h-0.8 rounded-full bg-white/70" />
+          <div className="w-[1px] h-1.5 sm:h-3.5 bg-amber-400/50" />
+          <div className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full bg-gradient-to-br from-rose-400 to-rose-800 border border-rose-300/40 relative">
+            <div className="absolute top-0.5 left-0.5 w-0.5 h-0.5 rounded-full bg-white/70" />
           </div>
         </div>
 
-        {/* Ornament 2: Small Golden Bell (Compact on mobile) */}
+        {/* Ornament 2: Small Golden Bell */}
         <div
           className="garland-item flex flex-col items-center origin-top"
           style={{ animation: isLowTier ? 'none' : 'swingSubtleB 4s ease-in-out infinite', animationDelay: '0.3s' }}
@@ -71,13 +80,13 @@ export const ChristmasHeaderGarland: React.FC = React.memo(() => {
           </svg>
         </div>
 
-        {/* Ornament 3: Ice Cyan Crystal Ball (Desktop only) */}
+        {/* Ornament 3: Ice Cyan Crystal Ball */}
         <div
-          className="garland-item hidden md:flex flex-col items-center origin-top"
+          className="garland-item hidden sm:flex flex-col items-center origin-top"
           style={{ animation: isLowTier ? 'none' : 'swingSubtleA 3.8s ease-in-out infinite', animationDelay: '0.8s' }}
         >
           <div className="w-[1px] h-4 bg-cyan-300/50" />
-          <div className="w-3 h-3 rounded-full bg-gradient-to-br from-cyan-300 to-cyan-700 border border-cyan-200/40 relative shadow-sm">
+          <div className="w-3 h-3 rounded-full bg-gradient-to-br from-cyan-300 to-cyan-700 border border-cyan-200/40 relative">
             <div className="absolute top-0.5 left-0.5 w-0.5 h-0.5 rounded-full bg-white/80" />
           </div>
         </div>
@@ -88,18 +97,18 @@ export const ChristmasHeaderGarland: React.FC = React.memo(() => {
           style={{ animation: isLowTier ? 'none' : 'swingSubtleA 4.2s ease-in-out infinite', animationDelay: '0.6s' }}
         >
           <div className="w-[1px] h-1.5 sm:h-2.5 bg-amber-400/50" />
-          <div className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full bg-gradient-to-br from-amber-300 to-amber-700 border border-amber-300/40 relative shadow-sm">
+          <div className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full bg-gradient-to-br from-amber-300 to-amber-700 border border-amber-300/40 relative">
             <div className="absolute top-0.5 left-0.5 w-0.5 h-0.5 rounded-full bg-white/70" />
           </div>
         </div>
 
-        {/* Ornament 5: Festive Emerald Bauble (Desktop only) */}
+        {/* Ornament 5: Festive Emerald Bauble */}
         <div
           className="garland-item hidden sm:flex flex-col items-center origin-top"
           style={{ animation: isLowTier ? 'none' : 'swingSubtleB 3.7s ease-in-out infinite', animationDelay: '1.1s' }}
         >
           <div className="w-[1px] h-3.5 bg-emerald-300/50" />
-          <div className="w-3 h-3 rounded-full bg-gradient-to-br from-emerald-300 to-emerald-800 border border-emerald-300/40 relative shadow-sm">
+          <div className="w-3 h-3 rounded-full bg-gradient-to-br from-emerald-300 to-emerald-800 border border-emerald-300/40 relative">
             <div className="absolute top-0.5 left-0.5 w-0.5 h-0.5 rounded-full bg-white/70" />
           </div>
         </div>
