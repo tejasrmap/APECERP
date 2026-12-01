@@ -18,6 +18,8 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -96,9 +98,16 @@ public class LocationService extends Service {
     private final Runnable heartbeatRunnable = new Runnable() {
         @Override
         public void run() {
-            sendHeartbeatToFirestore();
-            ensureActiveLocationFix();
-            heartbeatHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS);
+            try {
+                sendHeartbeatToFirestore();
+                ensureActiveLocationFix();
+            } catch (Throwable t) {
+                Log.e(TAG, "Unexpected error in heartbeat tick", t);
+            } finally {
+                if (isServiceRunning) {
+                    heartbeatHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS);
+                }
+            }
         }
     };
 
@@ -522,7 +531,8 @@ public class LocationService extends Service {
     public void onDestroy() {
         isServiceRunning = false;
         super.onDestroy();
-        heartbeatHandler.removeCallbacks(heartbeatRunnable);
+        heartbeatHandler.removeCallbacksAndMessages(null);
+        mainHandler.removeCallbacksAndMessages(null);
 
         if (gpsStateReceiver != null) {
             try {
@@ -583,20 +593,24 @@ public class LocationService extends Service {
     }
 
     private void updateNotification(String text) {
-        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager == null) return;
+        try {
+            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager == null) return;
 
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("APEC Shift Tracking Active")
-                .setContentText(text)
-                .setSmallIcon(R.drawable.ic_stat_location)
-                .setOngoing(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setCategory(NotificationCompat.CATEGORY_SERVICE)
-                .setOnlyAlertOnce(true)
-                .build();
+            Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setContentTitle("APEC Shift Tracking Active")
+                    .setContentText(text)
+                    .setSmallIcon(R.drawable.ic_stat_location)
+                    .setOngoing(true)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                    .setOnlyAlertOnce(true)
+                    .build();
 
-        manager.notify(NOTIFICATION_ID, notification);
+            manager.notify(NOTIFICATION_ID, notification);
+        } catch (Throwable t) {
+            Log.w(TAG, "Notification update skipped safely", t);
+        }
     }
 
     private void createNotificationChannel() {
@@ -778,13 +792,17 @@ public class LocationService extends Service {
 
         boolean isGpsEnabled = false;
         boolean isNetworkLocEnabled = false;
-        if (androidLocationManager != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                isGpsEnabled = androidLocationManager.isLocationEnabled();
-            } else {
-                isGpsEnabled = androidLocationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+        try {
+            if (androidLocationManager != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    isGpsEnabled = androidLocationManager.isLocationEnabled();
+                } else {
+                    isGpsEnabled = androidLocationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+                }
+                isNetworkLocEnabled = androidLocationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
             }
-            isNetworkLocEnabled = androidLocationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+        } catch (Throwable t) {
+            Log.w(TAG, "LocationManager status check fallback", t);
         }
 
         boolean finePerm = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
@@ -798,19 +816,34 @@ public class LocationService extends Service {
         else if (finePerm) permStatus = "FINE";
         else if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) permStatus = "COARSE";
 
-        // Battery level
+        // Battery level (guarded against OEM/OS quirks)
         int battery = -1;
-        BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
-        if (bm != null) {
-            battery = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        try {
+            BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+            if (bm != null) {
+                battery = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "BatteryManager read skipped", t);
         }
 
-        // Network status
-        boolean online = false;
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        if (cm != null) {
-            NetworkInfo activeNetwork = cm.getActiveNetworkInfo();
-            online = activeNetwork != null && activeNetwork.isConnectedOrConnecting();
+        // Network status (guarded against SecurityException / missing state)
+        boolean online = true;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    Network activeNet = cm.getActiveNetwork();
+                    NetworkCapabilities caps = activeNet != null ? cm.getNetworkCapabilities(activeNet) : null;
+                    online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                } else {
+                    NetworkInfo activeNetwork = cm.getActiveNetworkInfo();
+                    online = activeNetwork != null && activeNetwork.isConnectedOrConnecting();
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "ConnectivityManager status check skipped safely", t);
+            online = true;
         }
 
         final boolean fGpsEnabled = isGpsEnabled;
@@ -877,14 +910,20 @@ public class LocationService extends Service {
                     fields.put("timestamp", new org.json.JSONObject().put("timestampValue", timestamp));
 
                     if (lastLat != null && lastLng != null) {
-                        org.json.JSONObject locFields = new org.json.JSONObject();
-                        locFields.put("latitude", new org.json.JSONObject().put("doubleValue", Double.parseDouble(lastLat)));
-                        locFields.put("longitude", new org.json.JSONObject().put("doubleValue", Double.parseDouble(lastLng)));
-                        locFields.put("isMock", new org.json.JSONObject().put("booleanValue", lastIsMock));
-                        org.json.JSONObject locMap = new org.json.JSONObject();
-                        locMap.put("mapValue", new org.json.JSONObject().put("fields", locFields));
-                        fields.put("lastValidLocation", locMap);
-                        fields.put("lastValidLocationTime", new org.json.JSONObject().put("stringValue", sdf.format(new Date(lastLocTime))));
+                        try {
+                            double parsedLat = Double.parseDouble(lastLat);
+                            double parsedLng = Double.parseDouble(lastLng);
+                            org.json.JSONObject locFields = new org.json.JSONObject();
+                            locFields.put("latitude", new org.json.JSONObject().put("doubleValue", parsedLat));
+                            locFields.put("longitude", new org.json.JSONObject().put("doubleValue", parsedLng));
+                            locFields.put("isMock", new org.json.JSONObject().put("booleanValue", lastIsMock));
+                            org.json.JSONObject locMap = new org.json.JSONObject();
+                            locMap.put("mapValue", new org.json.JSONObject().put("fields", locFields));
+                            fields.put("lastValidLocation", locMap);
+                            if (lastLocTime > 0) {
+                                fields.put("lastValidLocationTime", new org.json.JSONObject().put("stringValue", sdf.format(new Date(lastLocTime))));
+                            }
+                        } catch (NumberFormatException ignored) {}
                     }
 
                     org.json.JSONObject body = new org.json.JSONObject();
@@ -896,6 +935,25 @@ public class LocationService extends Service {
                     }
 
                     int code = conn.getResponseCode();
+                    if (code == 401 || code == 403) {
+                        Log.w(TAG, "Heartbeat token rejected (" + code + "); invalidating cache and retrying once.");
+                        invalidateCachedIdToken();
+                        String freshToken = getOrRefreshIdToken(apiKey, refreshToken);
+                        if (freshToken != null) {
+                            conn.disconnect();
+                            conn = (HttpURLConnection) url.openConnection();
+                            conn.setRequestMethod("POST");
+                            conn.setRequestProperty("Content-Type", "application/json");
+                            conn.setRequestProperty("Authorization", "Bearer " + freshToken);
+                            conn.setDoOutput(true);
+                            conn.setConnectTimeout(8000);
+                            conn.setReadTimeout(8000);
+                            try (OutputStream osRetry = conn.getOutputStream()) {
+                                osRetry.write(postData);
+                            }
+                            code = conn.getResponseCode();
+                        }
+                    }
                     Log.d(TAG, "Heartbeat write response: " + code);
                 } catch (Exception e) {
                     Log.w(TAG, "Heartbeat write network error (will retry next interval): " + e.getMessage());
