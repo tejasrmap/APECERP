@@ -76,6 +76,8 @@ const safeFormatDateOnly = (ts: any): string => {
 };
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
+const NativeTracking = registerPlugin<any>('NativeTracking');
+const BatteryOpt = registerPlugin<any>('BatteryOpt');
 
 const getHaversineDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
   const R = 6371e3; // Earth radius in meters
@@ -290,6 +292,7 @@ export default function Attendance() {
   const streamRef = useRef<MediaStream | null>(null);
   const bgWatcherIdRef = useRef<string | null>(null);
   const bgTimerRef = useRef<any>(null);
+  const trackingRestoredForEmpRef = useRef<string | null>(null);
 
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
@@ -791,18 +794,20 @@ export default function Attendance() {
     };
   }, [isUserAdmin, activeEmail]);
 
-  // Automatically restore watcher session and interval timer if a check-in session is active
+  // Automatically restore watcher session once per employee without repeatedly tearing down LocationService
+  const selectedEmpId = selectedUser?.employeeId || null;
+  const selectedEmpName = selectedUser?.name || '';
+  const selectedEmpEmail = selectedUser?.email || '';
+
   useEffect(() => {
     const savedId = localStorage.getItem('apec_bg_watcher_id');
-    if (savedId && selectedUser) {
+    if (savedId && selectedEmpId && trackingRestoredForEmpRef.current !== selectedEmpId) {
+      trackingRestoredForEmpRef.current = selectedEmpId;
       bgWatcherIdRef.current = savedId;
-      const empId = selectedUser.employeeId || 'APEC-MEMBER';
-      const empName = selectedUser.name;
-      const empEmail = selectedUser.email;
-      startBackgroundTracking(empId, empName, empEmail);
+      startBackgroundTracking(selectedEmpId, selectedEmpName, selectedEmpEmail);
       // Only run web JS timer if not running native Android foreground service
       if (!Capacitor.isNativePlatform()) {
-        startPeriodicLocationTimer(empId, empName, empEmail);
+        startPeriodicLocationTimer(selectedEmpId, selectedEmpName, selectedEmpEmail);
       }
     }
     return () => {
@@ -811,7 +816,7 @@ export default function Attendance() {
         bgTimerRef.current = null;
       }
     };
-  }, [selectedUser]);
+  }, [selectedEmpId, selectedEmpName, selectedEmpEmail]);
 
   // Start periodic 1-minute location tracking timer
   const startPeriodicLocationTimer = (empId: string, empName: string, empEmail: string) => {
@@ -866,13 +871,12 @@ export default function Attendance() {
   const startBackgroundTracking = async (empId: string, empName: string, empEmail: string) => {
     if (!Capacitor.isNativePlatform()) return;
     try {
-      // Prevent duplicate trackers
-      await stopBackgroundTracking();
-
       const platform = Capacitor.getPlatform();
 
       if (platform === 'android') {
-        // Start native FusedLocation background service (optimized for Android)
+        // Do NOT call stopBackgroundTracking() before startTracking() on Android:
+        // clearing SharedPreferences + stopService() immediately before startForegroundService()
+        // creates an OS race condition that can trigger ForegroundServiceDidNotStartInTimeException.
         const apiKey = app?.options?.apiKey || import.meta.env.VITE_FIREBASE_API_KEY;
         const projectId = app?.options?.projectId || import.meta.env.VITE_FIREBASE_PROJECT_ID;
         const currentUser = auth?.currentUser;
@@ -887,7 +891,6 @@ export default function Attendance() {
         const refreshToken = currentUser ? ((currentUser as any).refreshToken || (currentUser as any).stsTokenManager?.refreshToken) : null;
 
         try {
-          const NativeTracking = registerPlugin<any>('NativeTracking');
           await NativeTracking.startTracking({
             employeeId: empId,
             userName: empName,
@@ -900,9 +903,10 @@ export default function Attendance() {
           console.log("Started native FusedLocation background updates.");
         } catch (nativeErr) {
           console.error("Failed to start native FusedLocation updates:", nativeErr);
-          alert("Notice: Could not start background location tracking. Please ensure that Location permissions are set to 'Allow all the time' in your phone's settings.");
         }
       } else {
+        // Prevent duplicate watchers on iOS/other native platforms
+        await stopBackgroundTracking();
         // Request notification permission on iOS/other native platforms
         if ('Notification' in window && (Notification as any).permission !== 'granted') {
           try {
@@ -973,7 +977,6 @@ export default function Attendance() {
 
     if (platform === 'android') {
       try {
-        const NativeTracking = registerPlugin<any>('NativeTracking');
         await NativeTracking.stopTracking();
         console.log("Stopped native FusedLocation background updates.");
       } catch (nativeErr) {
@@ -1169,7 +1172,6 @@ export default function Attendance() {
         // This is critical on Android - without it the OS kills the service after ~2 mins.
         if (Capacitor.isNativePlatform()) {
           try {
-            const BatteryOpt = registerPlugin<any>('BatteryOpt');
             await BatteryOpt.requestIgnore();
             console.log('Battery optimization bypass requested.');
           } catch (batteryErr) {
@@ -2149,7 +2151,6 @@ export default function Attendance() {
                       type="button"
                       onClick={async () => {
                         try {
-                          const BatteryOpt = registerPlugin<any>('BatteryOpt');
                           await BatteryOpt.requestIgnore();
                           alert("Battery optimization dialog requested. Please choose 'Allow' if prompted.");
                         } catch (err) {

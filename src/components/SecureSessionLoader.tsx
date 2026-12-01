@@ -79,10 +79,9 @@ export default function SecureSessionLoader({
 
       {/* Centerpiece: Logo, Animated Progress Bar & Dynamic Status */}
       <div className="z-10 w-full max-w-sm flex flex-col items-center text-center my-auto space-y-6">
-        {/* Logo Container with Dual Ambient Rings */}
+        {/* Logo Container with Lightweight Border Accent */}
         <div className="relative">
-          <div className="absolute -inset-2 rounded-3xl bg-cyan-500/10 blur-xl animate-pulse" />
-          <div className="relative w-20 h-20 sm:w-22 sm:h-22 rounded-2xl bg-slate-900/90 border border-slate-700/80 p-3 shadow-[0_8px_30px_rgba(0,0,0,0.6)] backdrop-blur-xl flex items-center justify-center">
+          <div className="relative w-20 h-20 sm:w-22 sm:h-22 rounded-2xl bg-slate-900/95 border border-cyan-500/30 p-3 shadow-lg flex items-center justify-center">
             <img 
               src="/logo.jpeg" 
               alt="APEC Power Solutions" 

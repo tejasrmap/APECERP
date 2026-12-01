@@ -38,7 +38,19 @@ public class NativeTrackingPlugin extends Plugin {
                 return;
             }
 
-            SharedPreferences prefs = getContext().getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+            // CRITICAL: Verify location permissions BEFORE calling startForegroundService()
+            // On Android 12+/14+ (targetSdk 36), calling startForegroundService without location
+            // permission causes SecurityException / ForegroundServiceDidNotStartInTimeException crash!
+            Context ctx = getContext();
+            boolean hasFine = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            boolean hasCoarse = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            if (!hasFine && !hasCoarse) {
+                Log.w(TAG, "Location permission not granted yet; skipping native foreground service start to prevent crash.");
+                call.reject("Location permission required before starting tracking service.");
+                return;
+            }
+
+            SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
             prefs.edit()
                 .putString("employeeId", employeeId)
                 .putString("userName", userName != null ? userName : "")
@@ -49,19 +61,19 @@ public class NativeTrackingPlugin extends Plugin {
                 .putString("refreshToken", refreshToken != null ? refreshToken : "")
                 .putString("projectId", projectId)
                 .putLong("last_bg_update_time", 0)
-                .apply();
+                .commit(); // commit() synchronously so LocationService.onStartCommand always reads employeeId immediately!
 
-            Intent serviceIntent = new Intent(getContext(), LocationService.class);
+            Intent serviceIntent = new Intent(ctx, LocationService.class);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                getContext().startForegroundService(serviceIntent);
+                ctx.startForegroundService(serviceIntent);
             } else {
-                getContext().startService(serviceIntent);
+                ctx.startService(serviceIntent);
             }
             Log.d(TAG, "Native LocationService started for: " + employeeId);
             call.resolve();
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to start LocationService", e);
-            call.reject("Failed to start location tracking: " + e.getMessage());
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to start LocationService safely", t);
+            call.reject("Failed to start location tracking: " + t.getMessage());
         }
     }
 

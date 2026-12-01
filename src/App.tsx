@@ -40,10 +40,11 @@ const PageLoader = () => (
 
 export default function App() {
   return (
-    <AuthProvider>
-      <ChristmasProvider>
-        <Watermark />
-        <Routes>
+    <ErrorBoundary moduleName="APEC ERP Application">
+      <AuthProvider>
+        <ChristmasProvider>
+          <Watermark />
+          <Routes>
       <Route path="/" element={<Login />} />
       <Route path="/privacy-policy" element={
         <Suspense fallback={<PageLoader />}><PrivacyPolicy /></Suspense>
@@ -150,5 +151,6 @@ export default function App() {
     </Routes>
     </ChristmasProvider>
     </AuthProvider>
+    </ErrorBoundary>
   );
 }

@@ -204,11 +204,16 @@ export default function ProfileView() {
       }}
     >
       
-      {/* Background Ambience */}
-      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-        {/* Vibrant Gradient Blobs */}
-        <div className="absolute top-[-20%] left-[-20%] w-[65%] h-[65%] bg-gradient-to-br from-cyan-500/15 via-cyan-500/5 to-transparent rounded-full blur-[120px] will-change-transform" />
-        <div className="absolute bottom-[-20%] right-[-20%] w-[70%] h-[70%] bg-gradient-to-br from-rose-500/10 via-rose-500/2 to-transparent rounded-full blur-[140px] will-change-transform" />
+      {/* Background Ambience - Zero-Blur Radial Gradients */}
+      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none" style={{ contain: 'strict' }}>
+        <div
+          className="absolute top-[-20%] left-[-20%] w-[65%] h-[65%] rounded-full pointer-events-none"
+          style={{ background: 'radial-gradient(circle, rgba(6, 182, 212, 0.14) 0%, rgba(6, 182, 212, 0.03) 45%, transparent 70%)' }}
+        />
+        <div
+          className="absolute bottom-[-20%] right-[-20%] w-[70%] h-[70%] rounded-full pointer-events-none"
+          style={{ background: 'radial-gradient(circle, rgba(244, 63, 94, 0.09) 0%, rgba(244, 63, 94, 0.02) 50%, transparent 70%)' }}
+        />
         
         {/* Tech Dotted Grid */}
         <div 

@@ -106,6 +106,10 @@ export default function Dashboard() {
       const now = ctx.currentTime;
       playTone(587.33, now, 0.15); // D5
       playTone(880.00, now + 0.1, 0.25); // A5
+      // Release AudioContext after chime finishes so Android Chromium never hits thread limits
+      setTimeout(() => {
+        ctx.close().catch(() => {});
+      }, 600);
     } catch (e) {
       console.error('Audio chime play failed:', e);
     }
@@ -465,8 +469,10 @@ export default function Dashboard() {
             paddingTop: 'env(safe-area-inset-top, 0px)',
           }}
         >
-          {/* Christmas Hanging Garland */}
-          <ChristmasHeaderGarland />
+          {/* Christmas Hanging Garland (Error-Isolated) */}
+          <ErrorBoundary moduleName="Christmas Garland" fallback={null}>
+            <ChristmasHeaderGarland />
+          </ErrorBoundary>
 
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button 
@@ -482,8 +488,10 @@ export default function Dashboard() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 lg:gap-5">
-            {/* Christmas Countdown Pill */}
-            <ChristmasCountdownWidget />
+            {/* Christmas Countdown Pill (Error-Isolated) */}
+            <ErrorBoundary moduleName="Christmas Countdown" fallback={null}>
+              <ChristmasCountdownWidget />
+            </ErrorBoundary>
 
             <div className="hidden md:flex relative group">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-550 group-focus-within:text-cyan-400 transition-colors" />

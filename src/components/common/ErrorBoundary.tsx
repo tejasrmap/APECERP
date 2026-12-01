@@ -56,7 +56,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       if (typeof this.props.fallback === 'function') {
         return this.props.fallback(this.state.error || new Error('Unknown error'), this.handleReset);
       }
-      if (this.props.fallback) {
+      if (this.props.fallback !== undefined) {
         return this.props.fallback;
       }
 

@@ -54,10 +54,18 @@ export function ChristmasProvider({ children }: { children: React.ReactNode }) {
     return unsub;
   }, []);
 
-  // Update date calculation once per minute or after midnight
+  // Update date calculation once per minute, ONLY triggering re-render if day or stage changed
   useEffect(() => {
     const timer = setInterval(() => {
-      setInfo(getChristmasInfo());
+      const next = getChristmasInfo();
+      setInfo((prev) =>
+        prev.daysRemaining === next.daysRemaining &&
+        prev.stage === next.stage &&
+        prev.isChristmasDay === next.isChristmasDay &&
+        prev.isChristmasEve === next.isChristmasEve
+          ? prev
+          : next
+      );
     }, 60000);
     return () => clearInterval(timer);
   }, []);

@@ -1,4 +1,5 @@
 import confetti from 'canvas-confetti';
+import { Capacitor } from '@capacitor/core';
 
 /**
  * Concurrency & Memory Safety Guard
@@ -7,6 +8,14 @@ import confetti from 'canvas-confetti';
  */
 let isConfettiActive = false;
 let activeResetTimer: any = null;
+
+function isNativeAndroidWebView(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
+}
 
 export function cleanupConfetti() {
   try {
@@ -33,7 +42,7 @@ function scheduleCanvasCleanup(durationMs: number = 2500) {
  * Optimized for mobile (OnePlus Nord 2 / Android WebView) with strict particle caps.
  */
 export function triggerPunchInConfetti() {
-  if (isConfettiActive) return; // Prevent concurrent bursts
+  if (isConfettiActive || isNativeAndroidWebView()) return; // Prevent concurrent bursts & full-screen canvas OOM on Android WebView
   try {
     isConfettiActive = true;
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
@@ -95,7 +104,7 @@ export function triggerPunchInConfetti() {
  * Lightweight sunset celebration without uncontrolled animation loops.
  */
 export function triggerPunchOutConfetti() {
-  if (isConfettiActive) return;
+  if (isConfettiActive || isNativeAndroidWebView()) return;
   try {
     isConfettiActive = true;
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
@@ -169,7 +178,7 @@ export function triggerPunchOutConfetti() {
  * Adaptive: uses single tight burst on mobile (< 25 particles) to ensure 60fps stability.
  */
 export function triggerChristmasConfetti(customOrigin?: { x?: number; y?: number }) {
-  if (isConfettiActive) return;
+  if (isConfettiActive || isNativeAndroidWebView()) return;
   try {
     isConfettiActive = true;
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;

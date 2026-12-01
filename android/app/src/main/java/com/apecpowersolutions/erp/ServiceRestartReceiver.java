@@ -32,6 +32,12 @@ public class ServiceRestartReceiver extends BroadcastReceiver {
             return;
         }
 
+        // If LocationService is already running, do NOT redundantly call startForegroundService
+        if (LocationService.isRunning()) {
+            Log.d(TAG, "LocationService already running - skipping redundant restart.");
+            return;
+        }
+
         // Validate location permissions prior to restarting foreground service
         boolean hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
             context, android.Manifest.permission.ACCESS_FINE_LOCATION
@@ -44,6 +50,18 @@ public class ServiceRestartReceiver extends BroadcastReceiver {
             return;
         }
 
+        // On Android 12+ (API 31+), starting a location foreground service from a background
+        // broadcast receiver without ACCESS_BACKGROUND_LOCATION throws ForegroundServiceStartNotAllowedException
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            boolean hasBg = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            if (!hasBg) {
+                Log.w(TAG, "Background location permission not granted on Android 12+; skipping background FGS restart to prevent crash.");
+                return;
+            }
+        }
+
         Log.d(TAG, "Active tracking session found for: " + employeeId + " - restarting LocationService.");
 
         try {
@@ -54,8 +72,9 @@ public class ServiceRestartReceiver extends BroadcastReceiver {
                 context.startService(serviceIntent);
             }
             Log.d(TAG, "LocationService restarted successfully.");
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to restart LocationService", e);
+        } catch (Throwable t) {
+            // Catch ForegroundServiceStartNotAllowedException / SecurityException / IllegalStateException safely
+            Log.e(TAG, "Failed to restart LocationService safely from background", t);
         }
     }
 }

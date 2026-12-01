@@ -63,6 +63,13 @@ public class LocationService extends Service {
     private static volatile String cachedIdToken = null;
     private static volatile long cachedIdTokenExpiry = 0;
 
+    // Track active running state so broadcast watchdogs never double-start from background
+    private static volatile boolean isServiceRunning = false;
+
+    public static boolean isRunning() {
+        return isServiceRunning;
+    }
+
     private FusedLocationProviderClient fusedLocationClient;
     private LocationCallback locationCallback;
     private HandlerThread serviceHandlerThread;
@@ -74,6 +81,17 @@ public class LocationService extends Service {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Handler heartbeatHandler = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService networkExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private void executeNetworkTask(Runnable task) {
+        if (task == null || networkExecutor.isShutdown() || networkExecutor.isTerminated()) {
+            return;
+        }
+        try {
+            networkExecutor.execute(task);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            Log.w(TAG, "Network task skipped: executor shutting down.");
+        }
+    }
 
     private final Runnable heartbeatRunnable = new Runnable() {
         @Override
@@ -129,17 +147,27 @@ public class LocationService extends Service {
             }
         };
 
-        // Register BroadcastReceiver for GPS toggling in Android Settings
+        // Register BroadcastReceiver safely for Android 14+ (targetSdk 36)
         gpsStateReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if (LocationManager.PROVIDERS_CHANGED_ACTION.equals(intent.getAction())) {
+                if (intent != null && LocationManager.PROVIDERS_CHANGED_ACTION.equals(intent.getAction())) {
                     Log.d(TAG, "PROVIDERS_CHANGED_ACTION broadcast received");
                     checkGpsStateAndReport();
                 }
             }
         };
-        registerReceiver(gpsStateReceiver, new IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION));
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                gpsStateReceiver,
+                new IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            );
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to register GPS state receiver", e);
+            gpsStateReceiver = null;
+        }
 
         // Acquire PARTIAL_WAKE_LOCK so CPU stays awake when screen is off
         android.os.PowerManager powerManager = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -153,14 +181,6 @@ public class LocationService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
-        String empId = prefs.getString("employeeId", null);
-        if (empId == null) {
-            Log.d(TAG, "onStartCommand: No active tracking session (employeeId is null). Stopping service.");
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-
         createNotificationChannel();
 
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
@@ -180,34 +200,65 @@ public class LocationService extends Service {
             this, Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED;
 
+        // Immediately promote to foreground when permitted to satisfy Android 8+/12+/14+ startForegroundService contract
+        boolean foregroundStarted = false;
+        if (hasFineLocation || hasCoarseLocation) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+                } else {
+                    startForeground(NOTIFICATION_ID, notification);
+                }
+                foregroundStarted = true;
+            } catch (Throwable t) {
+                Log.e(TAG, "Failed to enter foreground state safely", t);
+                isServiceRunning = false;
+                cancelRestartAlarm();
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+        }
+
+        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        String empId = prefs.getString("employeeId", null);
+        if (empId == null || empId.trim().isEmpty()) {
+            Log.d(TAG, "onStartCommand: No active tracking session (employeeId is null). Stopping service safely.");
+            isServiceRunning = false;
+            cancelRestartAlarm();
+            if (foregroundStarted) {
+                stopForeground(true);
+            }
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
         if (!hasFineLocation && !hasCoarseLocation) {
-            Log.e(TAG, "Location permissions missing. Stopping LocationService.");
+            Log.e(TAG, "Location permissions missing. Stopping LocationService safely.");
+            isServiceRunning = false;
             recordInterruptionToFirestore("PERMISSION_REVOKED", "CRITICAL");
             cancelRestartAlarm();
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
-            }
-        } catch (SecurityException | IllegalStateException e) {
-            Log.e(TAG, "SecurityException starting foreground service", e);
-            stopSelf();
-            return START_NOT_STICKY;
-        }
+        isServiceRunning = true;
 
         // Acquire wake lock (12 hour timeout as absolute safety net)
-        if (wakeLock != null && !wakeLock.isHeld()) {
-            wakeLock.acquire(12 * 60 * 60 * 1000L);
-            Log.d(TAG, "WakeLock acquired.");
+        try {
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire(12 * 60 * 60 * 1000L);
+                Log.d(TAG, "WakeLock acquired.");
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "WakeLock acquire skipped", e);
         }
 
-        // Schedule AlarmManager restart heartbeat
-        scheduleRestartAlarm();
+        // Only schedule restart alarm on pre-Android 12 or when background location is granted
+        boolean hasBgLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasBgLocation) {
+            scheduleRestartAlarm();
+        }
 
         // Immediately fetch last known location
         requestImmediateLocation();
@@ -341,6 +392,16 @@ public class LocationService extends Service {
     }
 
     private void startLocationUpdates() {
+        if (serviceHandlerThread == null || !serviceHandlerThread.isAlive()) {
+            serviceHandlerThread = new HandlerThread("LocationServiceThread");
+            serviceHandlerThread.start();
+        }
+        Looper bgLooper = serviceHandlerThread.getLooper();
+        if (bgLooper == null) {
+            Log.w(TAG, "HandlerThread looper unavailable; skipping location update registration.");
+            return;
+        }
+
         try {
             LocationRequest locationRequest = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 60_000L)
                     .setMinUpdateIntervalMillis(30_000L)
@@ -348,10 +409,10 @@ public class LocationService extends Service {
                     .setMaxUpdateDelayMillis(90_000L)
                     .build();
 
-            fusedLocationClient.requestLocationUpdates(locationRequest, locationCallback, serviceHandlerThread.getLooper());
+            fusedLocationClient.requestLocationUpdates(locationRequest, locationCallback, bgLooper);
             Log.d(TAG, "FusedLocation periodic updates started (every 60s).");
-        } catch (SecurityException e) {
-            Log.e(TAG, "Location permission missing for FusedLocation", e);
+        } catch (SecurityException | IllegalStateException e) {
+            Log.e(TAG, "Location permission/state issue for FusedLocation", e);
         }
 
         if (androidLocationManager != null) {
@@ -362,7 +423,7 @@ public class LocationService extends Service {
                         60_000L,
                         0f,
                         androidLocationListener,
-                        serviceHandlerThread.getLooper()
+                        bgLooper
                     );
                     Log.d(TAG, "LocationManager GPS periodic updates started.");
                 }
@@ -376,7 +437,7 @@ public class LocationService extends Service {
                         60_000L,
                         0f,
                         androidLocationListener,
-                        serviceHandlerThread.getLooper()
+                        bgLooper
                     );
                     Log.d(TAG, "LocationManager Network periodic updates started.");
                 }
@@ -388,28 +449,40 @@ public class LocationService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        Log.d(TAG, "Task removed - scheduling alarm-based service restart watchdog.");
-        Intent restartIntent = new Intent(getApplicationContext(), ServiceRestartReceiver.class);
-        restartIntent.setAction(ACTION_RESTART);
-        restartIntent.setPackage(getPackageName());
+        // On Android 12+, scheduling background startForegroundService via AlarmManager
+        // without background location permission causes ForegroundServiceStartNotAllowedException.
+        boolean hasBgLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
 
-        int flags = PendingIntent.FLAG_ONE_SHOT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(
-            getApplicationContext(), 9002, restartIntent, flags
-        );
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasBgLocation) {
+            try {
+                Log.d(TAG, "Task removed - scheduling alarm-based service restart watchdog.");
+                Intent restartIntent = new Intent(getApplicationContext(), ServiceRestartReceiver.class);
+                restartIntent.setAction(ACTION_RESTART);
+                restartIntent.setPackage(getPackageName());
 
-        AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-        if (alarmManager != null) {
-            alarmManager.set(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 2000, pendingIntent);
+                int flags = PendingIntent.FLAG_ONE_SHOT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    flags |= PendingIntent.FLAG_IMMUTABLE;
+                }
+                PendingIntent pendingIntent = PendingIntent.getBroadcast(
+                    getApplicationContext(), 9002, restartIntent, flags
+                );
+
+                AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (alarmManager != null) {
+                    alarmManager.set(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 5000, pendingIntent);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "onTaskRemoved restart alarm skipped", e);
+            }
         }
         super.onTaskRemoved(rootIntent);
     }
 
     @Override
     public void onDestroy() {
+        isServiceRunning = false;
         super.onDestroy();
         heartbeatHandler.removeCallbacks(heartbeatRunnable);
 
@@ -417,20 +490,29 @@ public class LocationService extends Service {
             try {
                 unregisterReceiver(gpsStateReceiver);
             } catch (Exception ignored) {}
+            gpsStateReceiver = null;
         }
         if (fusedLocationClient != null && locationCallback != null) {
-            fusedLocationClient.removeLocationUpdates(locationCallback);
+            try {
+                fusedLocationClient.removeLocationUpdates(locationCallback);
+            } catch (Exception ignored) {}
         }
         if (androidLocationManager != null && androidLocationListener != null) {
-            androidLocationManager.removeUpdates(androidLocationListener);
-            Log.d(TAG, "LocationManager updates stopped.");
+            try {
+                androidLocationManager.removeUpdates(androidLocationListener);
+                Log.d(TAG, "LocationManager updates stopped.");
+            } catch (Exception ignored) {}
         }
         if (serviceHandlerThread != null) {
-            serviceHandlerThread.quitSafely();
+            try {
+                serviceHandlerThread.quitSafely();
+            } catch (Exception ignored) {}
         }
         if (wakeLock != null && wakeLock.isHeld()) {
-            wakeLock.release();
-            Log.d(TAG, "WakeLock released.");
+            try {
+                wakeLock.release();
+                Log.d(TAG, "WakeLock released.");
+            } catch (Exception ignored) {}
         }
 
         try {
@@ -439,17 +521,21 @@ public class LocationService extends Service {
 
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager != null) {
-            manager.cancel(NOTIFICATION_ID);
+            try {
+                manager.cancel(NOTIFICATION_ID);
+            } catch (Exception ignored) {}
         }
 
         SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
         String empId = prefs.getString("employeeId", null);
-        if (empId != null) {
+        boolean hasBgLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (empId != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasBgLocation)) {
             scheduleRestartAlarm();
             Log.d(TAG, "LocationService destroyed unexpectedly - restart alarm rescheduled.");
         } else {
             cancelRestartAlarm();
-            Log.d(TAG, "LocationService destroyed intentionally - all alarms cancelled.");
+            Log.d(TAG, "LocationService destroyed - alarms cancelled.");
         }
     }
 
@@ -540,7 +626,7 @@ public class LocationService extends Service {
             prefs.edit().putLong("last_bg_update_time", System.currentTimeMillis()).apply();
         }
 
-        networkExecutor.execute(new Runnable() {
+        executeNetworkTask(new Runnable() {
             @Override
             public void run() {
                 HttpURLConnection conn = null;
@@ -693,7 +779,7 @@ public class LocationService extends Service {
 
         prefs.edit().putLong("last_heartbeat_time", System.currentTimeMillis()).apply();
 
-        networkExecutor.execute(new Runnable() {
+        executeNetworkTask(new Runnable() {
             @Override
             public void run() {
                 HttpURLConnection conn = null;
@@ -781,7 +867,7 @@ public class LocationService extends Service {
         final String lastLat = prefs.getString("last_valid_lat", null);
         final String lastLng = prefs.getString("last_valid_lng", null);
 
-        networkExecutor.execute(new Runnable() {
+        executeNetworkTask(new Runnable() {
             @Override
             public void run() {
                 HttpURLConnection conn = null;
@@ -927,7 +1013,7 @@ public class LocationService extends Service {
 
         if (empId == null || projectId == null) return;
 
-        networkExecutor.execute(new Runnable() {
+        executeNetworkTask(new Runnable() {
             @Override
             public void run() {
                 String idToken = null;

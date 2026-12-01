@@ -64,15 +64,17 @@ class AnimationLifecycleManager {
     }
 
     // 2. Determine initial performance tier
+    const isNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
     const isMobile = window.innerWidth < 768 || Capacitor.isNativePlatform();
     const nav: any = navigator;
     const deviceMemory = nav.deviceMemory || 4; // GB RAM estimate if supported
     const hardwareConcurrency = nav.hardwareConcurrency || 4;
 
-    if (this.isEmergencyDisabled || this.isReducedMotion || deviceMemory <= 3 || hardwareConcurrency <= 2) {
+    if (isNativeAndroid || this.isEmergencyDisabled || this.isReducedMotion || deviceMemory <= 3 || hardwareConcurrency <= 2) {
+      // Native Android WebView (e.g. OnePlus Nord 2 / Mali-G77): enforce static festive 'low' tier
+      // to guarantee zero continuous GPU compositing loops, zero snowfall stalls, and zero OOM crashes.
       this.performanceTier = 'low';
     } else if (isMobile) {
-      // OnePlus Nord 2 and other Android mobile devices default to Adaptive
       this.performanceTier = 'adaptive';
     } else {
       this.performanceTier = 'full';
@@ -123,8 +125,8 @@ class AnimationLifecycleManager {
       }).catch(() => {});
     }
 
-    // 6. Start lightweight FPS degradation observer on mobile
-    if (isMobile) {
+    // 6. Start lightweight FPS degradation observer on mobile web only (skip on 'low' / native Android)
+    if (isMobile && this.performanceTier !== 'low') {
       this.startFpsMonitoring();
     }
   }

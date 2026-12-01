@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useChristmas } from './ChristmasContext';
 import { X, Sparkles, Heart } from 'lucide-react';
 import confetti from 'canvas-confetti';
@@ -10,9 +11,10 @@ import confetti from 'canvas-confetti';
 export const ChristmasCelebrationModal: React.FC = () => {
   const { isCelebrationOpen, closeCelebration, celebrationPunchType } = useChristmas();
 
-  // Trigger joyous Christmas confetti burst on modal open
+  // Trigger joyous Christmas confetti burst on modal open (desktop/web only to prevent Android WebView OOM)
   useEffect(() => {
-    if (isCelebrationOpen) {
+    const isNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+    if (isCelebrationOpen && !isNativeAndroid) {
       try {
         const fire = (particleRatio: number, opts: confetti.Options) => {
           confetti({

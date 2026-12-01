@@ -19,7 +19,7 @@ export const SantaHat: React.FC<SantaHatProps> = ({ className = '', size = 'md' 
 
   return (
     <div
-      className={`absolute pointer-events-none select-none z-10 transition-transform duration-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.4)] ${sizeClasses[size]} ${className}`}
+      className={`absolute pointer-events-none select-none z-10 ${sizeClasses[size]} ${className}`}
       aria-hidden="true"
     >
       <svg
@@ -43,11 +43,6 @@ export const SantaHat: React.FC<SantaHatProps> = ({ className = '', size = 'md' 
             <stop offset="70%" stopColor="#f1f5f9" />
             <stop offset="100%" stopColor="#cbd5e1" />
           </linearGradient>
-
-          {/* Soft Shadow Filter */}
-          <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow dx="0" dy="2" stdDeviation="2" floodColor="#000000" floodOpacity="0.3" />
-          </filter>
         </defs>
 
         {/* Hat Red Velvet Cone */}
@@ -64,13 +59,13 @@ export const SantaHat: React.FC<SantaHatProps> = ({ className = '', size = 'md' 
         />
 
         {/* White Pom-pom Ball at tip */}
-        <g filter="url(#softGlow)">
+        <g>
           <circle cx="86" cy="45" r="9.5" fill="url(#santaFur)" />
           <circle cx="84" cy="43" r="3" fill="#ffffff" opacity="0.8" />
         </g>
 
         {/* White Plush Fur Trim Band */}
-        <g filter="url(#softGlow)">
+        <g>
           {/* Base rounded pill */}
           <rect x="15" y="66" width="70" height="15" rx="7.5" fill="url(#santaFur)" />
           {/* Fluffy scalloped bumps */}

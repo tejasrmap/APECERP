@@ -9,6 +9,8 @@
 
 # Capacitor Core, Bridge, Plugins & Native-JS Interface
 -keep public class com.getcapacitor.** { *; }
+-keep class com.getcapacitor.plugin.** { *; }
+-keep class com.getcapacitor.cordova.** { *; }
 -keep public class * extends com.getcapacitor.Plugin {
     public <init>(...);
 }
@@ -19,6 +21,15 @@
 -keepclassmembers class com.getcapacitor.JSObject { *; }
 -keepclassmembers class com.getcapacitor.JSArray { *; }
 -keep class * extends com.getcapacitor.BridgeActivity { *; }
+-keep class * extends com.getcapacitor.WebViewListener { *; }
+
+# Official & Community Capacitor Plugins (prevent R8 obfuscation of BroadcastReceivers, Services & models)
+-keep class com.capacitorjs.plugins.** { *; }
+-keepclassmembers class com.capacitorjs.plugins.** { *; }
+-keep class com.equimaps.capacitor_background_geolocation.** { *; }
+-keepclassmembers class com.equimaps.capacitor_background_geolocation.** { *; }
+-dontwarn com.capacitorjs.plugins.**
+-dontwarn com.equimaps.capacitor_background_geolocation.**
 
 # WebView JavascriptInterface
 -keepattributes JavascriptInterface
