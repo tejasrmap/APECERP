@@ -22,6 +22,7 @@ import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, Timestamp, q
 import { useOutletContext } from 'react-router-dom';
 import { auth, db } from '../firebase';
 import SearchBar from './common/SearchBar';
+import { isEmployeeActiveForScheduling } from '../utils/employeeFilter';
 
 
 interface Shift {
@@ -71,18 +72,25 @@ export default function Scheduling() {
   const isScheduler = isAdmin || userPermissions?.manageSchedules;
 
   const [teamList, setTeamList] = useState<any[]>([]);
-  
-  // Memoize visible team members based on admin status (admins see all workload, technicians see only their own)
+  const [teamLoaded, setTeamLoaded] = useState(false);
+
+  const activeTechIds = React.useMemo(
+    () => new Set(teamList.map((t) => t.id)),
+    [teamList]
+  );
+
+  // Memoize visible active (non-terminated, non-removed) team members based on admin status
   const visibleTeamList = React.useMemo(() => {
+    const activeMembers = teamList.filter(isEmployeeActiveForScheduling);
     if (isScheduler) {
-      return teamList;
+      return activeMembers;
     }
     if (userProfile) {
-      return teamList.filter(t => t.id === userProfile.id || t.email?.toLowerCase() === userProfile.email?.toLowerCase());
+      return activeMembers.filter(t => t.id === userProfile.id || t.email?.toLowerCase() === userProfile.email?.toLowerCase());
     }
     const authEmail = auth?.currentUser?.email;
     if (authEmail) {
-      return teamList.filter(t => t.email?.toLowerCase() === authEmail.toLowerCase());
+      return activeMembers.filter(t => t.email?.toLowerCase() === authEmail.toLowerCase());
     }
     return [];
   }, [teamList, isScheduler, userProfile]);
@@ -188,6 +196,7 @@ export default function Scheduling() {
         { id: '1', name: 'Rahul Sharma', email: 'rahul@apecpowersolutions.com', employeeId: 'APEC-1002', role: 'Lead Electrician' },
         { id: '2', name: 'Sanjay Kumar', email: 'sanjay@apecpowersolutions.com', employeeId: 'APEC-1003', role: 'Safety Engineer' }
       ]);
+      setTeamLoaded(true);
       setProjectsList([
         { id: '1', name: 'Grid Substation Hubli', site: 'Site Alpha' },
         { id: '2', name: 'Koppal Wind Farm', site: 'Site Beta' }
@@ -226,7 +235,14 @@ export default function Scheduling() {
     }
 
     const unsubTeam = onSnapshot(collection(db, 'team'), (snap) => {
-      setTeamList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      const activeTeam = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(isEmployeeActiveForScheduling);
+      setTeamList(activeTeam);
+      setTeamLoaded(true);
+    }, (err) => {
+      console.error('Error loading team in Scheduling:', err);
+      setTeamLoaded(true);
     });
 
     const unsubProjects = onSnapshot(collection(db, 'projects'), (snap) => {
@@ -644,10 +660,21 @@ export default function Scheduling() {
     return days;
   }, [selectedDateStr]);
 
-  // Memoized: Shifts filtered by selected date
+  // Clear selectedTechId if that employee was terminated/removed while modal was open
+  useEffect(() => {
+    if (teamLoaded && selectedTechId && !activeTechIds.has(selectedTechId)) {
+      setSelectedTechId('');
+    }
+  }, [teamLoaded, selectedTechId, activeTechIds]);
+
+  // Memoized: Shifts filtered by selected date (excluding terminated/removed employees once directory loaded)
   const selectedDateShifts = React.useMemo(() => {
-    return schedules.filter(s => s.date === selectedDateStr);
-  }, [schedules, selectedDateStr]);
+    return schedules.filter((s) => {
+      if (s.date !== selectedDateStr) return false;
+      if (teamLoaded && !activeTechIds.has(s.technicianId)) return false;
+      return true;
+    });
+  }, [schedules, selectedDateStr, teamLoaded, activeTechIds]);
 
   // Memoized: Shifts pre-grouped by technician ID for the selected date
   const shiftsByTechLookup = React.useMemo(() => {
@@ -659,7 +686,7 @@ export default function Scheduling() {
     return lookup;
   }, [selectedDateShifts]);
 
-  // Memoized: Weekly hours lookup dictionary for all technicians
+  // Memoized: Weekly hours lookup dictionary for all active technicians
   const weeklyHoursLookup = React.useMemo(() => {
     const lookup: Record<string, number> = {};
     
@@ -674,6 +701,7 @@ export default function Scheduling() {
     sunday.setHours(23, 59, 59, 999);
 
     schedules.forEach(s => {
+      if (teamLoaded && !activeTechIds.has(s.technicianId)) return;
       const shiftDate = new Date(s.date);
       if (shiftDate >= monday && shiftDate <= sunday) {
         const hours = calculateShiftHours(s.time);
@@ -682,7 +710,7 @@ export default function Scheduling() {
     });
 
     return lookup;
-  }, [schedules, selectedDateStr]);
+  }, [schedules, selectedDateStr, teamLoaded, activeTechIds]);
 
   const getWorkedTime = React.useCallback((tech: any, dateStr: string) => {
     const techLogs = attendanceLogs.filter(l => {
