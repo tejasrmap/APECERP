@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { Routes, Route } from 'react-router-dom';
+import { MotionConfig } from 'motion/react';
 import { Loader2 } from 'lucide-react';
 
 // Eagerly loaded (always needed)
@@ -40,6 +41,7 @@ const PageLoader = () => (
 
 export default function App() {
   return (
+    <MotionConfig reducedMotion="user">
     <ErrorBoundary moduleName="APEC ERP Application">
       <AuthProvider>
         <ChristmasProvider>
@@ -152,5 +154,6 @@ export default function App() {
     </ChristmasProvider>
     </AuthProvider>
     </ErrorBoundary>
+    </MotionConfig>
   );
 }

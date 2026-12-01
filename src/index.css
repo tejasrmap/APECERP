@@ -129,6 +129,7 @@ body {
   background-color: rgba(13, 20, 35, 0.94);
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28) !important;
 }
 .platform-native .glass-sidebar {
   background-color: rgba(9, 13, 24, 0.98);
@@ -144,6 +145,26 @@ body {
 .platform-native .backdrop-blur-3xl {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+/* Native Android WebView Scroll & Frame Smoothness Optimizations:
+   - Replace expensive blurred drop shadows with crisp shallow shadows
+   - Limit transitions on touchscreens to fast GPU-composited properties
+   - Pause decorative infinite pulse/ping/bounce loops (keep animate-spin for loaders) */
+.platform-native .shadow-xl,
+.platform-native .shadow-2xl {
+  --tw-shadow: 0 2px 10px 0 rgba(0, 0, 0, 0.3) !important;
+}
+.platform-native .animate-pulse,
+.platform-native .animate-ping,
+.platform-native .animate-bounce {
+  animation: none !important;
+}
+.platform-native * {
+  transition-duration: 120ms;
+}
+.scroll-list-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 
 @utility glowing-active {

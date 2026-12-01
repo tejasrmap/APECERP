@@ -1131,7 +1131,7 @@ export default function TrackingHealthMonitor() {
               return (
                 <article
                   key={emp.employeeId}
-                  className={`rounded-xl bg-[#0b1220] border p-3.5 space-y-3 ${
+                  className={`scroll-list-item rounded-xl bg-[#0b1220] border p-3.5 space-y-3 ${
                     emp.trackingStatus === 'GPS_DISABLED' ? 'border-rose-500/35' : 'border-slate-800/90'
                   }`}
                 >

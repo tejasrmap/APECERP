@@ -48,13 +48,19 @@ export default function Chat() {
   const currentUserName = auth?.currentUser?.displayName || currentUserEmail.split('@')[0];
 
   // Auto-scroll chat to bottom
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
+    messagesEndRef.current?.scrollIntoView({ behavior });
   };
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, selectedChat]);
+    scrollToBottom('auto');
+  }, [selectedChat]);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      scrollToBottom('auto');
+    }
+  }, [messages.length]);
 
   // Safety fallback timeout to prevent infinite loading state
   useEffect(() => {
@@ -120,7 +126,8 @@ export default function Chat() {
           };
         })
         .filter(m => m.roomId === activeRoomId)
-        .sort((a, b) => a.timestampValue - b.timestampValue);
+        .sort((a, b) => a.timestampValue - b.timestampValue)
+        .slice(-150);
 
       setMessages(msgs);
       setIsChatLoading(false);
@@ -221,8 +228,14 @@ export default function Chat() {
   }, [teamList, searchQuery]);
 
   // Partition contacts into active and inactive
-  const activeContacts = filteredContacts.filter(c => c.status !== 'Inactive');
-  const inactiveContacts = filteredContacts.filter(c => c.status === 'Inactive');
+  const activeContacts = React.useMemo(
+    () => filteredContacts.filter(c => c.status !== 'Inactive'),
+    [filteredContacts]
+  );
+  const inactiveContacts = React.useMemo(
+    () => filteredContacts.filter(c => c.status === 'Inactive'),
+    [filteredContacts]
+  );
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -251,10 +264,10 @@ export default function Chat() {
       <button
         key={contact.id}
         onClick={() => { setSelectedChat(contact); setMobileView('chat'); }}
-        className={`w-full text-left p-3 rounded-2xl flex items-center gap-3 transition-all duration-300 border ${
+        className={`scroll-list-item w-full text-left p-3 rounded-2xl flex items-center gap-3 transition-colors duration-150 border ${
           isSelected
-            ? 'bg-cyan-955/40 border-cyan-500/35 text-cyan-400 font-semibold shadow-[0_4px_16px_rgba(0,0,0,0.2)] glowing-active' 
-            : 'hover:bg-slate-900/40 border-transparent hover:border-slate-800/40 hover:shadow-[0_0_15px_rgba(6,182,212,0.05)] transition-all duration-300 text-slate-400 hover:text-slate-100'
+            ? 'bg-cyan-955/40 border-cyan-500/35 text-cyan-400 font-semibold glowing-active' 
+            : 'hover:bg-slate-900/40 border-transparent hover:border-slate-800/40 text-slate-400 hover:text-slate-100'
         }`}
       >
         {/* Avatar Initials with online status indicator */}
@@ -289,12 +302,12 @@ export default function Chat() {
     >
       {/* Contact List Panel (Left) */}
       <div 
-        className={`w-full md:w-80 border-r border-slate-800 flex flex-col shrink-0 bg-slate-950/20 backdrop-blur-md ${
+        className={`w-full md:w-80 border-r border-slate-800 flex flex-col shrink-0 bg-[#080d1a] ${
           mobileView === 'chat' ? 'hidden md:flex' : 'flex'
         }`}
       >
         {/* Contact List Header */}
-        <div className="p-4 border-b border-slate-800 bg-slate-950/45 backdrop-blur-sm">
+        <div className="p-4 border-b border-slate-800 bg-[#0b1120]">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-xs font-bold text-slate-400 tracking-wider uppercase">Operational Chats</h3>
             <button
@@ -390,12 +403,12 @@ export default function Chat() {
 
       {/* Conversation Panel (Right) */}
       <div 
-        className={`flex-1 flex flex-col min-w-0 relative bg-slate-950/20 backdrop-blur-md ${
+        className={`flex-1 flex flex-col min-w-0 relative bg-[#080d1a] ${
           mobileView === 'list' ? 'hidden md:flex' : 'flex'
         }`}
       >
         {/* Chat Header */}
-        <div className="p-4 border-b border-slate-800 bg-slate-950/45 backdrop-blur-sm flex items-center justify-between">
+        <div className="p-4 border-b border-slate-800 bg-[#0b1120] flex items-center justify-between">
           <div className="flex items-center gap-3">
             {/* Mobile Back Button */}
             <button 

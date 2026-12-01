@@ -7,7 +7,10 @@ import android.util.Log;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
 import androidx.appcompat.app.ActionBar;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 
@@ -17,7 +20,11 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         try {
-            EdgeToEdge.enable(this);
+            EdgeToEdge.enable(
+                this,
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            );
         } catch (Throwable t) {
             Log.w(TAG, "EdgeToEdge setup skipped safely", t);
         }
@@ -26,6 +33,16 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativeTrackingPlugin.class);
         registerPlugin(BatteryOptPlugin.class);
         super.onCreate(savedInstanceState);
+
+        // Enforce white system bar icons after BridgeActivity applies theme
+        try {
+            WindowInsetsControllerCompat insetsController =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (insetsController != null) {
+                insetsController.setAppearanceLightStatusBars(false);
+                insetsController.setAppearanceLightNavigationBars(false);
+            }
+        } catch (Throwable ignored) {}
 
         // Ensure Android ActionBar is never displayed over WebView content
         try {
@@ -43,6 +60,8 @@ public class MainActivity extends BridgeActivity {
                 if (webView != null) {
                     webView.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
                     webView.setScrollbarFadingEnabled(true);
+                    webView.setScrollBarStyle(android.view.View.SCROLLBARS_INSIDE_OVERLAY);
+                    webView.setHorizontalScrollBarEnabled(false);
                 }
             } catch (Throwable ignored) {}
 

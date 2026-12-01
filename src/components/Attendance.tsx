@@ -19,7 +19,7 @@ import {
   ChevronDown,
   Trash2
 } from 'lucide-react';
-import { collection, onSnapshot, addDoc, Timestamp, query, where, doc, deleteDoc } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, Timestamp, query, where, doc, deleteDoc, limit, orderBy } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
 import app, { db, auth } from '../firebase';
 import { supabase } from '../supabase';
@@ -143,18 +143,14 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
     return () => clearInterval(timer);
   }, []);
 
-  const workSessionData = React.useMemo(() => {
-    const defaultData = {
-      isWorking: false,
-      durationStr: '00:00:00',
-      progressPercent: 0
-    };
-    
+  // Recompute shift log timeline ONLY when logs or selectedUser change, not every second
+  const workSessionBase = React.useMemo(() => {
+    const fallback = { isWorking: false, completedMs: 0, currentSessionStartMs: null as number | null };
     try {
-      if (!selectedUser || !Array.isArray(logs)) return defaultData;
+      if (!selectedUser || !Array.isArray(logs)) return fallback;
       const todayStr = new Date().toDateString();
       const targetEmpId = selectedUser.employeeId || 'APEC-MEMBER';
-      
+
       const todayLogs = logs.filter(l => {
         if (!l || l.employeeId !== targetEmpId || !l.timestamp) return false;
         const d = safeToDate(l.timestamp);
@@ -165,14 +161,12 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
         return timeB - timeA;
       });
 
-      if (todayLogs.length === 0) return defaultData;
+      if (todayLogs.length === 0) return fallback;
 
-      const latestLog = todayLogs[0];
-      const isWorking = latestLog.type === 'punch_in';
-      
-      let totalMs = 0;
+      const isWorking = todayLogs[0].type === 'punch_in';
+      let completedMs = 0;
       let currentSessionStartMs: number | null = null;
-      
+
       const ascLogs = [...todayLogs].reverse();
       for (let i = 0; i < ascLogs.length; i++) {
         const itemDate = safeToDate(ascLogs[i].timestamp);
@@ -181,32 +175,34 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
         if (ascLogs[i].type === 'punch_in') {
           currentSessionStartMs = itemDate.getTime();
         } else if (ascLogs[i].type === 'punch_out' && currentSessionStartMs) {
-          totalMs += (itemDate.getTime() - currentSessionStartMs);
+          completedMs += (itemDate.getTime() - currentSessionStartMs);
           currentSessionStartMs = null;
         }
       }
-      
-      if (isWorking && currentSessionStartMs) {
-        totalMs += Math.max(0, currentTime.getTime() - currentSessionStartMs);
-      }
-      
-      const totalSeconds = Math.max(0, Math.floor(totalMs / 1000));
-      const hrs = Math.floor(totalSeconds / 3600).toString().padStart(2, '0');
-      const mins = Math.floor((totalSeconds % 3600) / 60).toString().padStart(2, '0');
-      const secs = Math.floor(totalSeconds % 60).toString().padStart(2, '0');
-      
-      const progressPercent = Math.min(Math.round((totalMs / 32400000) * 100), 100);
 
-      return {
-        isWorking,
-        durationStr: `${hrs}:${mins}:${secs}`,
-        progressPercent: isNaN(progressPercent) ? 0 : progressPercent
-      };
+      return { isWorking, completedMs, currentSessionStartMs };
     } catch (err) {
       console.error('WorkSession calculation error:', err);
-      return defaultData;
+      return fallback;
     }
-  }, [logs, selectedUser, currentTime]);
+  }, [logs, selectedUser]);
+
+  const nowMs = currentTime.getTime();
+  const totalMs =
+    workSessionBase.completedMs +
+    (workSessionBase.isWorking && workSessionBase.currentSessionStartMs
+      ? Math.max(0, nowMs - workSessionBase.currentSessionStartMs)
+      : 0);
+  const totalSeconds = Math.max(0, Math.floor(totalMs / 1000));
+  const hrs = Math.floor(totalSeconds / 3600).toString().padStart(2, '0');
+  const mins = Math.floor((totalSeconds % 3600) / 60).toString().padStart(2, '0');
+  const secs = Math.floor(totalSeconds % 60).toString().padStart(2, '0');
+  const rawProgress = Math.min(Math.round((totalMs / 32400000) * 100), 100);
+  const workSessionData = {
+    isWorking: workSessionBase.isWorking,
+    durationStr: `${hrs}:${mins}:${secs}`,
+    progressPercent: isNaN(rawProgress) ? 0 : rawProgress
+  };
 
   return (
     <div className="mt-4 p-4 rounded-xl border border-slate-800/60 bg-slate-950/20 shadow-inner relative overflow-hidden">
@@ -243,11 +239,9 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
         </div>
         <div className="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-800 shadow-inner">
           <div 
-            className="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 rounded-full transition-all duration-1000 shadow-[0_0_10px_rgba(16,185,129,0.3)] relative"
+            className="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 rounded-full transition-[width] duration-300 relative"
             style={{ width: `${workSessionData.progressPercent}%` }}
-          >
-            <div className="absolute inset-0 bg-white/20 w-full h-full animate-[pulse_2s_infinite]" />
-          </div>
+          />
         </div>
         <div className="flex justify-between text-[9px] text-slate-500 mt-1.5 font-medium">
           <span>0 hrs</span>
@@ -699,19 +693,19 @@ export default function Attendance() {
       return;
     }
 
-    const unsubProjects = onSnapshot(collection(db, 'projects'), (snapshot) => {
+    const unsubProjects = onSnapshot(query(collection(db, 'projects'), limit(100)), (snapshot) => {
       setProjectsList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     }, (err) => {
       console.error('Projects subscription error in Attendance:', err);
     });
 
-    const unsubSchedules = onSnapshot(collection(db, 'schedules'), (snapshot) => {
+    const unsubSchedules = onSnapshot(query(collection(db, 'schedules'), limit(120)), (snapshot) => {
       setSchedules(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     }, (err) => {
       console.error('Schedules subscription error in Attendance:', err);
     });
 
-    const unsubLeaves = onSnapshot(collection(db, 'leaves'), (snapshot) => {
+    const unsubLeaves = onSnapshot(query(collection(db, 'leaves'), limit(100)), (snapshot) => {
       setLeavesList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     }, (err) => {
       console.error('Leaves subscription error in Attendance:', err);
@@ -744,11 +738,11 @@ export default function Attendance() {
     let q: any;
     try {
       q = (!isUserAdmin && activeEmail)
-        ? query(attendanceRef, where('userEmail', '==', activeEmail))
-        : query(attendanceRef);
+        ? query(attendanceRef, where('userEmail', '==', activeEmail), limit(80))
+        : query(attendanceRef, orderBy('timestamp', 'desc'), limit(120));
     } catch (qErr) {
-      console.warn('Could not construct scoped attendance query, falling back to base collection:', qErr);
-      q = query(attendanceRef);
+      console.warn('Could not construct scoped attendance query, falling back to bounded collection:', qErr);
+      q = query(attendanceRef, limit(120));
     }
 
     let unsub = () => {};
@@ -1844,7 +1838,7 @@ export default function Attendance() {
                   </button>
                 </div>
               ) : (
-                <div className="space-y-3.5 flex-1 overflow-y-auto pr-1 no-scrollbar max-h-[600px] xl:max-h-none">
+                <div className="space-y-3.5 xl:flex-1 xl:overflow-y-auto xl:pr-1 no-scrollbar">
                   {visibleLogs.map((log) => {
                     const isPunchIn = log.type === 'punch_in';
                     const logDate = safeToDate(log.timestamp);
@@ -1867,7 +1861,7 @@ export default function Attendance() {
                     return (
                       <div
                         key={log.id}
-                        className="p-3.5 rounded-xl bg-slate-950/40 border border-slate-900/60 hover:border-slate-800 transition-all flex gap-3.5"
+                        className="scroll-list-item p-3.5 rounded-xl bg-slate-950/40 border border-slate-900/60 hover:border-slate-800 transition-colors flex gap-3.5"
                       >
                         {/* Photo Thumbnail */}
                         <div
@@ -1879,7 +1873,7 @@ export default function Attendance() {
                               });
                             }
                           }}
-                          className="w-14 h-14 rounded-lg bg-slate-950 border border-slate-800 overflow-hidden shrink-0 cursor-pointer hover:border-cyan-500/50 shadow relative group"
+                          className="w-14 h-14 rounded-lg bg-slate-950 border border-slate-800 overflow-hidden shrink-0 cursor-pointer hover:border-cyan-500/50 relative group"
                           title="Click to view photo"
                         >
                           {log.photoUrl ? (
@@ -1887,9 +1881,11 @@ export default function Attendance() {
                               <img
                                 src={log.photoUrl}
                                 alt="Punch"
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                loading="lazy"
+                                decoding="async"
+                                className="w-full h-full object-cover"
                               />
-                              <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all">
+                              <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                                 <Eye className="w-3.5 h-3.5 text-white" />
                               </div>
                             </>

@@ -131,7 +131,7 @@ export default function Overview() {
     };
 
     // 1. Projects listener
-    unsubscribes.push(onSnapshot(collection(db, 'projects'), (snapshot) => {
+    unsubscribes.push(onSnapshot(query(collection(db, 'projects'), limit(60)), (snapshot) => {
       const projs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       setProjectsList(projs);
       setActiveProjectsCount(projs.filter((p: any) => p.status === 'Active').length);
@@ -254,7 +254,7 @@ export default function Overview() {
     }));
 
     // 8. Leaves listener
-    unsubscribes.push(onSnapshot(collection(db, 'leaves'), (snapshot) => {
+    unsubscribes.push(onSnapshot(query(collection(db, 'leaves'), limit(60)), (snapshot) => {
       const leaves = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       setLeavesList(leaves);
       setLoadedCollections(prev => ({ ...prev, leaves: true }));
