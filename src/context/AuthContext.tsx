@@ -134,9 +134,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<any | null>(null);
   const [userAccess, setUserAccess] = useState<UserAccessRecord | null>(null);
-  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
-    return localStorage.getItem('apec_isAdmin') === 'true';
-  });
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [rolesList, setRolesList] = useState<any[]>([]);
   const [authError, setAuthError] = useState<string | null>(null);
   const [profileErrorCode, setProfileErrorCode] = useState<ProfileErrorCode | null>(null);
@@ -212,9 +210,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return defaultPerms;
   }, [isAdmin, userProfile, rolesList]);
 
-  // Listen to roles collection only when authenticated (`roles` rules require `isActiveUser()`)
+  // Load administrative role definitions strictly AFTER auth is initialized & READY and ONLY for authorized admins.
   useEffect(() => {
-    if (!db || !user?.uid) {
+    if (!db || status !== 'READY' || !user?.uid || !isAdmin) {
       setRolesList([]);
       return;
     }
@@ -226,7 +224,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.warn('Roles listener error:', diag.code);
     });
     return () => unsubRoles();
-  }, [user?.uid]);
+  }, [db, status, user?.uid, isAdmin]);
 
   /**
    * Fast, Authoritative Employee Profile & User Access Resolution:
@@ -275,6 +273,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAdm: isAdminEmail || isAdminPhone
       };
     }
+
+    // Step 0: Check authoritative Firebase Auth Custom Claims (never client storage)
+    let claimsIsAdmin = false;
+    try {
+      const tokenRes = await withTimeout(authUser.getIdTokenResult(false), 2000, 'ID token claims check');
+      claimsIsAdmin =
+        tokenRes?.claims?.admin === true ||
+        String(tokenRes?.claims?.role || '').toUpperCase() === 'ADMIN';
+    } catch { /* non-fatal fallback to user_access doc */ }
 
     // Step 1: Read authoritative `user_access/{uid}` document
     let resolvedAccess: UserAccessRecord | null = null;
@@ -419,10 +426,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const docEmail = data.email ? data.email.toLowerCase() : '';
-      const isDocAdmin = ADMIN_EMAILS.includes(docEmail) || data.accessRole === 'Admin' || data.roleType === 'Admin';
-      const finalIsAdmin = Boolean(isAdminEmail || isAdminPhone || resolvedAccess?.role === 'ADMIN' || isDocAdmin);
+      const finalIsAdmin = Boolean(
+        isAdminEmail ||
+        isAdminPhone ||
+        claimsIsAdmin ||
+        resolvedAccess?.role === 'ADMIN'
+      );
 
-      // Build synthesized in-memory access fallback if `user_access/{uid}` wasn't read/created yet (preserving explicit flag)
+      // Build synthesized in-memory access fallback only when `user_access/{uid}` has not been provisioned yet
       const effectiveAccess: UserAccessRecord = resolvedAccess || {
         uid: authUser.uid,
         role: finalIsAdmin ? 'ADMIN' : (String(data.accessRole || data.roleType || '').toLowerCase() === 'manager' ? 'MANAGER' : 'EMPLOYEE'),
@@ -454,7 +465,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // Fallback for designated system administrators without an explicit team record
-    if (isAdminEmail || isAdminPhone || resolvedAccess?.role === 'ADMIN') {
+    if (isAdminEmail || isAdminPhone || claimsIsAdmin || resolvedAccess?.role === 'ADMIN') {
       return {
         profile: {
           id: authUser.uid,
@@ -497,14 +508,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // MUST have completely stable dependencies to prevent unmount/remount loops
   useEffect(() => {
     if (!auth) {
-      const isLocalAuth = localStorage.getItem('isAuthenticated') === 'true';
-      const isLocalAdmin = localStorage.getItem('apec_isAdmin') === 'true';
-      if (isLocalAuth) {
-        setStatus('READY');
-        setIsAdmin(isLocalAdmin);
-      } else {
-        setStatus('UNAUTHENTICATED');
-      }
+      localStorage.removeItem('apec_isAdmin');
+      localStorage.removeItem('isAuthenticated');
+      setIsAdmin(false);
+      setStatus('UNAUTHENTICATED');
       return;
     }
 
@@ -574,8 +581,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUserProfile(result.profile);
           setUserAccess(result.access);
           setIsAdmin(result.isAdm);
-          localStorage.setItem('isAuthenticated', 'true');
-          localStorage.setItem('apec_isAdmin', result.isAdm ? 'true' : 'false');
+          localStorage.removeItem('apec_isAdmin');
           setStatus('READY');
           setAuthError(null);
           setProfileErrorCode(null);
@@ -747,18 +753,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }).catch(() => {});
       }
 
-      localStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('apec_isAdmin', resolvedIsAdmin ? 'true' : 'false');
+      localStorage.removeItem('apec_isAdmin');
       setIsAdmin(resolvedIsAdmin);
 
       return { success: true, isAdmin: resolvedIsAdmin };
     } catch (err: any) {
-      logAuthEvent('LOGIN_PHONE_ERROR', { error: err.message, code: err.code });
+      logAuthEvent('LOGIN_PHONE_ERROR', { code: err.code });
       let friendlyMsg = err.message || 'Login failed. Please check your credentials.';
       if (err.code === 'auth/network-request-failed') {
         friendlyMsg = 'Network connection failed. Please check your internet connectivity.';
       } else if (err.code === 'auth/too-many-requests') {
         friendlyMsg = 'Too many failed login attempts. Please wait a moment before trying again.';
+      } else if (err.code === 'auth/user-disabled') {
+        friendlyMsg = 'Your employee account has been disabled or revoked by administration.';
       }
       setAuthError(friendlyMsg);
       setStatus('ERROR');
@@ -795,15 +802,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error('Please enter your portal login password.');
       }
 
-      // Sign in with Firebase Auth directly
+      // Sign in with Firebase Auth directly; authoritative admin status is resolved via user_access/{uid}
       await signInWithEmailAndPassword(auth, cleanEmail, portalPass.trim());
-      const isAdm = ADMIN_EMAILS.includes(cleanEmail);
+      localStorage.removeItem('apec_isAdmin');
 
-      localStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('apec_isAdmin', isAdm ? 'true' : 'false');
-      setIsAdmin(isAdm);
-
-      return { success: true, isAdmin: isAdm };
+      return { success: true, isAdmin: ADMIN_EMAILS.includes(cleanEmail) };
     } catch (err: any) {
       logAuthEvent('LOGIN_EMAIL_ERROR', { error: err.message, code: err.code });
       let friendlyMsg = 'Email or password is incorrect.';
@@ -955,8 +958,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUserProfile(result.profile);
       setUserAccess(result.access);
       setIsAdmin(result.isAdm);
-      localStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('apec_isAdmin', result.isAdm ? 'true' : 'false');
+      localStorage.removeItem('apec_isAdmin');
       setStatus('READY');
       setAuthError(null);
       setProfileErrorCode(null);
@@ -999,10 +1001,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return Boolean(
       isAdmin ||
       userAccess?.role === 'ADMIN' ||
-      userAccess?.role === 'MANAGER' ||
-      String(userProfile?.accessRole || userProfile?.roleType || '').toLowerCase() === 'manager'
+      userAccess?.role === 'MANAGER'
     );
-  }, [isAdmin, userAccess, userProfile]);
+  }, [isAdmin, userAccess]);
 
   const roleTier: ErpRoleTier = React.useMemo(() => {
     if (isAdmin || userAccess?.role === 'ADMIN') return 'ADMIN';

@@ -119,19 +119,16 @@ export default function Leaves() {
 
   const isUserAdmin = Boolean(
     isAdmin ||
+    userAccess?.role === 'ADMIN' ||
     isPhoneAdmin ||
-    localStorage.getItem('apec_isAdmin') === 'true' ||
     activeEmail === 'admin@apecpowersolutions.com' ||
-    activeEmail === 'managingdirector@apecpowersolutions.com' ||
-    userProfile?.accessRole?.toLowerCase() === 'admin' ||
-    userProfile?.roleType?.toLowerCase() === 'admin' ||
-    userProfile?.role?.toLowerCase() === 'admin' ||
-    userPermissions?.deleteLeaves === true ||
-    userPermissions?.manageTeam === true
+    activeEmail === 'managingdirector@apecpowersolutions.com'
   );
 
   const isUserManager = Boolean(
     isUserAdmin ||
+    isManager ||
+    userAccess?.role === 'MANAGER' ||
     userPermissions?.manageTeam ||
     userPermissions?.manageSchedules
   );
