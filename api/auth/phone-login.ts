@@ -23,6 +23,7 @@ interface HttpRes {
   status: (code: number) => HttpRes;
   json: (payload: any) => void;
   setHeader: (name: string, value: string) => void;
+  end?: () => void;
 }
 
 const TRUSTED_ADMIN_EMAILS = new Set([
@@ -403,8 +404,39 @@ function verifyStoredCredential(empData: Record<string, any>, password: string):
   return { matches: false, needsMigration: false };
 }
 
+const ALLOWED_PORTAL_ORIGINS = new Set([
+  'https://erp.apecpowersolutions.com',
+  'https://www.apecpowersolutions.com',
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+]);
+
+function applyPortalCorsHeaders(req: HttpReq, res: HttpRes) {
+  const originHeader = req.headers?.origin;
+  const origin = Array.isArray(originHeader) ? originHeader[0] : String(originHeader || '');
+  if (origin && (ALLOWED_PORTAL_ORIGINS.has(origin) || /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin))) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  }
+}
+
 export default async function handler(req: HttpReq, res: HttpRes) {
   res.setHeader('Cache-Control', 'no-store');
+  applyPortalCorsHeaders(req, res);
+
+  if (req.method === 'OPTIONS') {
+    const r = res.status(204);
+    if (typeof r.end === 'function') {
+      r.end();
+    } else {
+      r.json({ ok: true });
+    }
+    return;
+  }
 
   if (req.method !== 'POST') {
     res.status(405).json({ code: 'METHOD_NOT_ALLOWED', error: 'Only POST requests are permitted.' });

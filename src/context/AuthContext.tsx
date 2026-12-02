@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { 
   User, 
   onAuthStateChanged, 
@@ -664,6 +665,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     checkRedirect();
   }, [logAuthEvent]);
 
+  const PORTAL_AUTH_ORIGIN = (import.meta as any).env?.VITE_PORTAL_API_BASE || 'https://erp.apecpowersolutions.com';
+
+  const resolvePortalAuthEndpoint = (path: string): string => {
+    if (typeof window === 'undefined') return path;
+    const origin = window.location?.origin || '';
+    if (
+      Capacitor.isNativePlatform() ||
+      origin === 'https://localhost' ||
+      origin === 'http://localhost' ||
+      origin.startsWith('capacitor://')
+    ) {
+      return `${PORTAL_AUTH_ORIGIN}${path}`;
+    }
+    return path;
+  };
+
   // Shared helper to finalize a backend custom-token login session without duplicating activity logging
   const completeCustomTokenSession = async (
     payload: { customToken: string; uid?: string; role?: string; isAdmin?: boolean },
@@ -734,7 +751,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Trusted Backend Phone Authentication (/api/auth/phone-login) -> Custom Auth Token
       let response: Response;
       try {
-        response = await fetch('/api/auth/phone-login', {
+        response = await fetch(resolvePortalAuthEndpoint('/api/auth/phone-login'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -814,7 +831,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // 1. Try trusted backend portal credential verification (/api/auth/email-login -> Custom Auth Token)
       let shouldFallbackToFirebasePassword = false;
       try {
-        const response = await fetch('/api/auth/email-login', {
+        const response = await fetch(resolvePortalAuthEndpoint('/api/auth/email-login'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
