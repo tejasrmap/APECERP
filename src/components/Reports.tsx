@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useOutletContext, Navigate } from 'react-router-dom';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import {
   FileText,
   Clock,
@@ -148,7 +148,12 @@ export default function Reports() {
     const attQueries = buildScopedQueries(
       collection(db, 'attendance'),
       scopeInput,
-      { emailField: 'userEmail', scopedLimit: 300, adminLimit: 1500 }
+      {
+        emailField: 'userEmail',
+        extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined,
+        scopedLimit: 300,
+        adminLimit: 2000,
+      }
     ).queries;
     const attMap = new Map<string, any>();
     const unsubAttendance = attQueries.map((aq) =>

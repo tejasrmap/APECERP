@@ -26,7 +26,7 @@ import {
   Ban
 } from 'lucide-react';
 import { collection, onSnapshot, addDoc, Timestamp, query, where, limit, orderBy } from 'firebase/firestore';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useNavigate } from 'react-router-dom';
 import app, { db, auth } from '../firebase';
 import { supabase } from '../supabase';
 import ImageViewerModal from './ImageViewerModal';
@@ -55,6 +55,7 @@ import {
   validateAndBuildLocationRecord
 } from '../utils/attendanceSessionEngine';
 import {
+  applyAdminSessionCorrection,
   createFirestoreAttendanceAdapter,
   executeTransactionalPunch,
   flushPendingAttendanceOperations,
@@ -292,6 +293,7 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({
 });
 
 export default function Attendance() {
+  const navigate = useNavigate();
   const { triggerPunchCelebration, isFestiveSeason } = useChristmas();
   const outletCtx = useOutletContext<any>() || {};
   const setFirestoreError = outletCtx.setFirestoreError || (() => { });
@@ -1980,8 +1982,56 @@ export default function Attendance() {
                     </div>
 
                     {attendanceState.pendingCorrectionForUnresolved ? (
-                      <div className="px-3 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-[11px] text-cyan-200">
-                        Recovery request submitted ({attendanceState.pendingCorrectionForUnresolved.requestType.replace(/_/g, ' ')}) — awaiting Administrator review.
+                      <div className="px-3 py-2.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-[11px] text-cyan-200 space-y-2">
+                        <div>
+                          Recovery request submitted ({attendanceState.pendingCorrectionForUnresolved.requestType.replace(/_/g, ' ')}) — awaiting Administrator review.
+                        </div>
+                        {isAdmin && (
+                          <div className="flex flex-wrap gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={isSubmittingCorrection}
+                              onClick={async () => {
+                                const corrReq = attendanceState.pendingCorrectionForUnresolved!;
+                                const checkoutIso =
+                                  corrReq.requestedCheckoutTimestamp ||
+                                  u.checkOutTimestamp ||
+                                  new Date().toISOString();
+                                const auditReason =
+                                  corrReq.reason && corrReq.reason !== 'N/A'
+                                    ? corrReq.reason
+                                    : 'Approved requested checkout correction by Administrator';
+                                setIsSubmittingCorrection(true);
+                                try {
+                                  const res = await applyAdminSessionCorrection({
+                                    session: u,
+                                    correctedCheckoutIso: checkoutIso,
+                                    correctedStatus: 'ADMIN_CORRECTED',
+                                    correctionReason: auditReason,
+                                    adminId: userProfile?.id || userProfile?.email || 'admin',
+                                    adminName: userProfile?.name || 'Administrator',
+                                    correctionRequestId: corrReq.id || null,
+                                  });
+                                  if (!res.ok) {
+                                    alert(res.error || 'Could not approve correction.');
+                                  }
+                                } finally {
+                                  setIsSubmittingCorrection(false);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10.5px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {isSubmittingCorrection ? 'Approving...' : 'Approve & Clear (Admin)'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigate('/dashboard/reports')}
+                              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[10.5px] font-semibold cursor-pointer"
+                            >
+                              Review in Reports
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="flex flex-wrap gap-2">
