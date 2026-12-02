@@ -64,6 +64,9 @@ export default function Dashboard() {
   const { 
     user,
     isAdmin, 
+    isManager,
+    roleTier,
+    userAccess,
     userProfile, 
     userPermissions, 
     rolesList, 
@@ -78,10 +81,13 @@ export default function Dashboard() {
     isDbActionLoading,
     setIsDbActionLoading,
     isAdmin,
+    isManager,
+    roleTier,
+    userAccess,
     userProfile,
     userPermissions,
     rolesList
-  }), [firestoreError, isDbActionLoading, isAdmin, userProfile, userPermissions, rolesList]);
+  }), [firestoreError, isDbActionLoading, isAdmin, isManager, roleTier, userAccess, userProfile, userPermissions, rolesList]);
 
   // Notifications State
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
@@ -226,20 +232,53 @@ export default function Dashboard() {
       ]);
       return;
     }
-    const qNotifs = query(collection(db, 'notifications'), limit(15));
-    const unsubNotifications = onSnapshot(qNotifs, (snapshot) => {
-      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const sortAndSet = (docsMap: globalThis.Map<string, any>) => {
+      const list = Array.from(docsMap.values());
       list.sort((a: any, b: any) => {
         const tA = a.timestamp?.seconds || (a.timestamp instanceof Date ? a.timestamp.getTime() : 0) || 0;
         const tB = b.timestamp?.seconds || (b.timestamp instanceof Date ? b.timestamp.getTime() : 0) || 0;
         return tB - tA;
       });
-      setNotifications(list.slice(0, 8)); // Keep top 8
-    }, (err) => {
-      console.error('Notifications listener error:', err);
-    });
-    return () => unsubNotifications();
-  }, []);
+      setNotifications(list.slice(0, 8));
+    };
+
+    const activeEmail = (userAccess?.employeeEmail || userProfile?.email || user?.email || '').toLowerCase();
+    const mergedMap = new globalThis.Map<string, any>();
+    const unsubs: (() => void)[] = [];
+
+    if (isAdmin) {
+      unsubs.push(
+        onSnapshot(query(collection(db, 'notifications'), limit(15)), (snapshot) => {
+          mergedMap.clear();
+          snapshot.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
+          sortAndSet(mergedMap);
+        }, (err) => {
+          console.error('Notifications listener error:', err?.code);
+        })
+      );
+    } else {
+      unsubs.push(
+        onSnapshot(query(collection(db, 'notifications'), where('audience', '==', 'ALL'), limit(10)), (snapshot) => {
+          snapshot.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
+          sortAndSet(mergedMap);
+        }, (err) => {
+          console.warn('Global notifications listener error:', err?.code);
+        })
+      );
+      if (activeEmail && !activeEmail.endsWith('@apec-erp.local')) {
+        unsubs.push(
+          onSnapshot(query(collection(db, 'notifications'), where('recipientEmail', '==', activeEmail), limit(10)), (snapshot) => {
+            snapshot.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
+            sortAndSet(mergedMap);
+          }, (err) => {
+            console.warn('Personal notifications listener error:', err?.code);
+          })
+        );
+      }
+    }
+
+    return () => unsubs.forEach(u => u());
+  }, [isAdmin, userAccess?.employeeEmail, userProfile?.email, user?.email]);
 
   // Redirect non-admins trying to access the main Dashboard (Overview)
   useEffect(() => {
@@ -563,11 +602,11 @@ export default function Dashboard() {
               <div className="print:hidden p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs flex items-start gap-3 shrink-0 mb-6">
                 <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-500" />
                 <div>
-                  <h4 className="font-bold text-sm text-white">Firestore Connection Warning</h4>
+                  <h4 className="font-bold text-sm text-white">Firestore Access & Sync Diagnostic</h4>
                   <p className="mt-1 opacity-80 leading-relaxed">
                     {firestoreError === 'permission-denied'
-                      ? 'Access denied. Your Firestore security rules are blocking database reads/writes. Please update your Firebase Console rules to allow access to authenticated users (e.g. "allow read, write: if request.auth != null;").'
-                      : `Database connection error: ${firestoreError}. Please verify your .env credentials or check your internet connection.`}
+                      ? 'Least-privilege security rules denied an unauthorized or unprovisioned query. Ensure your account has an active user_access/{uid} record and team_directory projections synced in Team Control.'
+                      : `Database connection error (${firestoreError}). Please verify network connectivity and account provisioning.`}
                   </p>
                 </div>
               </div>

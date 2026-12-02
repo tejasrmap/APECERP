@@ -61,6 +61,7 @@ public class NativeTrackingPlugin extends Plugin {
             String employeeId = call.getString("employeeId");
             String userName = call.getString("userName");
             String userEmail = call.getString("userEmail");
+            String authUid = call.getString("authUid");
             String apiKey = call.getString("apiKey");
             String idToken = call.getString("idToken");
             String refreshToken = call.getString("refreshToken");
@@ -89,6 +90,9 @@ public class NativeTrackingPlugin extends Plugin {
                 .putString("projectId", projectId)
                 .putLong("last_bg_update_time", 0);
 
+            if (authUid != null && !authUid.trim().isEmpty()) {
+                editor.putString("authUid", authUid.trim());
+            }
             if (idToken != null && !idToken.trim().isEmpty()) {
                 editor.putString("idToken", idToken)
                       .putLong("idTokenExpiry", System.currentTimeMillis() + (50 * 60 * 1000L));

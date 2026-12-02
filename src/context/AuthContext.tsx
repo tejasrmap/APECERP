@@ -3,7 +3,7 @@ import {
   User, 
   onAuthStateChanged, 
   signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword,
+  signInWithCustomToken,
   signOut, 
   GoogleAuthProvider, 
   signInWithPopup, 
@@ -25,6 +25,13 @@ import {
   addDoc 
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import {
+  classifyErpError,
+  ErpRoleTier,
+  normalizeCanonicalEmployeeKey,
+  recordStructuredDiagnostic,
+  UserAccessRecord,
+} from '../utils/firestoreQueryScope';
 
 export type AuthStatus = 
   | 'INITIALIZING'
@@ -43,6 +50,10 @@ export type ProfileErrorCode =
   | 'ACCOUNT_INACTIVE'
   | 'ACCOUNT_REVOKED'
   | 'PERMISSION_DENIED'
+  | 'MISSING_USER_ACCESS'
+  | 'IDENTITY_MISMATCH'
+  | 'AUTH_EXPIRED'
+  | 'BACKEND_AUTH_FAILED'
   | 'MALFORMED_DATA'
   | 'UNKNOWN_ERROR';
 
@@ -61,7 +72,10 @@ export interface AuthContextType {
   status: AuthStatus;
   user: User | null;
   userProfile: any | null;
+  userAccess: UserAccessRecord | null;
   isAdmin: boolean;
+  isManager: boolean;
+  roleTier: ErpRoleTier;
   userPermissions: Record<string, boolean>;
   rolesList: any[];
   authError: string | null;
@@ -119,9 +133,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [status, setStatus] = useState<AuthStatus>('INITIALIZING');
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<any | null>(null);
-  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
-    return localStorage.getItem('apec_isAdmin') === 'true';
-  });
+  const [userAccess, setUserAccess] = useState<UserAccessRecord | null>(null);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [rolesList, setRolesList] = useState<any[]>([]);
   const [authError, setAuthError] = useState<string | null>(null);
   const [profileErrorCode, setProfileErrorCode] = useState<ProfileErrorCode | null>(null);
@@ -197,24 +210,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return defaultPerms;
   }, [isAdmin, userProfile, rolesList]);
 
-  // Listen to roles collection
+  // Load administrative role definitions strictly AFTER auth is initialized & READY and ONLY for authorized admins.
   useEffect(() => {
-    if (!db) return;
+    if (!db || status !== 'READY' || !user?.uid || !isAdmin) {
+      setRolesList([]);
+      return;
+    }
     const unsubRoles = onSnapshot(collection(db, 'roles'), (snap) => {
       setRolesList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => {
-      console.warn('Roles listener error:', err);
+      const diag = classifyErpError(err, 'AuthContext', 'roles-listener');
+      recordStructuredDiagnostic(diag);
+      console.warn('Roles listener error:', diag.code);
     });
     return () => unsubRoles();
-  }, []);
+  }, [db, status, user?.uid, isAdmin]);
 
   /**
-   * Fast, Authoritative Employee Profile Resolution:
-   * 1. Checks hardcoded admin credentials immediately (no 21-second timeouts).
-   * 2. Runs candidate queries in parallel using batched `where('phone', 'in', [...])`.
-   * 3. Guarantees termination in < 2500ms or throws specific, actionable error.
+   * Fast, Authoritative Employee Profile & User Access Resolution:
+   * 1. Reads authoritative `user_access/{uid}` first to obtain role tier, active status, and `teamDocId`.
+   * 2. Fetches own `team` profile using `teamDocId` / `uid` / `employeeEmail`.
+   * 3. Falls back safely only when authorized and classifies permission vs missing-provisioning states.
    */
-  const resolveUserProfile = useCallback(async (authUser: User): Promise<{ profile: any; isAdm: boolean }> => {
+  const resolveUserProfile = useCallback(async (authUser: User): Promise<{
+    profile: any;
+    access: UserAccessRecord | null;
+    isAdm: boolean;
+  }> => {
     // Check if network is offline
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       const offlineErr: any = new Error('NETWORK_OFFLINE: Device is currently offline. Please check your internet connection.');
@@ -233,7 +255,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       cleanPhone = userPhone.replace(/[\s+-]/g, '');
     }
 
-    // Check hardcoded admin emails & phones
+    // Check hardcoded bootstrap admin emails & phones
     const isAdminEmail = ADMIN_EMAILS.includes(emailLower);
     const isAdminPhone = ADMIN_PHONES.includes(cleanPhone) || ADMIN_PHONES.includes('+' + cleanPhone);
 
@@ -247,36 +269,105 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           role: isAdminEmail || isAdminPhone ? 'Administrator' : 'Staff Member',
           accessRole: (isAdminEmail || isAdminPhone) ? 'Admin' : 'User'
         },
+        access: null,
         isAdm: isAdminEmail || isAdminPhone
       };
     }
 
+    // Step 0: Check authoritative Firebase Auth Custom Claims (never client storage)
+    let claimsIsAdmin = false;
+    try {
+      const tokenRes = await withTimeout(authUser.getIdTokenResult(false), 2000, 'ID token claims check');
+      claimsIsAdmin =
+        tokenRes?.claims?.admin === true ||
+        String(tokenRes?.claims?.role || '').toUpperCase() === 'ADMIN';
+    } catch { /* non-fatal fallback to user_access doc */ }
+
+    // Step 1: Read authoritative `user_access/{uid}` document
+    let resolvedAccess: UserAccessRecord | null = null;
+    try {
+      const accessSnap = await withTimeout(
+        getDoc(doc(db, 'user_access', authUser.uid)),
+        2500,
+        'User access lookup'
+      );
+      if (accessSnap.exists()) {
+        const aData = accessSnap.data() || {};
+        if (aData.active === false) {
+          const revokedErr: any = new Error('ACCOUNT_REVOKED: Access denied. Your user_access permission record is marked inactive.');
+          revokedErr.code = 'ACCOUNT_REVOKED';
+          throw revokedErr;
+        }
+        resolvedAccess = {
+          uid: authUser.uid,
+          role: (aData.role === 'ADMIN' || aData.role === 'MANAGER' || aData.role === 'EMPLOYEE') ? aData.role : 'EMPLOYEE',
+          active: aData.active !== false,
+          employeeId: String(aData.employeeId || ''),
+          canonicalEmployeeKey: String(aData.canonicalEmployeeKey || ''),
+          employeeEmail: String(aData.employeeEmail || '').toLowerCase(),
+          teamDocId: String(aData.teamDocId || ''),
+          managedEmployeeIds: Array.isArray(aData.managedEmployeeIds) ? aData.managedEmployeeIds : [],
+          managedEmployeeKeys: Array.isArray(aData.managedEmployeeKeys) ? aData.managedEmployeeKeys : [],
+          managedDepartments: Array.isArray(aData.managedDepartments) ? aData.managedDepartments : [],
+        };
+      }
+    } catch (accessErr: any) {
+      if (accessErr?.code === 'ACCOUNT_REVOKED') throw accessErr;
+      if (accessErr?.code === 'permission-denied') {
+        recordStructuredDiagnostic(classifyErpError(accessErr, 'AuthContext', 'read-user-access'));
+      }
+    }
+
+    const effectiveLookupEmail =
+      (resolvedAccess?.employeeEmail && !resolvedAccess.employeeEmail.endsWith('@apec-erp.local'))
+        ? resolvedAccess.employeeEmail
+        : (!isVirtual ? emailLower : '');
+
     // Prepare candidate lookups in parallel
     let matchedDoc: any = null;
+    let sawPermissionDenied = false;
 
     try {
       const queries: Promise<any>[] = [];
 
-      // Query 1: Direct doc lookup by UID
-      if (authUser.uid) {
+      // Query 0: Direct doc lookup by authoritative `teamDocId` from `user_access`
+      if (resolvedAccess?.teamDocId) {
         queries.push(
-          getDoc(doc(db, 'team', authUser.uid))
+          getDoc(doc(db, 'team', resolvedAccess.teamDocId))
             .then(s => s.exists() ? s : null)
-            .catch(() => null)
+            .catch((e) => {
+              if (e?.code === 'permission-denied') sawPermissionDenied = true;
+              return null;
+            })
         );
       }
 
-      // Query 2: Email query (if corporate/personal email)
-      if (emailLower && !isVirtual) {
+      // Query 1: Direct doc lookup by UID
+      if (authUser.uid && authUser.uid !== resolvedAccess?.teamDocId) {
         queries.push(
-          getDocs(query(collection(db, 'team'), where('email', '==', emailLower), limit(1)))
+          getDoc(doc(db, 'team', authUser.uid))
+            .then(s => s.exists() ? s : null)
+            .catch((e) => {
+              if (e?.code === 'permission-denied') sawPermissionDenied = true;
+              return null;
+            })
+        );
+      }
+
+      // Query 2: Email query (corporate email from Auth or `user_access.employeeEmail`)
+      if (effectiveLookupEmail) {
+        queries.push(
+          getDocs(query(collection(db, 'team'), where('email', '==', effectiveLookupEmail), limit(1)))
             .then(s => !s.empty ? s.docs[0] : null)
-            .catch(() => null)
+            .catch((e) => {
+              if (e?.code === 'permission-denied') sawPermissionDenied = true;
+              return null;
+            })
         );
       }
 
       // Query 3: Phone candidates batched query (single roundtrip)
-      if (cleanPhone) {
+      if (cleanPhone && (!resolvedAccess || resolvedAccess.role === 'ADMIN' || !resolvedAccess.teamDocId)) {
         const last10 = cleanPhone.slice(-10);
         const candidates = Array.from(new Set([
           cleanPhone,
@@ -290,7 +381,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           queries.push(
             getDocs(query(collection(db, 'team'), where('phone', 'in', candidates), limit(1)))
               .then(s => !s.empty ? s.docs[0] : null)
-              .catch(() => null)
+              .catch((e) => {
+                if (e?.code === 'permission-denied') sawPermissionDenied = true;
+                return null;
+              })
           );
         }
       }
@@ -305,11 +399,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (err: any) {
       if (err?.code === 'permission-denied') {
+        const diag = classifyErpError(err, 'AuthContext', 'profile-lookup');
+        recordStructuredDiagnostic(diag);
         const permErr: any = new Error('PERMISSION_DENIED: Access to employee directory denied by security rules.');
         permErr.code = 'PERMISSION_DENIED';
         throw permErr;
       }
-      logAuthEvent('PROFILE_LOOKUP_WARNING', { error: err?.message });
+      logAuthEvent('PROFILE_LOOKUP_WARNING', { code: err?.code });
     }
 
     // If an employee profile document was matched in Firestore
@@ -330,10 +426,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const docEmail = data.email ? data.email.toLowerCase() : '';
-      const isDocAdmin = ADMIN_EMAILS.includes(docEmail) || data.accessRole === 'Admin' || data.roleType === 'Admin';
-      const finalIsAdmin = Boolean(isAdminEmail || isAdminPhone || isDocAdmin);
+      const finalIsAdmin = Boolean(
+        isAdminEmail ||
+        isAdminPhone ||
+        claimsIsAdmin ||
+        resolvedAccess?.role === 'ADMIN'
+      );
 
-      // Asynchronously record lastActive timestamp without blocking user login
+      // Build synthesized in-memory access fallback only when `user_access/{uid}` has not been provisioned yet
+      const effectiveAccess: UserAccessRecord = resolvedAccess || {
+        uid: authUser.uid,
+        role: finalIsAdmin ? 'ADMIN' : (String(data.accessRole || data.roleType || '').toLowerCase() === 'manager' ? 'MANAGER' : 'EMPLOYEE'),
+        active: true,
+        employeeId: String(data.employeeId || matchedDoc.id),
+        canonicalEmployeeKey: normalizeCanonicalEmployeeKey(data.employeeId || docEmail || matchedDoc.id),
+        employeeEmail: docEmail || effectiveLookupEmail,
+        teamDocId: matchedDoc.id,
+        managedEmployeeIds: Array.isArray(data.managedEmployeeIds) ? data.managedEmployeeIds : [],
+        managedEmployeeKeys: [],
+        managedDepartments: Array.isArray(data.managedDepartments) ? data.managedDepartments : [],
+      };
+
+      // Asynchronously record lastActive timestamp using allowed self-update field
       updateDoc(doc(db, 'team', matchedDoc.id), {
         lastActive: Timestamp.now()
       }).catch(() => {});
@@ -345,22 +459,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           role: data.role || data.accessRole || 'Staff Member',
           ...data
         },
+        access: effectiveAccess,
         isAdm: finalIsAdmin
       };
     }
 
     // Fallback for designated system administrators without an explicit team record
-    if (isAdminEmail || isAdminPhone) {
+    if (isAdminEmail || isAdminPhone || claimsIsAdmin || resolvedAccess?.role === 'ADMIN') {
       return {
         profile: {
           id: authUser.uid,
           name: authUser.displayName || 'System Administrator',
-          email: authUser.email || (isAdminPhone ? '+91 84999 03275' : 'admin@apecpowersolutions.com'),
+          email: resolvedAccess?.employeeEmail || authUser.email || (isAdminPhone ? '+91 84999 03275' : 'admin@apecpowersolutions.com'),
           role: 'Managing Director / Administrator',
           accessRole: 'Admin'
         },
+        access: resolvedAccess || {
+          uid: authUser.uid,
+          role: 'ADMIN',
+          active: true,
+          employeeId: 'APEC-ADMIN',
+          canonicalEmployeeKey: 'apec-admin',
+          employeeEmail: emailLower,
+          teamDocId: authUser.uid,
+          managedEmployeeIds: [],
+          managedEmployeeKeys: [],
+          managedDepartments: [],
+        },
         isAdm: true
       };
+    }
+
+    // Distinguish explicit permission/provisioning failure from missing profile
+    if (!resolvedAccess && sawPermissionDenied) {
+      const missingAccessErr: any = new Error('MISSING_USER_ACCESS: Authenticated, but user_access/{uid} provisioning is missing or profile permissions failed.');
+      missingAccessErr.code = 'MISSING_USER_ACCESS';
+      recordStructuredDiagnostic(classifyErpError(missingAccessErr, 'AuthContext', 'resolve-user-access'));
+      throw missingAccessErr;
     }
 
     // No matching employee profile exists
@@ -373,14 +508,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // MUST have completely stable dependencies to prevent unmount/remount loops
   useEffect(() => {
     if (!auth) {
-      const isLocalAuth = localStorage.getItem('isAuthenticated') === 'true';
-      const isLocalAdmin = localStorage.getItem('apec_isAdmin') === 'true';
-      if (isLocalAuth) {
-        setStatus('READY');
-        setIsAdmin(isLocalAdmin);
-      } else {
-        setStatus('UNAUTHENTICATED');
-      }
+      localStorage.removeItem('apec_isAdmin');
+      localStorage.removeItem('isAuthenticated');
+      setIsAdmin(false);
+      setStatus('UNAUTHENTICATED');
       return;
     }
 
@@ -448,9 +579,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           setUserProfile(result.profile);
+          setUserAccess(result.access);
           setIsAdmin(result.isAdm);
-          localStorage.setItem('isAuthenticated', 'true');
-          localStorage.setItem('apec_isAdmin', result.isAdm ? 'true' : 'false');
+          localStorage.removeItem('apec_isAdmin');
           setStatus('READY');
           setAuthError(null);
           setProfileErrorCode(null);
@@ -464,12 +595,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             safetyTimer = null;
           }
 
-          logAuthEvent('PROFILE_RESOLUTION_ERROR', { error: profileErr.message, code: profileErr.code });
+          logAuthEvent('PROFILE_RESOLUTION_ERROR', { code: profileErr.code });
           
           const rawCode = profileErr?.code || '';
           let resolvedCode: ProfileErrorCode = 'UNKNOWN_ERROR';
           if (rawCode === 'NETWORK_TIMEOUT' || profileErr.message?.includes('TIMEOUT')) resolvedCode = 'NETWORK_TIMEOUT';
           else if (rawCode === 'NETWORK_OFFLINE' || profileErr.message?.includes('NETWORK_OFFLINE')) resolvedCode = 'NETWORK_OFFLINE';
+          else if (rawCode === 'MISSING_USER_ACCESS' || profileErr.message?.includes('MISSING_USER_ACCESS')) resolvedCode = 'MISSING_USER_ACCESS';
           else if (rawCode === 'PROFILE_NOT_FOUND' || profileErr.message?.includes('PROFILE_NOT_FOUND')) resolvedCode = 'PROFILE_NOT_FOUND';
           else if (rawCode === 'ACCOUNT_INACTIVE' || profileErr.message?.includes('ACCOUNT_INACTIVE')) resolvedCode = 'ACCOUNT_INACTIVE';
           else if (rawCode === 'ACCOUNT_REVOKED' || profileErr.message?.includes('ACCOUNT_REVOKED')) resolvedCode = 'ACCOUNT_REVOKED';
@@ -499,6 +631,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         setUser(null);
         setUserProfile(null);
+        setUserAccess(null);
         setIsAdmin(false);
         setProfileErrorCode(null);
         setDiagnosticInfo(null);
@@ -574,109 +707,65 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error('Please enter your portal login password.');
       }
 
-      // Check Firestore credentials with batched candidate lookup
-      let matchedDoc: any = null;
-      if (db) {
-        const last10 = cleanUserPhone.slice(-10);
-        const candidates = Array.from(new Set([
-          cleanUserPhone,
-          '+' + cleanUserPhone,
-          last10,
-          '+91' + last10,
-          '91' + last10
-        ])).filter(p => p.length >= 10);
-
-        try {
-          const q = query(collection(db, 'team'), where('phone', 'in', candidates), limit(1));
-          const snap = await withTimeout(getDocs(q), 3500, 'Phone credentials lookup');
-          if (!snap.empty) {
-            matchedDoc = snap.docs[0];
-          }
-        } catch (_) {}
-      }
-
-      // Verify portal password
-      let resolvedIsAdmin = false;
-      if (matchedDoc) {
-        const empData = matchedDoc.data();
-        if (empData.accessRevoked || empData.isAccessRevoked || empData.terminated || empData.isTerminated) {
-          throw new Error('Access denied. Your portal access has been revoked by the administrator.');
-        }
-        if (empData.status === 'Inactive') {
-          throw new Error('Access denied. Your account is currently inactive. Please contact the administrator.');
-        }
-
-        const storedPassword = (empData.password || '').trim();
-        if (!storedPassword) {
-          throw new Error('No portal login password has been configured for your account. Please ask the administrator to set your password in Team Control.');
-        }
-
-        if (portalPass.trim() !== storedPassword) {
-          throw new Error('Incorrect password. Please verify your credentials and try again.');
-        }
-
-        const empEmail = empData.email ? empData.email.toLowerCase() : '';
-        const isEmpAdmin = ADMIN_EMAILS.includes(empEmail) || empData.accessRole === 'Admin' || empData.roleType === 'Admin';
-        resolvedIsAdmin = isEmpAdmin;
-      } else {
-        // Fallback check for root master administrator phone
-        if (ADMIN_PHONES.includes(cleanUserPhone) || ADMIN_PHONES.includes('+' + cleanUserPhone)) {
-          if (portalPass.trim() === 'admin' || portalPass.trim() === '1APECPower*' || portalPass.trim() === 'APEC@2026') {
-            resolvedIsAdmin = true;
-          } else {
-            throw new Error('Incorrect password for administrator account.');
-          }
-        } else {
-          throw new Error('Access denied. This mobile number is not registered in the APEC workforce directory.');
-        }
-      }
-
-      // Authenticate with Firebase Auth via virtual email bridge
-      const virtualEmail = `${cleanUserPhone}@apec-erp.local`;
-      const masterPassword = `APEC_${cleanUserPhone}_Secure_Auth_Pass!`;
-
+      // Trusted Backend Phone Authentication (/api/auth/phone-login) -> Custom Auth Token
+      let response: Response;
       try {
-        await signInWithEmailAndPassword(auth, virtualEmail, masterPassword);
-      } catch (signInErr: any) {
-        if (
-          signInErr.code === 'auth/user-not-found' || 
-          signInErr.code === 'auth/invalid-credential' || 
-          signInErr.code === 'auth/wrong-password'
-        ) {
-          // Provision virtual email account on first login
-          try {
-            await createUserWithEmailAndPassword(auth, virtualEmail, masterPassword);
-          } catch (createErr: any) {
-            console.error('Error auto-provisioning virtual auth account:', createErr);
-            throw new Error('Authentication bridge error. Please contact technical support.');
-          }
-        } else {
-          throw signInErr;
-        }
+        response = await fetch('/api/auth/phone-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: cleanUserPhone,
+            password: portalPass.trim(),
+          }),
+        });
+      } catch (netErr: any) {
+        const backendErr: any = new Error(
+          'BACKEND_AUTH_FAILED: Unable to reach /api/auth/phone-login. Please check your internet connection or sign in using Email / Google.'
+        );
+        backendErr.code = 'BACKEND_AUTH_FAILED';
+        recordStructuredDiagnostic(classifyErpError(backendErr, 'AuthContext', 'phone-login-fetch'));
+        throw backendErr;
       }
 
-      // Record activity
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.customToken) {
+        const msg =
+          payload?.error ||
+          (response.status === 404
+            ? 'Trusted phone authentication service (/api/auth/phone-login) is not deployed on this host.'
+            : 'Invalid mobile number or portal password.');
+        const authFail: any = new Error(msg);
+        authFail.code = payload?.code || 'BACKEND_AUTH_FAILED';
+        recordStructuredDiagnostic(classifyErpError(authFail, 'AuthContext', 'phone-login-response'));
+        throw authFail;
+      }
+
+      await signInWithCustomToken(auth, payload.customToken);
+      const resolvedIsAdmin = Boolean(payload.isAdmin || payload.role === 'ADMIN');
+
+      // Record audit activity after authenticated custom-token session is established
       if (db) {
         addDoc(collection(db, 'activities'), {
           title: 'User logged in',
-          desc: `"${matchedDoc?.data()?.name || cleanUserPhone}" logged into the operations terminal`,
+          desc: `Authenticated user (${payload.uid}) logged into the operations terminal via phone portal`,
           type: 'settings',
           timestamp: Timestamp.now()
         }).catch(() => {});
       }
 
-      localStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('apec_isAdmin', resolvedIsAdmin ? 'true' : 'false');
+      localStorage.removeItem('apec_isAdmin');
       setIsAdmin(resolvedIsAdmin);
 
       return { success: true, isAdmin: resolvedIsAdmin };
     } catch (err: any) {
-      logAuthEvent('LOGIN_PHONE_ERROR', { error: err.message, code: err.code });
+      logAuthEvent('LOGIN_PHONE_ERROR', { code: err.code });
       let friendlyMsg = err.message || 'Login failed. Please check your credentials.';
       if (err.code === 'auth/network-request-failed') {
         friendlyMsg = 'Network connection failed. Please check your internet connectivity.';
       } else if (err.code === 'auth/too-many-requests') {
         friendlyMsg = 'Too many failed login attempts. Please wait a moment before trying again.';
+      } else if (err.code === 'auth/user-disabled') {
+        friendlyMsg = 'Your employee account has been disabled or revoked by administration.';
       }
       setAuthError(friendlyMsg);
       setStatus('ERROR');
@@ -713,15 +802,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error('Please enter your portal login password.');
       }
 
-      // Sign in with Firebase Auth directly
+      // Sign in with Firebase Auth directly; authoritative admin status is resolved via user_access/{uid}
       await signInWithEmailAndPassword(auth, cleanEmail, portalPass.trim());
-      const isAdm = ADMIN_EMAILS.includes(cleanEmail);
+      localStorage.removeItem('apec_isAdmin');
 
-      localStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('apec_isAdmin', isAdm ? 'true' : 'false');
-      setIsAdmin(isAdm);
-
-      return { success: true, isAdmin: isAdm };
+      return { success: true, isAdmin: ADMIN_EMAILS.includes(cleanEmail) };
     } catch (err: any) {
       logAuthEvent('LOGIN_EMAIL_ERROR', { error: err.message, code: err.code });
       let friendlyMsg = 'Email or password is incorrect.';
@@ -818,6 +903,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('apec_isAdmin');
     setUser(null);
     setUserProfile(null);
+    setUserAccess(null);
     setIsAdmin(false);
     setAuthError(null);
     setProfileErrorCode(null);
@@ -870,9 +956,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (profileResolutionCounterRef.current !== currentResId) return;
 
       setUserProfile(result.profile);
+      setUserAccess(result.access);
       setIsAdmin(result.isAdm);
-      localStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('apec_isAdmin', result.isAdm ? 'true' : 'false');
+      localStorage.removeItem('apec_isAdmin');
       setStatus('READY');
       setAuthError(null);
       setProfileErrorCode(null);
@@ -911,12 +997,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const isManager = React.useMemo(() => {
+    return Boolean(
+      isAdmin ||
+      userAccess?.role === 'ADMIN' ||
+      userAccess?.role === 'MANAGER'
+    );
+  }, [isAdmin, userAccess]);
+
+  const roleTier: ErpRoleTier = React.useMemo(() => {
+    if (isAdmin || userAccess?.role === 'ADMIN') return 'ADMIN';
+    if (isManager || userAccess?.role === 'MANAGER') return 'MANAGER';
+    return 'EMPLOYEE';
+  }, [isAdmin, isManager, userAccess]);
+
   // Memoize AuthContext provider value to eliminate unnecessary app-wide re-render cascades
   const contextValue = React.useMemo(() => ({
     status,
     user,
     userProfile,
+    userAccess,
     isAdmin,
+    isManager,
+    roleTier,
     userPermissions,
     rolesList,
     authError,
@@ -934,7 +1037,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     status,
     user,
     userProfile,
+    userAccess,
     isAdmin,
+    isManager,
+    roleTier,
     userPermissions,
     rolesList,
     authError,

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useOutletContext, Navigate } from 'react-router-dom';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import {
   FileText,
   Clock,
@@ -19,7 +19,8 @@ import {
   FileEdit,
   X,
 } from 'lucide-react';
-import { db } from '../firebase';
+import { db, auth } from '../firebase';
+import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
 import SearchBar from './common/SearchBar';
 import {
   AuditCase,
@@ -34,7 +35,7 @@ import { applyAdminSessionCorrection } from '../services/attendanceService';
 import type { AttendanceReportExportMode } from '../reports/pdf/types/attendanceReport.types';
 
 export default function Reports() {
-  const { isAdmin, userPermissions, userProfile } = useOutletContext<any>();
+  const { isAdmin, isManager, userAccess, userPermissions, userProfile } = useOutletContext<any>();
 
   // Silently redirect non-authorized users to /dashboard
   if (!isAdmin && !userPermissions?.viewReports) {
@@ -109,73 +110,118 @@ export default function Reports() {
       return;
     }
 
-    const unsubTeam = onSnapshot(collection(db, 'team'), (snap) => {
+    const activeEmail = (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+    const scopeInput = {
+      isAdmin: Boolean(isAdmin),
+      userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+      userProfile,
+      authUid: auth?.currentUser?.uid,
+      authEmail: activeEmail,
+    };
+
+    const teamSourceCol = isAdmin ? 'team' : 'team_directory';
+    const unsubTeam = onSnapshot(collection(db, teamSourceCol), (snap) => {
       setTeamList(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    }, (err) => {
+      recordStructuredDiagnostic(classifyErpError(err, 'Reports', 'team-directory-listener'));
     });
 
-    const unsubSchedules = onSnapshot(
+    const schQueries = buildScopedQueries(
       collection(db, 'schedules'),
-      (snap) => {
-        setSchedulesList(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      (err) => {
-        console.warn('Schedules enrichment listener error in Reports:', err);
-      }
-    );
-
-    const unsubAttendance = onSnapshot(collection(db, 'attendance'), (snap) => {
-      const list = snap.docs.map((d) => {
-        const data = d.data();
-        let tsString = new Date().toISOString();
-        if (data.timestamp) {
-          if (typeof data.timestamp.toDate === 'function') {
-            tsString = data.timestamp.toDate().toISOString();
-          } else if (data.timestamp.seconds) {
-            tsString = new Date(data.timestamp.seconds * 1000).toISOString();
-          } else if (typeof data.timestamp === 'string') {
-            tsString = data.timestamp;
-          }
+      scopeInput,
+      { emailField: 'technicianEmail', employeeIdField: 'technicianId', scopedLimit: 120, adminLimit: 250 }
+    ).queries;
+    const schMap = new Map<string, any>();
+    const unsubSchedules = schQueries.map((sq) =>
+      onSnapshot(
+        sq,
+        (snap) => {
+          snap.docs.forEach((d) => schMap.set(d.id, { id: d.id, ...d.data() }));
+          setSchedulesList(Array.from(schMap.values()));
+        },
+        (err) => {
+          console.warn('Schedules enrichment listener error in Reports:', err?.code);
         }
-        return {
-          id: d.id,
-          ...data,
-          timestamp: tsString,
-        };
-      });
-      setAttendanceLogs(list);
-      setLoading(false);
-    });
-
-    const unsubSessions = onSnapshot(
-      collection(db, 'attendance_sessions'),
-      (snap) => {
-        setSessionDocs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as AttendanceSessionRecord)));
-      },
-      (err) => {
-        console.debug('attendance_sessions listener optional fallback in Reports:', err?.code || err?.message);
-      }
+      )
     );
 
-    const unsubCorrections = onSnapshot(
+    const attQueries = buildScopedQueries(
+      collection(db, 'attendance'),
+      scopeInput,
+      { emailField: 'userEmail', scopedLimit: 300, adminLimit: 1500 }
+    ).queries;
+    const attMap = new Map<string, any>();
+    const unsubAttendance = attQueries.map((aq) =>
+      onSnapshot(aq, (snap) => {
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          let tsString = new Date().toISOString();
+          if (data.timestamp) {
+            if (typeof data.timestamp.toDate === 'function') {
+              tsString = data.timestamp.toDate().toISOString();
+            } else if (data.timestamp.seconds) {
+              tsString = new Date(data.timestamp.seconds * 1000).toISOString();
+            } else if (typeof data.timestamp === 'string') {
+              tsString = data.timestamp;
+            }
+          }
+          attMap.set(d.id, { id: d.id, ...data, timestamp: tsString });
+        });
+        setAttendanceLogs(Array.from(attMap.values()));
+        setLoading(false);
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'Reports', 'attendance-listener'));
+        setLoading(false);
+      })
+    );
+    if (attQueries.length === 0) setLoading(false);
+
+    const sessQueries = buildScopedQueries(
+      collection(db, 'attendance_sessions'),
+      scopeInput,
+      { emailField: 'userEmail', scopedLimit: 150, adminLimit: 500 }
+    ).queries;
+    const sessMap = new Map<string, AttendanceSessionRecord>();
+    const unsubSessions = sessQueries.map((sq) =>
+      onSnapshot(
+        sq,
+        (snap) => {
+          snap.docs.forEach((d) => sessMap.set(d.id, { id: d.id, ...(d.data() as any) } as AttendanceSessionRecord));
+          setSessionDocs(Array.from(sessMap.values()));
+        },
+        (err) => {
+          console.debug('attendance_sessions listener optional fallback in Reports:', err?.code || err?.message);
+        }
+      )
+    );
+
+    const corrQueries = buildScopedQueries(
       collection(db, 'attendance_correction_requests'),
-      (snap) => {
-        setCorrectionRequests(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as AttendanceCorrectionRequest))
-        );
-      },
-      (err) => {
-        console.debug('attendance_correction_requests listener optional fallback in Reports:', err?.code || err?.message);
-      }
+      scopeInput,
+      { emailField: 'employeeEmail', scopedLimit: 80, adminLimit: 200 }
+    ).queries;
+    const corrMap = new Map<string, AttendanceCorrectionRequest>();
+    const unsubCorrections = corrQueries.map((cq) =>
+      onSnapshot(
+        cq,
+        (snap) => {
+          snap.docs.forEach((d) => corrMap.set(d.id, { id: d.id, ...(d.data() as any) } as AttendanceCorrectionRequest));
+          setCorrectionRequests(Array.from(corrMap.values()));
+        },
+        (err) => {
+          console.debug('attendance_correction_requests listener optional fallback in Reports:', err?.code || err?.message);
+        }
+      )
     );
 
     return () => {
       unsubTeam();
-      unsubSchedules();
-      unsubAttendance();
-      unsubSessions();
-      unsubCorrections();
+      unsubSchedules.forEach(u => u());
+      unsubAttendance.forEach(u => u());
+      unsubSessions.forEach(u => u());
+      unsubCorrections.forEach(u => u());
     };
-  }, []);
+  }, [isAdmin, isManager, userAccess, userProfile]);
 
   // Quick preset ranges in report timezone
   const applyPreset = (preset: 'today' | 'yesterday' | 'week' | 'month') => {

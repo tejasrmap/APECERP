@@ -20,7 +20,7 @@ import {
   X
 } from 'lucide-react';
 import { collection, addDoc, query, where, onSnapshot, updateDoc, doc, deleteDoc, Timestamp } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { useOutletContext } from 'react-router-dom';
 import SearchBar from './common/SearchBar';
 
@@ -159,6 +159,8 @@ export default function Leads() {
       status: 'New' as const,
       createdBy: userProfile?.name || 'Unknown Staff',
       createdByEmail: currentUserEmail,
+      userEmail: currentUserEmail,
+      ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid } : {}),
       employeeId: userProfile?.employeeId || 'N/A',
       timestamp: Timestamp.fromDate(new Date())
     };

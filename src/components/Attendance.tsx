@@ -33,6 +33,7 @@ import ImageViewerModal from './ImageViewerModal';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation';
 import { triggerPunchInConfetti, triggerPunchOutConfetti } from '../utils/confetti';
+import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
 import { useChristmas } from './christmas';
 import SearchBar from './common/SearchBar';
 import ErrorBoundary from './common/ErrorBoundary';
@@ -297,6 +298,8 @@ export default function Attendance() {
   const isDbActionLoading = outletCtx.isDbActionLoading || false;
   const setIsDbActionLoading = outletCtx.setIsDbActionLoading || (() => { });
   const isAdmin = Boolean(outletCtx.isAdmin);
+  const isManager = Boolean(outletCtx.isManager);
+  const userAccess = outletCtx.userAccess || null;
   const userProfile = outletCtx.userProfile || null;
 
   const activeEmail = userProfile?.email || auth?.currentUser?.email || 'admin@apecpowersolutions.com';
@@ -790,19 +793,21 @@ export default function Attendance() {
       return;
     }
 
-    const q = (!isUserAdmin && activeEmail)
-      ? query(collection(db, 'team'), where('email', '==', activeEmail), limit(1))
-      : query(collection(db, 'team'), limit(300));
+    const sourceCol = isUserAdmin ? 'team' : 'team_directory';
+    const q = (!isUserAdmin && !isManager && activeEmail)
+      ? query(collection(db, sourceCol), where('email', '==', activeEmail.toLowerCase()), limit(1))
+      : query(collection(db, sourceCol), limit(300));
     const unsub = onSnapshot(q, (snap) => {
       const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setTeamList(list);
     }, (err) => {
+      recordStructuredDiagnostic(classifyErpError(err, 'Attendance', 'team-directory-listener'));
       console.error('Error loading team members:', err);
       setFirestoreError(err.code);
     });
 
     return () => unsub();
-  }, [setFirestoreError, isUserAdmin, activeEmail]);
+  }, [setFirestoreError, isUserAdmin, isManager, activeEmail]);
 
   // Handle current user matching
   useEffect(() => {
@@ -842,30 +847,56 @@ export default function Attendance() {
       return;
     }
 
+    const scopeInput = {
+      isAdmin: isUserAdmin,
+      userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+      userProfile,
+      authUid: auth?.currentUser?.uid,
+      authEmail: activeEmail.toLowerCase(),
+    };
+
     const unsubProjects = onSnapshot(query(collection(db, 'projects'), limit(100)), (snapshot) => {
       setProjectsList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     }, (err) => {
-      console.error('Projects subscription error in Attendance:', err);
+      recordStructuredDiagnostic(classifyErpError(err, 'Attendance', 'projects-listener'));
     });
 
-    const unsubSchedules = onSnapshot(query(collection(db, 'schedules'), limit(120)), (snapshot) => {
-      setSchedules(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    }, (err) => {
-      console.error('Schedules subscription error in Attendance:', err);
-    });
+    const schQueries = buildScopedQueries(
+      collection(db, 'schedules'),
+      scopeInput,
+      { emailField: 'technicianEmail', employeeIdField: 'technicianId', scopedLimit: 80, adminLimit: 120 }
+    ).queries;
+    const schMap = new Map<string, any>();
+    const unsubSchedules = schQueries.map((sq) =>
+      onSnapshot(sq, (snapshot) => {
+        snapshot.docs.forEach(d => schMap.set(d.id, { id: d.id, ...d.data() }));
+        setSchedules(Array.from(schMap.values()));
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'Attendance', 'schedules-listener'));
+      })
+    );
 
-    const unsubLeaves = onSnapshot(query(collection(db, 'leaves'), limit(100)), (snapshot) => {
-      setLeavesList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    }, (err) => {
-      console.error('Leaves subscription error in Attendance:', err);
-    });
+    const leaveQueries = buildScopedQueries(
+      collection(db, 'leaves'),
+      scopeInput,
+      { emailField: 'employeeEmail', scopedLimit: 60, adminLimit: 100 }
+    ).queries;
+    const leaveMap = new Map<string, any>();
+    const unsubLeaves = leaveQueries.map((lq) =>
+      onSnapshot(lq, (snapshot) => {
+        snapshot.docs.forEach(d => leaveMap.set(d.id, { id: d.id, ...d.data() }));
+        setLeavesList(Array.from(leaveMap.values()));
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'Attendance', 'leaves-listener'));
+      })
+    );
 
     return () => {
       unsubProjects();
-      unsubSchedules();
-      unsubLeaves();
+      unsubSchedules.forEach(u => u());
+      unsubLeaves.forEach(u => u());
     };
-  }, []);
+  }, [isUserAdmin, isManager, userAccess, userProfile, activeEmail]);
   useEffect(() => {
     if (!db) {
       setIsFallbackMode(true);
@@ -958,13 +989,29 @@ export default function Attendance() {
         }
       );
 
-      unsubIntegrity = onSnapshot(
-        query(collection(db, 'tracking_integrity_events'), where('status', '==', 'OPEN'), limit(50)),
-        (snap) => {
-          setActiveIntegrityEvents(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      const intQueries = buildScopedQueries(
+        collection(db, 'tracking_integrity_events'),
+        {
+          isAdmin: isUserAdmin,
+          userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+          userProfile,
+          authUid: auth?.currentUser?.uid,
+          authEmail: activeEmail.toLowerCase(),
         },
-        () => {}
+        { emailField: 'userEmail', extraConstraints: [where('status', '==', 'OPEN')], scopedLimit: 30, adminLimit: 50 }
+      ).queries;
+      const intMap = new Map<string, any>();
+      const intUnsubs = intQueries.map((iq) =>
+        onSnapshot(
+          iq,
+          (snap) => {
+            snap.docs.forEach((d) => intMap.set(d.id, { id: d.id, ...d.data() }));
+            setActiveIntegrityEvents(Array.from(intMap.values()));
+          },
+          () => {}
+        )
       );
+      unsubIntegrity = () => intUnsubs.forEach((u) => u());
     } catch (listenerErr) {
       clearTimeout(fallbackTimer);
       console.error('Failed to attach attendance onSnapshot listener:', listenerErr);
@@ -1146,6 +1193,7 @@ export default function Attendance() {
             employeeId: empId,
             userName: empName,
             userEmail: empEmail,
+            authUid: currentUser?.uid || null,
             apiKey: apiKey,
             idToken: idToken,
             refreshToken: refreshToken,

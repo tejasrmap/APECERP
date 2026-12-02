@@ -24,12 +24,13 @@ import {
   Edit3,
   Trash2
 } from 'lucide-react';
-import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, Timestamp } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, Timestamp, query, where } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { supabase } from '../supabase';
 import ImageViewerModal from './ImageViewerModal';
 import SearchBar from './common/SearchBar';
 import PDFViewerModal from './PDFViewerModal';
+import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
 
 interface DailyReport {
   id: string;
@@ -53,7 +54,7 @@ interface DailyReport {
 }
 
 export default function DailyReports() {
-  const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, userProfile } = useOutletContext<any>();
+  const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, isManager, userAccess, userProfile } = useOutletContext<any>();
 
   // Page States
   const [reports, setReports] = useState<DailyReport[]>([]);
@@ -208,7 +209,7 @@ export default function DailyReports() {
     }
   };
 
-  // 1. Listen to Team Members (Admins can select anyone)
+  // 1. Listen to Team Directory (Admins may read `team`; employees/managers read non-sensitive `team_directory`)
   useEffect(() => {
     if (!db) {
       setTeamList([
@@ -217,11 +218,14 @@ export default function DailyReports() {
       ]);
       return;
     }
-    const unsub = onSnapshot(collection(db, 'team'), (snap) => {
+    const sourceCol = isAdmin ? 'team' : 'team_directory';
+    const unsub = onSnapshot(collection(db, sourceCol), (snap) => {
       setTeamList(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    }, (err) => {
+      recordStructuredDiagnostic(classifyErpError(err, 'DailyReports', 'team-directory-listener'));
     });
     return () => unsub();
-  }, []);
+  }, [isAdmin]);
 
   // Set default technician for the form (non-admins default to themselves)
   useEffect(() => {
@@ -265,7 +269,7 @@ export default function DailyReports() {
     return () => unsub();
   }, []);
 
-  // 3. Listen to Daily Reports
+  // 3. Listen to Role-Scoped Daily Reports
   useEffect(() => {
     if (!db) {
       setIsFallbackMode(true);
@@ -276,34 +280,53 @@ export default function DailyReports() {
     }
 
     setIsFallbackMode(false);
-    const unsub = onSnapshot(collection(db, 'daily_reports'), (snap) => {
-      const list = snap.docs.map(doc => {
-        const data = doc.data();
-        let tsString = new Date().toISOString();
-        if (data.timestamp) {
-          if (data.timestamp.toDate) tsString = data.timestamp.toDate().toISOString();
-          else if (data.timestamp.seconds) tsString = new Date(data.timestamp.seconds * 1000).toISOString();
-        }
-        return {
-          id: doc.id,
-          ...data,
-          timestamp: tsString
-        } as DailyReport;
-      });
-      // Sort desc by date, then by timestamp
-      list.sort((a, b) => b.date.localeCompare(a.date) || b.timestamp.localeCompare(a.timestamp));
-      setReports(list);
-      setLoading(false);
-    }, (err) => {
-      console.error('Daily reports listener error:', err);
-      setIsFallbackMode(true);
-      const local = JSON.parse(localStorage.getItem('apec_daily_reports') || '[]');
-      setReports(local);
-      setLoading(false);
-    });
+    const { queries } = buildScopedQueries(
+      collection(db, 'daily_reports'),
+      {
+        isAdmin: Boolean(isAdmin),
+        userAccess,
+        userProfile,
+        authUid: auth?.currentUser?.uid,
+        authEmail: activeEmail,
+      },
+      { emailField: 'authorEmail', uidField: 'authorUid', employeeIdField: 'employeeId', scopedLimit: 120, adminLimit: 200 }
+    );
 
-    return () => unsub();
-  }, []);
+    if (queries.length === 0) {
+      setReports([]);
+      setLoading(false);
+      return;
+    }
+
+    const docsMap = new Map<string, DailyReport>();
+    const unsubs = queries.map((q) =>
+      onSnapshot(q, (snap) => {
+        snap.docs.forEach(docSnap => {
+          const data = docSnap.data();
+          let tsString = new Date().toISOString();
+          if (data.timestamp) {
+            if (data.timestamp.toDate) tsString = data.timestamp.toDate().toISOString();
+            else if (data.timestamp.seconds) tsString = new Date(data.timestamp.seconds * 1000).toISOString();
+          }
+          docsMap.set(docSnap.id, {
+            id: docSnap.id,
+            ...data,
+            timestamp: tsString
+          } as DailyReport);
+        });
+        const list = Array.from(docsMap.values());
+        list.sort((a, b) => b.date.localeCompare(a.date) || b.timestamp.localeCompare(a.timestamp));
+        setReports(list);
+        setLoading(false);
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'DailyReports', 'daily-reports-listener'));
+        console.error('Daily reports listener error:', err?.code);
+        setLoading(false);
+      })
+    );
+
+    return () => unsubs.forEach(u => u());
+  }, [isAdmin, isManager, userAccess, userProfile, activeEmail]);
 
   // File preview logic
   useEffect(() => {
@@ -392,8 +415,13 @@ export default function DailyReports() {
       };
 
       if (db && !isFallbackMode) {
+        const normalizedActiveEmail = activeEmail.trim().toLowerCase();
         await addDoc(collection(db, 'daily_reports'), {
           ...payload,
+          employeeId: payload.technicianId,
+          userEmail: (payload.technicianEmail || normalizedActiveEmail).trim().toLowerCase(),
+          authorEmail: normalizedActiveEmail,
+          ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid, authorUid: auth.currentUser.uid } : {}),
           timestamp: Timestamp.fromDate(new Date())
         });
 

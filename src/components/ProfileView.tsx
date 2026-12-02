@@ -99,16 +99,16 @@ export default function ProfileView() {
     setError(null);
     let unsubDoc: (() => void) | null = null;
 
-    // Fetch via employeeId query first
-    const qEmp = query(collection(db, 'team'), where('employeeId', '==', cleanedId));
-    const unsubQuery = onSnapshot(qEmp, (snapshot) => {
+    // Fetch public non-sensitive employee pass via employeeId first (`public_employee_passes`)
+    const qPass = query(collection(db, 'public_employee_passes'), where('employeeId', '==', cleanedId));
+    const unsubQuery = onSnapshot(qPass, (snapshot) => {
       if (!snapshot.empty) {
         setProfile({ id: snapshot.docs[0].id, ...snapshot.docs[0].data() });
         setLoading(false);
       } else {
-        // Fallback to doc ID lookup
+        // Fallback to direct doc ID lookup on public_employee_passes
         try {
-          const docRef = doc(db, 'team', cleanedId);
+          const docRef = doc(db, 'public_employee_passes', cleanedId);
           unsubDoc = onSnapshot(docRef, (docSnapshot) => {
             if (docSnapshot.exists()) {
               setProfile({ id: docSnapshot.id, ...docSnapshot.data() });
@@ -117,43 +117,21 @@ export default function ProfileView() {
             }
             setLoading(false);
           }, (docErr) => {
-            console.error("Direct doc ID fetch error:", docErr);
+            console.error("Direct pass lookup error:", docErr?.code || docErr);
             setProfile(null);
             setLoading(false);
           });
         } catch (err) {
-          console.error("Direct doc ID fetch catch block error:", err);
+          console.error("Direct pass lookup catch error:", err);
           setProfile(null);
           setLoading(false);
         }
       }
     }, (queryErr) => {
-      console.error("Query by employeeId failed:", queryErr);
-      setError(`Firestore Query Error: ${queryErr.message || queryErr.code || queryErr}`);
-      
-      // Fallback to direct doc ID lookup in case of query permission-denied
-      try {
-        console.log("Attempting direct doc ID lookup fallback for ID:", cleanedId);
-        const docRef = doc(db, 'team', cleanedId);
-        unsubDoc = onSnapshot(docRef, (docSnapshot) => {
-          if (docSnapshot.exists()) {
-            setProfile({ id: docSnapshot.id, ...docSnapshot.data() });
-            setError(null); // Clear query error since fallback succeeded
-          } else {
-            setProfile(null);
-          }
-          setLoading(false);
-        }, (docErr) => {
-          console.error("Fallback direct doc ID fetch error:", docErr);
-          setError(`Query failed: ${queryErr.message}. Fallback doc fetch failed: ${docErr.message}`);
-          setProfile(null);
-          setLoading(false);
-        });
-      } catch (err: any) {
-        console.error("Fallback direct doc ID fetch catch block error:", err);
-        setProfile(null);
-        setLoading(false);
-      }
+      console.error("Public employee pass query failed:", queryErr?.code || queryErr);
+      setError(`Verification Error: ${queryErr.code || queryErr.message || 'Unable to verify pass'}`);
+      setProfile(null);
+      setLoading(false);
     });
 
     return () => {

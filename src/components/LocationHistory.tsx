@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { collection, query, where, getDocs, Timestamp } from 'firebase/firestore';
 import { db } from '../firebase';
+import { useAuth } from '../context/AuthContext';
+import { classifyErpError, recordStructuredDiagnostic, resolveEffectiveEmail } from '../utils/firestoreQueryScope';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { resolveEmployeeHex } from './colorUtils';
@@ -33,6 +35,7 @@ interface TelemetryPoint {
 }
 
 export default function LocationHistory() {
+  const { user, isAdmin, isManager, userAccess, userProfile } = useAuth();
   const [employees, setEmployees] = useState<{
     id: string;
     name: string;
@@ -55,27 +58,60 @@ export default function LocationHistory() {
   const markersRef = useRef<L.Marker[]>([]);
   const polylineRef = useRef<L.Polyline[]>([]);
 
-  // Fetch employees on mount
+  // Fetch employees on mount using role-authorized source
   useEffect(() => {
     const fetchEmployees = async () => {
       try {
-        const snap = await getDocs(collection(db, 'team'));
-        const list = snap.docs.map(doc => {
+        const effectiveEmail = resolveEffectiveEmail({
+          isAdmin,
+          userAccess,
+          userProfile,
+          authUid: user?.uid,
+          authEmail: user?.email,
+        });
+        const sourceCol = isAdmin ? 'team' : 'team_directory';
+        const snap = await getDocs(collection(db, sourceCol));
+        let list = snap.docs.map(doc => {
           const data = doc.data();
           return {
             id: doc.id,
             name: data.name || 'Unknown',
             employeeId: data.employeeId || '',
-            email: data.email || ''
+            email: data.email || '',
+            department: data.department || data.branch || '',
           };
         });
+
+        if (!isAdmin) {
+          if (isManager && userAccess) {
+            const depts = new Set((userAccess.managedDepartments || []).map(d => d.toLowerCase()));
+            const ids = new Set(userAccess.managedEmployeeIds || []);
+            list = list.filter(
+              (m) =>
+                m.email?.toLowerCase() === effectiveEmail ||
+                ids.has(m.employeeId) ||
+                (m.department && depts.has(m.department.toLowerCase()))
+            );
+          } else {
+            list = list.filter(
+              (m) =>
+                (effectiveEmail && m.email?.toLowerCase() === effectiveEmail) ||
+                (userProfile?.employeeId && m.employeeId === userProfile.employeeId)
+            );
+          }
+        }
+
         setEmployees(list.sort((a, b) => a.name.localeCompare(b.name)));
+        if (!isAdmin && !isManager && list.length > 0 && !selectedEmployee) {
+          setSelectedEmployee(list[0].id);
+        }
       } catch (err) {
-        console.error("Error fetching team:", err);
+        recordStructuredDiagnostic(classifyErpError(err, 'LocationHistory', 'fetch-directory'));
+        console.error("Error fetching directory:", err);
       }
     };
     fetchEmployees();
-  }, []);
+  }, [isAdmin, isManager, userAccess, userProfile, user]);
 
   // 1. Initialize Map
   useEffect(() => {

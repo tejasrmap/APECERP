@@ -27,6 +27,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -687,14 +688,18 @@ public class LocationService extends Service {
                     if (apiKey != null) {
                         idToken = getOrRefreshIdToken(apiKey, refreshToken);
                     }
+                    if (idToken == null || idToken.trim().isEmpty()) {
+                        Log.w(TAG, "Missing Firebase ID token; queueing telemetry offline instead of unauthenticated POST.");
+                        queueOfflineLocation(latitude, longitude, accuracy);
+                        return;
+                    }
+                    String resolvedUid = resolveAuthenticatedUid(idToken, prefs);
 
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/telemetry");
                     conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setRequestProperty("Content-Type", "application/json");
-                    if (idToken != null) {
-                        conn.setRequestProperty("Authorization", "Bearer " + idToken);
-                    }
+                    conn.setRequestProperty("Authorization", "Bearer " + idToken);
                     conn.setDoOutput(true);
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(10000);
@@ -705,6 +710,10 @@ public class LocationService extends Service {
 
                     org.json.JSONObject fields = new org.json.JSONObject();
                     fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+                    if (resolvedUid != null && !resolvedUid.isEmpty()) {
+                        fields.put("authUid", new org.json.JSONObject().put("stringValue", resolvedUid));
+                        fields.put("userId", new org.json.JSONObject().put("stringValue", resolvedUid));
+                    }
                     fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
                     fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
                     fields.put("type", new org.json.JSONObject().put("stringValue", "telemetry"));
@@ -879,14 +888,17 @@ public class LocationService extends Service {
                     if (apiKey != null) {
                         idToken = getOrRefreshIdToken(apiKey, refreshToken);
                     }
+                    if (idToken == null || idToken.trim().isEmpty()) {
+                        Log.w(TAG, "Missing Firebase ID token; skipping unauthenticated heartbeat write.");
+                        return;
+                    }
+                    String resolvedUid = resolveAuthenticatedUid(idToken, prefs);
 
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_heartbeats");
                     conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setRequestProperty("Content-Type", "application/json");
-                    if (idToken != null) {
-                        conn.setRequestProperty("Authorization", "Bearer " + idToken);
-                    }
+                    conn.setRequestProperty("Authorization", "Bearer " + idToken);
                     conn.setDoOutput(true);
                     conn.setConnectTimeout(8000);
                     conn.setReadTimeout(8000);
@@ -897,6 +909,10 @@ public class LocationService extends Service {
 
                     org.json.JSONObject fields = new org.json.JSONObject();
                     fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+                    if (resolvedUid != null && !resolvedUid.isEmpty()) {
+                        fields.put("authUid", new org.json.JSONObject().put("stringValue", resolvedUid));
+                        fields.put("userId", new org.json.JSONObject().put("stringValue", resolvedUid));
+                    }
                     fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
                     fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
                     fields.put("status", new org.json.JSONObject().put("stringValue", fTrackingStatus));
@@ -992,14 +1008,17 @@ public class LocationService extends Service {
                     if (apiKey != null) {
                         idToken = getOrRefreshIdToken(apiKey, refreshToken);
                     }
+                    if (idToken == null || idToken.trim().isEmpty()) {
+                        Log.w(TAG, "Missing Firebase ID token; skipping unauthenticated interruption write.");
+                        return;
+                    }
+                    String resolvedUid = resolveAuthenticatedUid(idToken, prefs);
 
                     URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/tracking_integrity_events");
                     conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setRequestProperty("Content-Type", "application/json");
-                    if (idToken != null) {
-                        conn.setRequestProperty("Authorization", "Bearer " + idToken);
-                    }
+                    conn.setRequestProperty("Authorization", "Bearer " + idToken);
                     conn.setDoOutput(true);
                     conn.setConnectTimeout(8000);
 
@@ -1009,6 +1028,10 @@ public class LocationService extends Service {
 
                     org.json.JSONObject fields = new org.json.JSONObject();
                     fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+                    if (resolvedUid != null && !resolvedUid.isEmpty()) {
+                        fields.put("authUid", new org.json.JSONObject().put("stringValue", resolvedUid));
+                        fields.put("userId", new org.json.JSONObject().put("stringValue", resolvedUid));
+                    }
                     fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
                     fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
                     fields.put("eventType", new org.json.JSONObject().put("stringValue", eventType));
@@ -1057,7 +1080,7 @@ public class LocationService extends Service {
                     }
 
                     // Create admin alert as well
-                    createAdminAlert(projectId, idToken, empId, empName, empEmail, eventType, severity, nowISO);
+                    createAdminAlert(projectId, idToken, resolvedUid, empId, empName, empEmail, eventType, severity, nowISO);
                 } catch (Exception e) {
                     Log.e(TAG, "Failed to record interruption to Firestore", e);
                 } finally {
@@ -1069,16 +1092,15 @@ public class LocationService extends Service {
         });
     }
 
-    private void createAdminAlert(String projectId, String idToken, String empId, String empName, String empEmail, String eventType, String severity, String nowISO) {
+    private void createAdminAlert(String projectId, String idToken, String authUid, String empId, String empName, String empEmail, String eventType, String severity, String nowISO) {
+        if (idToken == null || idToken.trim().isEmpty()) return;
         HttpURLConnection conn = null;
         try {
             URL url = new URL("https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/admin_alerts");
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
-            if (idToken != null) {
-                conn.setRequestProperty("Authorization", "Bearer " + idToken);
-            }
+            conn.setRequestProperty("Authorization", "Bearer " + idToken);
             conn.setDoOutput(true);
             conn.setConnectTimeout(8000);
 
@@ -1091,6 +1113,9 @@ public class LocationService extends Service {
 
             org.json.JSONObject fields = new org.json.JSONObject();
             fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+            if (authUid != null && !authUid.isEmpty()) {
+                fields.put("authUid", new org.json.JSONObject().put("stringValue", authUid));
+            }
             fields.put("employeeName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
             fields.put("employeeEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
             fields.put("alertType", new org.json.JSONObject().put("stringValue", eventType));
@@ -1136,6 +1161,11 @@ public class LocationService extends Service {
                 if (apiKey != null) {
                     idToken = getOrRefreshIdToken(apiKey, refreshToken);
                 }
+                if (idToken == null || idToken.trim().isEmpty()) {
+                    Log.w(TAG, "Missing Firebase ID token; skipping unauthenticated interruption close.");
+                    return;
+                }
+                String resolvedUid = resolveAuthenticatedUid(idToken, prefs);
 
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
                 sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
@@ -1195,6 +1225,10 @@ public class LocationService extends Service {
 
                     org.json.JSONObject fields = new org.json.JSONObject();
                     fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+                    if (resolvedUid != null && !resolvedUid.isEmpty()) {
+                        fields.put("authUid", new org.json.JSONObject().put("stringValue", resolvedUid));
+                        fields.put("userId", new org.json.JSONObject().put("stringValue", resolvedUid));
+                    }
                     fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
                     fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
                     fields.put("eventType", new org.json.JSONObject().put("stringValue", "TRACKING_RESTORED"));
@@ -1264,6 +1298,11 @@ public class LocationService extends Service {
             if (apiKey != null) {
                 idToken = getOrRefreshIdToken(apiKey, refreshToken);
             }
+            if (idToken == null || idToken.trim().isEmpty()) {
+                Log.w(TAG, "Skipping offline telemetry queue flush: valid Firebase ID token unavailable.");
+                return;
+            }
+            String resolvedUid = resolveAuthenticatedUid(idToken, prefs);
 
             SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
             sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
@@ -1281,15 +1320,17 @@ public class LocationService extends Service {
                 try {
                     conn.setRequestMethod("POST");
                     conn.setRequestProperty("Content-Type", "application/json");
-                    if (idToken != null) {
-                        conn.setRequestProperty("Authorization", "Bearer " + idToken);
-                    }
+                    conn.setRequestProperty("Authorization", "Bearer " + idToken);
                     conn.setDoOutput(true);
                     conn.setConnectTimeout(8000);
                     conn.setReadTimeout(8000);
 
                     org.json.JSONObject fields = new org.json.JSONObject();
                     fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
+                    if (resolvedUid != null && !resolvedUid.isEmpty()) {
+                        fields.put("authUid", new org.json.JSONObject().put("stringValue", resolvedUid));
+                        fields.put("userId", new org.json.JSONObject().put("stringValue", resolvedUid));
+                    }
                     fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
                     fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
                     fields.put("type", new org.json.JSONObject().put("stringValue", "telemetry"));
@@ -1359,6 +1400,33 @@ public class LocationService extends Service {
         } catch (Exception e) {
             Log.e(TAG, "Error sending offline queue", e);
         }
+    }
+
+    /**
+     * Extracts authenticated Firebase UID from verified Firebase ID token JWT claim (`user_id` or `sub`),
+     * ensuring REST telemetry writes match `request.auth.uid` cleanly.
+     */
+    private String resolveAuthenticatedUid(String idToken, SharedPreferences prefs) {
+        if (idToken != null) {
+            try {
+                String[] parts = idToken.split("\\.");
+                if (parts.length >= 2) {
+                    byte[] decoded = Base64.decode(parts[1], Base64.URL_SAFE | Base64.NO_WRAP);
+                    String payloadJson = new String(decoded, StandardCharsets.UTF_8);
+                    org.json.JSONObject claims = new org.json.JSONObject(payloadJson);
+                    String uidClaim = claims.optString("user_id", "");
+                    if (uidClaim.isEmpty()) {
+                        uidClaim = claims.optString("sub", "");
+                    }
+                    if (!uidClaim.isEmpty()) {
+                        return uidClaim;
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Unable to parse UID claim from ID token; using fallback preference.");
+            }
+        }
+        return prefs != null ? prefs.getString("authUid", null) : null;
     }
 
     private synchronized void invalidateCachedIdToken() {

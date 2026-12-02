@@ -39,6 +39,17 @@ import {
   AttendanceStoreAdapter,
   executeTransactionalPunch,
 } from '../services/attendanceService';
+import {
+  buildPublicEmployeePassProjection,
+  buildTeamDirectoryProjection,
+  classifyErpError,
+} from '../utils/firestoreQueryScope';
+import { planUserAccessMigration } from '../utils/userAccessMigration';
+import {
+  hashPasswordScrypt,
+  normalizeIndianPhoneCandidates,
+  verifyPasswordScrypt,
+} from '../../api/auth/phone-login';
 
 function assert(cond: boolean, msg: string) {
   if (!cond) {
@@ -721,6 +732,188 @@ async function runSuite() {
         aliceAdapter
       );
       assert(txOut.ok && txOut.code === 'CONFIRMED', 'Real executeTransactionalPunch punch_out confirmed under Emulator rules');
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. Revoked Users, Directory Projections, Legacy Locks & Reconciled Modules
+    // -------------------------------------------------------------------------
+    console.log('[10] Revoked Users, Projections, Legacy Collections & Module Reconciliation');
+    {
+      const uidRevoked = 'uid_revoked_1';
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'user_access', uidRevoked), {
+          uid: uidRevoked,
+          role: 'EMPLOYEE',
+          active: false,
+          employeeId: 'APEC-9999',
+          canonicalEmployeeKey: 'apec-9999',
+          employeeEmail: 'revoked@apecpowersolutions.com',
+          teamDocId: 'team_doc_revoked',
+          managedEmployeeIds: [],
+          managedEmployeeKeys: [],
+          managedDepartments: [],
+        });
+
+        const dirProj = buildTeamDirectoryProjection(
+          {
+            name: 'Alice Field',
+            email: 'alice@apecpowersolutions.com',
+            employeeId: 'APEC-1001',
+            branch: 'Field',
+            password: 'secret-plaintext-password',
+            aadharNumber: '1234-5678-9012',
+            pan: 'ABCDE1234F',
+            bankAccountNumber: '999988887777',
+            medicalConditions: 'Sensitive Medical Info',
+          },
+          'team_doc_alice'
+        );
+        await setDoc(doc(db, 'team_directory', 'team_doc_alice'), dirProj);
+      });
+
+      const aliceDb = testEnv.authenticatedContext(uidAlice, { email: 'alice@apecpowersolutions.com' }).firestore();
+      const bobDb = testEnv.authenticatedContext(uidBob, { email: 'bob@apecpowersolutions.com' }).firestore();
+      const revokedDb = testEnv.authenticatedContext(uidRevoked, { email: 'revoked@apecpowersolutions.com' }).firestore();
+      const adminDb = testEnv.authenticatedContext(uidAdmin, { email: 'admin@apecpowersolutions.com', admin: true }).firestore();
+
+      // Revoked account cannot access protected ERP collections
+      await assertFails(getDocs(collection(revokedDb, 'projects')));
+      await assertFails(getDocs(collection(revokedDb, 'team_directory')));
+      await assertFails(getDoc(doc(revokedDb, 'team', 'team_doc_revoked')));
+      await assertFails(
+        setDoc(doc(revokedDb, 'telemetry', 'revoked_tel_1'), {
+          employeeId: 'APEC-9999',
+          userEmail: 'revoked@apecpowersolutions.com',
+          authUid: uidRevoked,
+          timestamp: serverTimestamp(),
+        })
+      );
+
+      // Active employee can read `team_directory` (contains zero PII), cannot write it
+      const dirSnap = await assertSucceeds(getDoc(doc(aliceDb, 'team_directory', 'team_doc_alice')));
+      const dirData = dirSnap.data() || {};
+      assert(!('password' in dirData) && !('aadharNumber' in dirData) && !('pan' in dirData) && !('bankAccountNumber' in dirData),
+        'team_directory contains zero sensitive PII or credentials');
+      await assertFails(setDoc(doc(aliceDb, 'team_directory', 'tamper_dir'), { name: 'Tampered' }));
+
+      // Reconciled leads, daily_reports, and Android TRACKING_RESTORED events
+      await assertSucceeds(
+        setDoc(doc(aliceDb, 'leads', 'lead_alice_1'), {
+          companyName: 'Test Power Co',
+          createdByEmail: 'alice@apecpowersolutions.com',
+          userEmail: 'alice@apecpowersolutions.com',
+          authUid: uidAlice,
+          employeeId: 'APEC-1001',
+        })
+      );
+      await assertFails(getDocs(query(collection(bobDb, 'leads'), where('createdByEmail', '==', 'alice@apecpowersolutions.com'))));
+
+      await assertSucceeds(
+        setDoc(doc(aliceDb, 'daily_reports', 'rep_alice_1'), {
+          date: '2026-12-03',
+          authorEmail: 'alice@apecpowersolutions.com',
+          authorUid: uidAlice,
+          userEmail: 'alice@apecpowersolutions.com',
+          employeeId: 'APEC-1001',
+        })
+      );
+      await assertFails(getDoc(doc(bobDb, 'daily_reports', 'rep_alice_1')));
+
+      await assertSucceeds(
+        setDoc(doc(aliceDb, 'tracking_integrity_events', 'evt_restored_alice_1'), {
+          employeeId: 'APEC-1001',
+          userEmail: 'alice@apecpowersolutions.com',
+          authUid: uidAlice,
+          eventType: 'TRACKING_RESTORED',
+          status: 'CLOSED',
+        })
+      );
+
+      // Legacy collections blocked for non-admins, permitted for Admins
+      await assertFails(getDocs(collection(aliceDb, 'safety_permits')));
+      await assertFails(getDocs(collection(aliceDb, 'asset_custody')));
+      await assertFails(getDocs(collection(aliceDb, 'inventory')));
+      await assertSucceeds(setDoc(doc(adminDb, 'safety_permits', 'sp_1'), { title: 'Permit 1' }));
+
+      console.log('  ✓ Revoked isolation, PII-free directory, legacy locks, and reconciled queries verified');
+    }
+
+    // -------------------------------------------------------------------------
+    // 11. Admin Migration Dry-Run, Password Hashing & Structured Diagnostics
+    // -------------------------------------------------------------------------
+    console.log('[11] Admin SDK Migration Dry-Run, Scrypt Auth & Diagnostic Classification');
+    {
+      // Project safety guard must reject non-apec-erp project IDs
+      let threwOnWrongProject = false;
+      try {
+        planUserAccessMigration({
+          projectId: 'wrong-dev-project',
+          authUsers: [],
+          teamDocs: [],
+          roleDocs: [],
+          existingUserAccess: {},
+        });
+      } catch {
+        threwOnWrongProject = true;
+      }
+      assert(threwOnWrongProject, 'Migration aborts immediately if projectId !== "apec-erp"');
+
+      const migSummary = planUserAccessMigration({
+        projectId: 'apec-erp',
+        authUsers: [
+          { uid: 'u_admin', email: 'admin@apecpowersolutions.com', disabled: false },
+          { uid: 'u_mgr', email: 'mgr@apecpowersolutions.com', disabled: false },
+          { uid: 'u_emp', email: '919876543210@apec-erp.local', disabled: false },
+          { uid: 'u_rev', email: 'rev@apecpowersolutions.com', disabled: false },
+          { uid: 'u_ambig', email: 'dup@apecpowersolutions.com', disabled: false },
+        ],
+        teamDocs: [
+          { id: 't_mgr', email: 'mgr@apecpowersolutions.com', employeeId: 'APEC-M1', accessRole: 'Manager', managedDepartments: ['Field'] },
+          { id: 't_emp', phone: '+91 9876543210', email: 'emp@apecpowersolutions.com', employeeId: 'APEC-E1', accessRole: 'User' },
+          { id: 't_rev', email: 'rev@apecpowersolutions.com', employeeId: 'APEC-R1', accessRevoked: true, status: 'Inactive' },
+          { id: 't_dup1', email: 'dup@apecpowersolutions.com', employeeId: 'APEC-D1' },
+          { id: 't_dup2', email: 'dup@apecpowersolutions.com', employeeId: 'APEC-D2' },
+        ],
+        roleDocs: [{ id: 'r1', name: 'Manager', permissions: { viewLiveTracking: true, viewReports: true } }],
+        existingUserAccess: {},
+      });
+
+      assert(migSummary.totalAuthUsers === 5, 'Migration counts all Auth users');
+      assert(migSummary.administratorAccounts === 1, 'Migration identifies 1 Admin account');
+      assert(migSummary.managerAccounts === 1, 'Migration identifies 1 Manager account');
+      assert(migSummary.employeeAccounts === 2, 'Migration counts active + revoked employees');
+      assert(migSummary.revokedOrTerminatedAccounts === 1, 'Migration detects 1 revoked account');
+      assert(migSummary.conflictingIdentities.length === 1, 'Migration flags ambiguous identity without promotion');
+      assert(
+        migSummary.actions.find((a) => a.uid === 'u_ambig')?.action === 'SKIP_AMBIGUOUS',
+        'Ambiguous account skipped cleanly'
+      );
+
+      // Verify directory & public pass stripping
+      const passProj = buildPublicEmployeePassProjection(
+        { name: 'Bob', employeeId: 'APEC-2', aadharNumber: '1111', bankAccountNumber: '2222', email: 'b@x.com', phone: '999' },
+        't2'
+      );
+      assert(!('aadharNumber' in passProj) && !('bankAccountNumber' in passProj) && !('email' in passProj) && !('phone' in passProj),
+        'Public pass strips all private HR/contact fields');
+
+      // Verify salted scrypt hashing & phone normalization
+      const hash = hashPasswordScrypt('StrongPass!2026');
+      assert(hash.startsWith('scrypt$'), 'Scrypt hash uses salted format');
+      assert(verifyPasswordScrypt('StrongPass!2026', hash), 'Correct password verifies against scrypt hash');
+      assert(!verifyPasswordScrypt('WrongPass', hash), 'Incorrect password rejected');
+      const phoneNorm = normalizeIndianPhoneCandidates('9876543210');
+      assert(phoneNorm.cleanUserPhone === '919876543210' && phoneNorm.candidates.includes('+919876543210'),
+        'Phone normalization generates canonical candidates');
+
+      // Verify structured error classifier
+      const permDiag = classifyErpError({ code: 'permission-denied', message: 'Missing permissions' }, 'Leaves', 'listener');
+      assert(permDiag.category === 'PERMISSION_DENIED' && !permDiag.retryable, 'Permission denied classified non-retryable');
+      const idxDiag = classifyErpError({ code: 'failed-precondition', message: 'The query requires an index' }, 'Reports', 'query');
+      assert(idxDiag.category === 'MISSING_INDEX' && !idxDiag.retryable, 'Missing index classified accurately');
+
+      console.log('  ✓ Migration planner, scrypt verification, PII projections & error diagnostics verified');
     }
 
     console.log('\n✅ ALL FIRESTORE EMULATOR SECURITY RULES TESTS PASSED!\n');

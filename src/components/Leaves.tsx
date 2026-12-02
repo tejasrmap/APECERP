@@ -47,6 +47,7 @@ import { db, auth } from '../firebase';
 import { supabase } from '../supabase';
 import SearchBar from './common/SearchBar';
 import ImageViewerModal from './ImageViewerModal';
+import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
 
 export interface LeaveTimelineEvent {
   action: string;
@@ -105,6 +106,8 @@ export default function Leaves() {
     isDbActionLoading,
     setIsDbActionLoading,
     isAdmin,
+    isManager,
+    userAccess,
     userProfile,
     userPermissions
   } = useOutletContext<any>();
@@ -116,19 +119,16 @@ export default function Leaves() {
 
   const isUserAdmin = Boolean(
     isAdmin ||
+    userAccess?.role === 'ADMIN' ||
     isPhoneAdmin ||
-    localStorage.getItem('apec_isAdmin') === 'true' ||
     activeEmail === 'admin@apecpowersolutions.com' ||
-    activeEmail === 'managingdirector@apecpowersolutions.com' ||
-    userProfile?.accessRole?.toLowerCase() === 'admin' ||
-    userProfile?.roleType?.toLowerCase() === 'admin' ||
-    userProfile?.role?.toLowerCase() === 'admin' ||
-    userPermissions?.deleteLeaves === true ||
-    userPermissions?.manageTeam === true
+    activeEmail === 'managingdirector@apecpowersolutions.com'
   );
 
   const isUserManager = Boolean(
     isUserAdmin ||
+    isManager ||
+    userAccess?.role === 'MANAGER' ||
     userPermissions?.manageTeam ||
     userPermissions?.manageSchedules
   );
@@ -215,15 +215,17 @@ export default function Leaves() {
       return;
     }
 
-    const unsubTeam = onSnapshot(collection(db, 'team'), (snap) => {
+    const sourceCol = isUserAdmin ? 'team' : 'team_directory';
+    const unsubTeam = onSnapshot(collection(db, sourceCol), (snap) => {
       const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setTeamList(list);
     }, (err) => {
-      console.error('Error subscribing to team members in Leaves:', err);
+      recordStructuredDiagnostic(classifyErpError(err, 'Leaves', 'team-directory-listener'));
+      console.error('Error subscribing to directory in Leaves:', err?.code);
     });
 
     return () => unsubTeam();
-  }, [activeEmail, userProfile]);
+  }, [activeEmail, userProfile, isUserAdmin]);
 
   // Resolve current active employee profile
   const currentEmployee = useMemo(() => {
@@ -293,50 +295,64 @@ export default function Leaves() {
     }
 
     const leavesRef = collection(db, 'leaves');
-    let q = query(leavesRef);
+    const { queries } = buildScopedQueries(
+      leavesRef,
+      {
+        isAdmin: isUserAdmin,
+        userAccess: userAccess || (isUserManager ? { role: 'MANAGER' } : undefined),
+        userProfile,
+        authUid: auth?.currentUser?.uid,
+        authEmail: activeEmail,
+      },
+      { emailField: 'employeeEmail', employeeIdField: 'employeeId', scopedLimit: 120, adminLimit: 250 }
+    );
 
-    // If regular employee, only show their own leaves
-    if (!isUserAdmin && activeEmail) {
-      q = query(leavesRef, where('employeeEmail', '==', activeEmail));
+    if (queries.length === 0) {
+      setLeavesList([]);
+      setIsLeavesLoading(false);
+      return;
     }
 
-    const unsubLeaves = onSnapshot(q, (snapshot) => {
-      const list = snapshot.docs.map(docSnap => {
-        const data = docSnap.data();
-        const start = data.startDate || '';
-        const end = data.endDate || start;
-        let days = data.durationDays;
-        if (!days && start && end) {
-          const s = new Date(start);
-          const e = new Date(end);
-          days = Math.max(1, Math.ceil((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
-        }
+    const docsMap = new Map<string, LeaveRecord>();
+    const unsubs = queries.map((scopedQ) =>
+      onSnapshot(scopedQ, (snapshot) => {
+        snapshot.docs.forEach(docSnap => {
+          const data = docSnap.data();
+          const start = data.startDate || '';
+          const end = data.endDate || start;
+          let days = data.durationDays;
+          if (!days && start && end) {
+            const s = new Date(start);
+            const e = new Date(end);
+            days = Math.max(1, Math.ceil((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+          }
 
-        return {
-          id: docSnap.id,
-          ...data,
-          durationDays: days || 1,
-          timestamp: data.timestamp
-        } as LeaveRecord;
-      });
+          docsMap.set(docSnap.id, {
+            id: docSnap.id,
+            ...data,
+            durationDays: days || 1,
+            timestamp: data.timestamp
+          } as LeaveRecord);
+        });
 
-      // Sort client-side descending
-      list.sort((a, b) => {
-        const tA = a.timestamp?.seconds || 0;
-        const tB = b.timestamp?.seconds || 0;
-        return tB - tA;
-      });
+        const list = Array.from(docsMap.values());
+        list.sort((a, b) => {
+          const tA = a.timestamp?.seconds || 0;
+          const tB = b.timestamp?.seconds || 0;
+          return tB - tA;
+        });
 
-      setLeavesList(list);
-      setIsLeavesLoading(false);
-    }, (err) => {
-      console.error('Leaves listener error:', err);
-      if (setFirestoreError) setFirestoreError(err.code);
-      setIsLeavesLoading(false);
-    });
+        setLeavesList(list);
+        setIsLeavesLoading(false);
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'Leaves', 'leaves-listener'));
+        console.error('Leaves listener error:', err?.code);
+        setIsLeavesLoading(false);
+      })
+    );
 
-    return () => unsubLeaves();
-  }, [activeEmail, isUserAdmin, currentEmployee, setFirestoreError]);
+    return () => unsubs.forEach(u => u());
+  }, [isUserAdmin, isUserManager, userAccess, userProfile, activeEmail]);
 
   // Duration Helper
   const calculateDuration = (startStr: string, endStr: string): number => {
@@ -476,6 +492,7 @@ export default function Leaves() {
         attachmentUrl: attachmentData?.url || '',
         attachmentName: attachmentData?.name || '',
         status: 'Pending',
+        ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid, userId: auth.currentUser.uid } : {}),
         appliedBy: activeName,
         appliedByEmail: activeEmail,
         timestamp: Timestamp.now(),
