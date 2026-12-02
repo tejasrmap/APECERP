@@ -790,7 +790,9 @@ export default function Attendance() {
       return;
     }
 
-    const q = collection(db, 'team');
+    const q = (!isUserAdmin && activeEmail)
+      ? query(collection(db, 'team'), where('email', '==', activeEmail), limit(1))
+      : query(collection(db, 'team'), limit(300));
     const unsub = onSnapshot(q, (snap) => {
       const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setTeamList(list);
@@ -800,7 +802,7 @@ export default function Attendance() {
     });
 
     return () => unsub();
-  }, [setFirestoreError]);
+  }, [setFirestoreError, isUserAdmin, activeEmail]);
 
   // Handle current user matching
   useEffect(() => {
@@ -1074,6 +1076,7 @@ export default function Attendance() {
               const addressStr = "Background Telemetry";
               await addDoc(collection(db, 'telemetry'), {
                 employeeId: empId,
+                ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid, userId: auth.currentUser.uid } : {}),
                 userName: empName,
                 userEmail: empEmail,
                 type: 'telemetry',
@@ -1191,6 +1194,7 @@ export default function Attendance() {
                 // Add a background location update to the telemetry collection
                 await addDoc(collection(db, 'telemetry'), {
                   employeeId: empId,
+                  ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid, userId: auth.currentUser.uid } : {}),
                   userName: empName,
                   userEmail: empEmail,
                   type: 'telemetry',

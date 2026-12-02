@@ -13,7 +13,7 @@ import {
   LocationCoordinates
 } from '../types/trackingIntegrity';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import {
   collection,
   addDoc,
@@ -262,6 +262,7 @@ export async function recordTrackingInterruption(params: {
     const nowISO = new Date().toISOString();
     const eventData: any = {
       employeeId: params.employeeId,
+      ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid, userId: auth.currentUser.uid } : {}),
       userName: params.userName || '',
       userEmail: params.userEmail || '',
       shiftId: params.shiftId || '',
@@ -307,6 +308,7 @@ export async function recordTrackingInterruption(params: {
         await addDoc(collection(db, 'admin_alerts'), {
           eventId: docRef.id,
           employeeId: params.employeeId,
+          ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid, userId: auth.currentUser.uid } : {}),
           employeeName: params.userName || params.employeeId,
           employeeEmail: params.userEmail || '',
           alertType: params.eventType,
@@ -387,6 +389,7 @@ export async function sendTrackingHeartbeat(heartbeat: TrackingHeartbeat): Promi
   try {
     const payload = {
       ...heartbeat,
+      ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid, userId: heartbeat.userId || auth.currentUser.uid } : {}),
       timestamp: new Date().toISOString(),
       serverTimestamp: serverTimestamp()
     };

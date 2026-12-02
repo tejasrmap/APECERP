@@ -23,7 +23,7 @@ import {
   where,
   addDoc,
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import {
   AttendanceCorrectionRequest,
   AttendanceLocationRecord,
@@ -203,6 +203,7 @@ export async function executeTransactionalPunch(
     const capturedDate = parseTimestamp(capturedAtIso) || new Date();
     const businessDate = toBusinessDateKey(capturedDate);
     const empId = params.employee.employeeId || 'APEC-MEMBER';
+    const authUid = auth?.currentUser?.uid || null;
     const deviceId = getOrCreateDeviceId();
 
     if (!adapter.isConfigured()) {
@@ -330,7 +331,8 @@ export async function executeTransactionalPunch(
 
           const logPayload = {
             employeeId: empId,
-            userId: params.employee.userId || params.employee.id || null,
+            userId: params.employee.userId || params.employee.id || authUid || null,
+            ...(authUid ? { authUid } : {}),
             canonicalEmployeeKey: canonicalKey,
             userName: params.employee.name,
             userEmail: params.employee.email,
@@ -352,7 +354,8 @@ export async function executeTransactionalPunch(
             sessionId,
             canonicalEmployeeKey: canonicalKey,
             employeeId: empId,
-            userId: params.employee.userId || params.employee.id,
+            userId: params.employee.userId || params.employee.id || authUid || null,
+            ...(authUid ? { authUid } as any : {}),
             userName: params.employee.name,
             userEmail: params.employee.email,
             date: businessDate,
@@ -369,7 +372,7 @@ export async function executeTransactionalPunch(
             operationIdOut: null,
             deviceId,
             platform: params.platform || 'web',
-            appVersion: params.appVersion || undefined,
+            appVersion: params.appVersion || null,
           };
 
           await tx.setAttendanceLog(punchInLogId, logPayload);
@@ -378,6 +381,7 @@ export async function executeTransactionalPunch(
             canonicalEmployeeKey: canonicalKey,
             employeeId: empId,
             userEmail: params.employee.email,
+            ...(authUid ? { authUid } : {}),
             activeSessionId: sessionId,
             checkInLogId: punchInLogId,
             checkInTimestamp: capturedAtIso,
@@ -390,6 +394,8 @@ export async function executeTransactionalPunch(
             operationId,
             canonicalEmployeeKey: canonicalKey,
             employeeId: empId,
+            userEmail: params.employee.email,
+            ...(authUid ? { authUid } : {}),
             punchType: 'punch_in',
             status: 'CONFIRMED',
             sessionId,
@@ -469,7 +475,8 @@ export async function executeTransactionalPunch(
 
         const outLogPayload = {
           employeeId: empId,
-          userId: params.employee.userId || params.employee.id || null,
+          userId: params.employee.userId || params.employee.id || authUid || null,
+          ...(authUid ? { authUid } : {}),
           canonicalEmployeeKey: canonicalKey,
           userName: params.employee.name,
           userEmail: params.employee.email,
@@ -496,6 +503,7 @@ export async function executeTransactionalPunch(
             id: targetSid,
             sessionId: targetSid,
             canonicalEmployeeKey: canonicalKey,
+            ...(authUid && !(targetSession as any).authUid ? { authUid } : {}),
             status: nextStatus,
             checkOutLogId: punchOutLogId,
             checkOutTimestamp: capturedAtIso,
@@ -503,7 +511,7 @@ export async function executeTransactionalPunch(
             durationMs,
             shortSessionCategory: shortCheck.category,
             requiresReview: shortCheck.requiresReview,
-            reviewReason: shortCheck.reason,
+            reviewReason: shortCheck.reason ?? null,
             operationIdOut: operationId,
           },
           true
@@ -513,6 +521,7 @@ export async function executeTransactionalPunch(
           canonicalEmployeeKey: canonicalKey,
           employeeId: empId,
           userEmail: params.employee.email,
+          ...(authUid ? { authUid } : {}),
           activeSessionId: null,
           status: 'NOT_CLOCKED_IN',
           lastCompletedSessionId: targetSid,
@@ -523,6 +532,8 @@ export async function executeTransactionalPunch(
           operationId,
           canonicalEmployeeKey: canonicalKey,
           employeeId: empId,
+          userEmail: params.employee.email,
+          ...(authUid ? { authUid } : {}),
           punchType: 'punch_out',
           status: 'CONFIRMED',
           sessionId: targetSid,
@@ -749,7 +760,8 @@ export function createFirestoreAttendanceAdapter(): AttendanceStoreAdapter {
       try {
         await addDoc(collection(db, 'telemetry'), {
           employeeId: params.employee.employeeId || 'APEC-MEMBER',
-          userId: params.employee.userId || params.employee.id || null,
+          userId: params.employee.userId || params.employee.id || auth?.currentUser?.uid || null,
+          ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid } : {}),
           userName: params.employee.name,
           userEmail: params.employee.email,
           type: params.punchType,
@@ -920,6 +932,7 @@ export async function submitCorrectionRequest(params: {
     const docRef = await withTimeout(
       addDoc(collection(db, 'attendance_correction_requests'), {
         ...reqPayload,
+        ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid, requestedByUid: auth.currentUser.uid } : {}),
         serverTimestamp: serverTimestamp(),
       }),
       10_000,
