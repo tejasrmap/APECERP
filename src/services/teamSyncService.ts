@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteField,
   doc,
   getDocs,
   Timestamp,
@@ -13,6 +14,51 @@ import {
   normalizeCanonicalEmployeeKey,
 } from '../utils/firestoreQueryScope';
 import { TRUSTED_ADMIN_EMAILS } from '../utils/userAccessMigration';
+
+/**
+ * Normalizes a portal phone number for consistent Firestore lookup & storage.
+ * Indian numbers normalize to their canonical 10 digits; non-empty values below 10 digits preserve trimmed input.
+ */
+export function normalizeEmployeePhoneStorage(rawPhone: string): string {
+  const trimmed = String(rawPhone || '').trim();
+  if (!trimmed || trimmed.toUpperCase() === 'N/A') return 'N/A';
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length === 10) return digits;
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (trimmed.startsWith('+') && digits.length >= 10) return `+${digits}`;
+  if (digits.length >= 10) return digits.slice(-10);
+  return trimmed;
+}
+
+/**
+ * Returns a conflicting active employee record if another active team document already uses the same 10-digit mobile.
+ */
+export function findActivePhoneConflict(
+  teamMembers: Array<Record<string, any>>,
+  rawPhone: string,
+  excludeTeamDocId?: string
+): Record<string, any> | null {
+  const cleanDigits = String(rawPhone || '').replace(/\D/g, '');
+  if (cleanDigits.length < 10) return null;
+  const targetLast10 = cleanDigits.slice(-10);
+
+  return (
+    teamMembers.find((member) => {
+      if (!member || (excludeTeamDocId && member.id === excludeTeamDocId)) return false;
+      const isInactiveOrRevoked = Boolean(
+        member.accessRevoked ||
+          member.isAccessRevoked ||
+          member.terminated ||
+          member.isTerminated ||
+          String(member.status || '').toLowerCase() === 'inactive'
+      );
+      if (isInactiveOrRevoked) return false;
+      const memberDigits = String(member.phone || '').replace(/\D/g, '');
+      return memberDigits.length >= 10 && memberDigits.slice(-10) === targetLast10;
+    }) || null
+  );
+}
 
 export function resolveTierFromAccessRole(
   accessRole?: string,
@@ -51,10 +97,21 @@ export async function syncEmployeeAcrossSecurityCollections(
   const batch = writeBatch(db);
   const teamRef = doc(db, 'team', teamDocId);
 
-  // Never store new plaintext passwords if absent; if admin entered an updated temporary password,
-  // mark legacy migration state cleanly so backend auth requires hashing.
+  // Normalize stored phone formatting and handle password resets safely without leaving stale scrypt hashes.
   const sanitizedTeamWrite = { ...teamPayload };
-  if (!sanitizedTeamWrite.password && !isCreate) {
+  if (typeof sanitizedTeamWrite.phone === 'string') {
+    sanitizedTeamWrite.phone = normalizeEmployeePhoneStorage(sanitizedTeamWrite.phone);
+  }
+  const trimmedPwd = typeof sanitizedTeamWrite.password === 'string' ? sanitizedTeamWrite.password.trim() : '';
+  if (trimmedPwd) {
+    sanitizedTeamWrite.password = trimmedPwd;
+    sanitizedTeamWrite.passwordUpdatedAt = new Date().toISOString();
+    if (!isCreate) {
+      sanitizedTeamWrite.passwordHash = deleteField();
+    } else {
+      delete sanitizedTeamWrite.passwordHash;
+    }
+  } else if (!isCreate) {
     delete sanitizedTeamWrite.password;
   }
 

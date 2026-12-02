@@ -53,8 +53,19 @@ export function normalizeIndianPhoneCandidates(rawPhone: string): {
   }
 
   const last10 = cleanUserPhone.slice(-10);
+  const spaced10 = last10.length === 10 ? `${last10.slice(0, 5)} ${last10.slice(5)}` : last10;
   const candidates = Array.from(
-    new Set([cleanUserPhone, `+${cleanUserPhone}`, last10, `+91${last10}`, `91${last10}`])
+    new Set([
+      cleanUserPhone,
+      `+${cleanUserPhone}`,
+      last10,
+      `+91${last10}`,
+      `91${last10}`,
+      `0${last10}`,
+      `+91 ${last10}`,
+      spaced10,
+      `+91 ${spaced10}`,
+    ])
   ).filter((p) => p.length >= 10);
 
   return { cleanUserPhone, last10, candidates };
@@ -417,11 +428,11 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       return;
     }
 
-    // Retrieve employee doc with backend Admin privileges (limit 2 to detect ambiguous duplicates)
+    // Retrieve employee doc with backend Admin privileges; partition active vs inactive so old inactive docs don't trigger conflicts
     const teamSnap = await adminDb
       .collection('team')
       .where('phone', 'in', candidates)
-      .limit(2)
+      .limit(10)
       .get();
 
     if (teamSnap.empty) {
@@ -433,15 +444,25 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       return;
     }
 
-    if (teamSnap.docs.length > 1) {
+    const isRevokedOrInactive = (d: Record<string, any>) =>
+      Boolean(
+        d.accessRevoked ||
+          d.isAccessRevoked ||
+          d.terminated ||
+          d.isTerminated ||
+          String(d.status || '').toLowerCase() === 'inactive'
+      );
+
+    const activeDocs = teamSnap.docs.filter((docSnap: any) => !isRevokedOrInactive(docSnap.data() || {}));
+    if (activeDocs.length > 1) {
       res.status(403).json({
         code: 'IDENTITY_CONFLICT',
-        error: 'Multiple employee records share this phone number. Contact administration for identity resolution.',
+        error: 'Multiple active employee records share this phone number. Contact administration for identity resolution.',
       });
       return;
     }
 
-    const teamDoc = teamSnap.docs[0];
+    const teamDoc = activeDocs[0] || teamSnap.docs[0];
     const empData = teamDoc.data() || {};
 
     if (
@@ -465,16 +486,14 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       return;
     }
 
-    // Verify salted scrypt hash first; seamlessly upgrade legacy plaintext only if present
+    // Check explicit/pending `password` first (handles new hires & admin resets cleanly), then salted `passwordHash`.
     let passwordMatches = false;
     let credentialRotationRecommended = false;
 
-    if (typeof empData.passwordHash === 'string' && empData.passwordHash.startsWith('scrypt$')) {
-      passwordMatches = verifyPasswordScrypt(password, empData.passwordHash);
-    } else if (typeof empData.password === 'string' && empData.password.trim()) {
+    if (typeof empData.password === 'string' && empData.password.trim()) {
       passwordMatches = constantTimeEquals(password, empData.password.trim());
       if (passwordMatches) {
-        // Migrate verified legacy credential into salted scrypt hash and remove plaintext password
+        // Migrate verified credential into salted scrypt hash and remove plaintext password
         credentialRotationRecommended = true;
         await adminDb.collection('team').doc(teamDoc.id).update({
           passwordHash: hashPasswordScrypt(password),
@@ -482,6 +501,8 @@ export default async function handler(req: HttpReq, res: HttpRes) {
           passwordMigratedAt: new Date().toISOString(),
         });
       }
+    } else if (typeof empData.passwordHash === 'string' && empData.passwordHash.startsWith('scrypt$')) {
+      passwordMatches = verifyPasswordScrypt(password, empData.passwordHash);
     }
 
     if (!passwordMatches) {
@@ -493,15 +514,46 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       return;
     }
 
-    // Resolve or provision authoritative Firebase Auth UID
+    // Resolve or provision authoritative, per-employee Firebase Auth UID (prevent shared-email UID hijacking)
     const virtualEmail = `${cleanUserPhone}@apec-erp.local`;
-    const realEmail = typeof empData.email === 'string' ? empData.email.trim().toLowerCase() : '';
-    let uid = String(empData.authUid || empData.userId || '').trim();
+    const rawEmail = typeof empData.email === 'string' ? empData.email.trim() : '';
+    const realEmail = rawEmail.toLowerCase();
+    let isRealEmailExclusive = false;
+    if (realEmail && realEmail.includes('@') && !realEmail.endsWith('@apec-erp.local')) {
+      try {
+        const emailVariants = Array.from(new Set([realEmail, rawEmail]));
+        const emailTeamSnap = await adminDb
+          .collection('team')
+          .where('email', 'in', emailVariants)
+          .limit(2)
+          .get();
+        isRealEmailExclusive =
+          emailTeamSnap.docs.length === 0 ||
+          (emailTeamSnap.docs.length === 1 && emailTeamSnap.docs[0].id === teamDoc.id);
+      } catch {
+        isRealEmailExclusive = false;
+      }
+    }
 
-    if (!uid && realEmail) {
+    let uid = String(empData.authUid || empData.userId || '').trim();
+    if (uid) {
+      try {
+        const linkedAccessSnap = await adminDb.collection('user_access').doc(uid).get();
+        const linkedTeamDocId = linkedAccessSnap.exists ? linkedAccessSnap.data()?.teamDocId : '';
+        if (linkedTeamDocId && linkedTeamDocId !== teamDoc.id) {
+          uid = '';
+        }
+      } catch {}
+    }
+
+    if (!uid && isRealEmailExclusive && realEmail) {
       try {
         const userByEmail = await adminAuth.getUserByEmail(realEmail);
-        uid = userByEmail.uid;
+        const candidateAccessSnap = await adminDb.collection('user_access').doc(userByEmail.uid).get();
+        const candidateTeamDocId = candidateAccessSnap.exists ? candidateAccessSnap.data()?.teamDocId : '';
+        if (!candidateTeamDocId || candidateTeamDocId === teamDoc.id) {
+          uid = userByEmail.uid;
+        }
       } catch {}
     }
     if (!uid) {
@@ -531,7 +583,7 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       return;
     }
 
-    const empEmail = realEmail || virtualEmail;
+    const empEmail = isRealEmailExclusive && realEmail ? realEmail : virtualEmail;
     const isAdminFlag =
       accessData?.role === 'ADMIN' ||
       String(empData.accessRole || empData.roleType || '').toLowerCase() === 'admin';

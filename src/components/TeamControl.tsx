@@ -33,6 +33,8 @@ import SearchBar from './common/SearchBar';
 import {
   syncEmployeeAcrossSecurityCollections,
   reconcileAllTeamProjections,
+  normalizeEmployeePhoneStorage,
+  findActivePhoneConflict,
 } from '../services/teamSyncService';
 
 export default function TeamControl() {
@@ -220,6 +222,18 @@ export default function TeamControl() {
       return;
     }
 
+    const willBeActive = !(editAccessRevoked || editTerminated || editStatus === 'Inactive');
+    const normalizedEditPhone = normalizeEmployeePhoneStorage(editPhone);
+    if (willBeActive && normalizedEditPhone !== 'N/A') {
+      const phoneConflict = findActivePhoneConflict(teamList, normalizedEditPhone, selectedProfile.id);
+      if (phoneConflict) {
+        alert(
+          `Mobile number "${editPhone.trim()}" is already assigned to active employee "${phoneConflict.name || phoneConflict.employeeId}". Each active employee must have a unique mobile number for portal login.`
+        );
+        return;
+      }
+    }
+
     setIsDbActionLoading(true);
     try {
       const formattedSkills = editSkills
@@ -239,7 +253,7 @@ export default function TeamControl() {
         name: editName.trim(),
         email: editEmail.trim(),
         role: editRole.trim() || 'Staff Member',
-        phone: editPhone.trim() || 'N/A',
+        phone: normalizedEditPhone,
         employeeId: empId,
         branch: editBranch,
         esiNumber: editEsiNumber.trim() || 'N/A',
@@ -339,6 +353,23 @@ export default function TeamControl() {
     e.preventDefault();
     if (!newName || !newEmail || !db) return;
 
+    const willBeActive = !(newAccessRevoked || newTerminated || newStatus === 'Inactive');
+    const normalizedNewPhone = normalizeEmployeePhoneStorage(newPhone);
+    const phoneDigits = normalizedNewPhone.replace(/\D/g, '');
+    if (willBeActive && newPassword.trim() && phoneDigits.length < 10) {
+      alert('A valid 10-digit mobile number is required for active employees to sign in.');
+      return;
+    }
+    if (willBeActive && phoneDigits.length >= 10) {
+      const phoneConflict = findActivePhoneConflict(teamList, normalizedNewPhone);
+      if (phoneConflict) {
+        alert(
+          `Mobile number "${newPhone.trim()}" is already assigned to active employee "${phoneConflict.name || phoneConflict.employeeId}". Each active employee must have a unique mobile number for portal login.`
+        );
+        return;
+      }
+    }
+
     setIsDbActionLoading(true);
     try {
       const formattedSkills = newSkills
@@ -366,7 +397,7 @@ export default function TeamControl() {
         terminationDate: newTerminated ? newTerminationDate : '',
         accessRevoked: newAccessRevoked,
         isAccessRevoked: newAccessRevoked,
-        phone: newPhone || 'N/A',
+        phone: normalizedNewPhone,
         employeeId: empId,
         branch: newBranch,
         esiNumber: newEsiNumber.trim() || 'N/A',

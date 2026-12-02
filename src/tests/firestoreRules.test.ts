@@ -50,6 +50,10 @@ import {
   normalizeIndianPhoneCandidates,
   verifyPasswordScrypt,
 } from '../../api/auth/phone-login';
+import {
+  findActivePhoneConflict,
+  normalizeEmployeePhoneStorage,
+} from '../services/teamSyncService';
 
 function assert(cond: boolean, msg: string) {
   if (!cond) {
@@ -904,8 +908,30 @@ async function runSuite() {
       assert(verifyPasswordScrypt('StrongPass!2026', hash), 'Correct password verifies against scrypt hash');
       assert(!verifyPasswordScrypt('WrongPass', hash), 'Incorrect password rejected');
       const phoneNorm = normalizeIndianPhoneCandidates('9876543210');
-      assert(phoneNorm.cleanUserPhone === '919876543210' && phoneNorm.candidates.includes('+919876543210'),
-        'Phone normalization generates canonical candidates');
+      assert(
+        phoneNorm.cleanUserPhone === '919876543210' &&
+          phoneNorm.candidates.includes('+919876543210') &&
+          phoneNorm.candidates.includes('+91 98765 43210') &&
+          phoneNorm.candidates.includes('98765 43210'),
+        'Phone normalization generates canonical and spaced candidates'
+      );
+      assert(
+        normalizeEmployeePhoneStorage('+91 98765-43210') === '9876543210',
+        'Employee phone storage helper strips formatting to 10 canonical digits'
+      );
+      const mockRoster = [
+        { id: 'emp1', name: 'Active One', phone: '+91 98765 43210', status: 'Active' },
+        { id: 'emp2', name: 'Inactive One', phone: '9123456789', status: 'Inactive' },
+      ];
+      assert(
+        findActivePhoneConflict(mockRoster, '9876543210')?.id === 'emp1',
+        'Active phone conflict detects matching 10-digit Indian mobile'
+      );
+      assert(
+        findActivePhoneConflict(mockRoster, '9876543210', 'emp1') === null &&
+          findActivePhoneConflict(mockRoster, '9123456789') === null,
+        'Phone conflict ignores self-edits and inactive records'
+      );
 
       // Verify structured error classifier
       const permDiag = classifyErpError({ code: 'permission-denied', message: 'Missing permissions' }, 'Leaves', 'listener');
