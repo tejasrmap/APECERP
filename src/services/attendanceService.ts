@@ -957,6 +957,26 @@ export async function submitCorrectionRequest(params: {
   }
 }
 
+function stripUndefinedDeep(value: any): any {
+  if (Array.isArray(value)) {
+    return value.filter((item) => item !== undefined).map(stripUndefinedDeep);
+  }
+  if (
+    value &&
+    typeof value === 'object' &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 /**
  * Auditable Administrator Correction:
  * Preserves original timestamps/locations verbatim inside `adminCorrection` snapshot,
@@ -1029,32 +1049,32 @@ export async function applyAdminSessionCorrection(params: {
           // Only update mutable review/checkout fields so immutable-key rules never reject existing docs
           tx.set(
             sessRef,
-            {
+            stripUndefinedDeep({
               status: params.correctedStatus,
-              checkOutTimestamp: outDate ? outDate.toISOString() : params.session.checkOutTimestamp,
+              checkOutTimestamp: outDate ? outDate.toISOString() : params.session.checkOutTimestamp ?? null,
               durationMs,
               requiresReview: false,
               reviewReason: `Admin corrected: ${reason}`,
               adminCorrection: originalSnapshot,
               updatedAt: serverTimestamp(),
-            },
+            }),
             { merge: true }
           );
         } else {
           tx.set(
             sessRef,
-            {
+            stripUndefinedDeep({
               ...params.session,
               id: sid,
               sessionId: sid,
               status: params.correctedStatus,
-              checkOutTimestamp: outDate ? outDate.toISOString() : params.session.checkOutTimestamp,
+              checkOutTimestamp: outDate ? outDate.toISOString() : params.session.checkOutTimestamp ?? null,
               durationMs,
               requiresReview: false,
               reviewReason: `Admin corrected: ${reason}`,
               adminCorrection: originalSnapshot,
               updatedAt: serverTimestamp(),
-            },
+            }),
             { merge: true }
           );
         }
