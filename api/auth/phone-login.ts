@@ -123,12 +123,27 @@ function encodeFsVal(v: any): any {
   return { stringValue: String(v) };
 }
 
+function parseServiceAccountEnv(rawSa: string) {
+  let trimmed = rawSa.trim();
+  if (
+    !trimmed.startsWith('{') &&
+    ((trimmed.startsWith("'") && trimmed.endsWith("'")) || (trimmed.startsWith('"') && trimmed.endsWith('"')))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  const parsed = JSON.parse(trimmed);
+  if (parsed && typeof parsed.private_key === 'string') {
+    parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+  }
+  return parsed;
+}
+
 async function createRestAdminBridge() {
   const rawSa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   if (!rawSa) {
     throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON environment variable is required when firebase-admin is unavailable.');
   }
-  const sa = JSON.parse(rawSa);
+  const sa = parseServiceAccountEnv(rawSa);
   const projectId: string = sa.project_id || process.env.FIREBASE_PROJECT_ID || 'apec-erp';
   const nowSec = Math.floor(Date.now() / 1000);
   const h = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
@@ -292,7 +307,7 @@ async function getFirebaseAdmin() {
     if (!adminApp.getApps().length) {
       const rawSa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
       if (rawSa) {
-        const parsed = JSON.parse(rawSa);
+        const parsed = parseServiceAccountEnv(rawSa);
         adminApp.initializeApp({
           credential: adminApp.credential.cert(parsed),
           projectId: parsed.project_id || 'apec-erp',
