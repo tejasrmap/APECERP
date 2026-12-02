@@ -22,7 +22,8 @@ import {
 } from 'lucide-react';
 import { collection, onSnapshot, query, where, updateDoc, doc, orderBy, limit } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
-import { db } from '../firebase';
+import { db, auth } from '../firebase';
+import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
 import {
   TrackingIntegrityStatus,
   TrackingIntegrityEvent,
@@ -46,7 +47,7 @@ import {
 
 export default function TrackingHealthMonitor() {
   const outletCtx = useOutletContext<any>() || {};
-  const { userProfile } = outletCtx;
+  const { userProfile, isAdmin, isManager, userAccess } = outletCtx;
 
   // Authoritative directory & shift state fetched directly from Firestore
   // (Dashboard outletContext does not provide teamList/projectsList/schedulesList)
@@ -94,167 +95,239 @@ export default function TrackingHealthMonitor() {
     }
 
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const activeEmail = (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+    const scopeInput = {
+      isAdmin: Boolean(isAdmin),
+      userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+      userProfile,
+      authUid: auth?.currentUser?.uid,
+      authEmail: activeEmail,
+    };
 
-    const unsubTeam = onSnapshot(collection(db, 'team'), (snap) => {
+    const unsubs: (() => void)[] = [];
+
+    unsubs.push(onSnapshot(collection(db, isAdmin ? 'team' : 'team_directory'), (snap) => {
       setTeamList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       setTeamLoaded(true);
     }, (err) => {
-      console.error('TrackingMonitor team subscription error:', err);
+      recordStructuredDiagnostic(classifyErpError(err, 'TrackingHealthMonitor', 'directory-stream'));
+      console.error('TrackingMonitor directory subscription error:', err?.code);
       setTeamLoaded(true);
-    });
+    }));
 
-    const unsubProjects = onSnapshot(collection(db, 'projects'), (snap) => {
+    unsubs.push(onSnapshot(collection(db, 'projects'), (snap) => {
       setProjectsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => {
-      console.error('TrackingMonitor projects subscription error:', err);
+      console.error('TrackingMonitor projects subscription error:', err?.code);
+    }));
+
+    const schQueries = buildScopedQueries(
+      collection(db, 'schedules'),
+      scopeInput,
+      { emailField: 'technicianEmail', employeeIdField: 'technicianId', scopedLimit: 120, adminLimit: 250 }
+    ).queries;
+    const schMap = new Map<string, any>();
+    schQueries.forEach(sq => {
+      unsubs.push(onSnapshot(sq, (snap) => {
+        snap.docs.forEach(d => schMap.set(d.id, { id: d.id, ...d.data() }));
+        setSchedulesList(Array.from(schMap.values()));
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'TrackingHealthMonitor', 'schedules-stream'));
+      }));
     });
 
-    const unsubSchedules = onSnapshot(collection(db, 'schedules'), (snap) => {
-      setSchedulesList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => {
-      console.error('TrackingMonitor schedules subscription error:', err);
-    });
-
-    const unsubAttendance = onSnapshot(
-      query(collection(db, 'attendance'), orderBy('timestamp', 'desc'), limit(200)),
-      (snap) => {
-        const list = snap.docs
-          .map(d => ({ id: d.id, ...d.data() } as any))
-          .filter(att => {
-            if (att.isCancelled || att.status === 'CANCELLED') return false;
-            const attDate = att.date || (att.timestamp ? (parseTimestamp(att.timestamp)?.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) || '') : '');
-            return attDate === todayStr;
-          });
+    const attQueries = buildScopedQueries(
+      collection(db, 'attendance'),
+      scopeInput,
+      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined, adminLimit: 200, scopedLimit: 120 }
+    ).queries;
+    const attMap = new Map<string, any>();
+    attQueries.forEach(aq => {
+      unsubs.push(onSnapshot(aq, (snap) => {
+        snap.docs.forEach(d => attMap.set(d.id, { id: d.id, ...d.data() }));
+        const list = Array.from(attMap.values()).filter(att => {
+          if (att.isCancelled || att.status === 'CANCELLED') return false;
+          const attDate = att.date || (att.timestamp ? (parseTimestamp(att.timestamp)?.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) || '') : '');
+          return attDate === todayStr;
+        });
         setAttendanceList(list);
-      },
-      (err) => {
-        console.error('TrackingMonitor attendance subscription error:', err);
-      }
-    );
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'TrackingHealthMonitor', 'attendance-stream'));
+      }));
+    });
 
     return () => {
-      unsubTeam();
-      unsubProjects();
-      unsubSchedules();
-      unsubAttendance();
+      unsubs.forEach(u => u());
     };
-  }, []);
+  }, [isAdmin, isManager, userAccess, userProfile]);
 
-  // 1. Subscribe to today's heartbeats
+  // 1. Subscribe to role-scoped heartbeats
   useEffect(() => {
     if (!db) return;
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-
-    const hbQuery = query(
+    const activeEmail = (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+    const { queries } = buildScopedQueries(
       collection(db, 'tracking_heartbeats'),
-      orderBy('timestamp', 'desc'),
-      limit(300)
+      {
+        isAdmin: Boolean(isAdmin),
+        userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+        userProfile,
+        authUid: auth?.currentUser?.uid,
+        authEmail: activeEmail,
+      },
+      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined, adminLimit: 300, scopedLimit: 100 }
     );
 
-    const unsub = onSnapshot(hbQuery, (snap) => {
-      const map: Record<string, any> = {};
-      snap.docs.forEach((d) => {
-        const data = d.data();
-        const keys = [
-          data.employeeId,
-          data.employeeId ? String(data.employeeId).toLowerCase() : null,
-          data.userId,
-          data.userEmail?.toLowerCase(),
-          d.id
-        ].filter(Boolean) as string[];
-        // Keep newest heartbeat per employee key
-        keys.forEach(k => {
-          if (!map[k]) {
-            map[k] = { id: d.id, ...data };
-          }
+    if (queries.length === 0) {
+      setLoading(false);
+      return;
+    }
+
+    const docsMap = new Map<string, any>();
+    const unsubs = queries.map((hbQuery) =>
+      onSnapshot(hbQuery, (snap) => {
+        snap.docs.forEach((d) => docsMap.set(d.id, { id: d.id, ...d.data() }));
+        const sorted = Array.from(docsMap.values()).sort(
+          (a, b) => (parseTimestamp(b.timestamp)?.getTime() || 0) - (parseTimestamp(a.timestamp)?.getTime() || 0)
+        );
+        const map: Record<string, any> = {};
+        sorted.forEach((data) => {
+          const keys = [
+            data.employeeId,
+            data.employeeId ? String(data.employeeId).toLowerCase() : null,
+            data.userId,
+            data.userEmail?.toLowerCase(),
+            data.id
+          ].filter(Boolean) as string[];
+          keys.forEach(k => {
+            if (!map[k]) map[k] = data;
+          });
         });
-      });
-      setHeartbeats(map);
-      setLastSyncAt(new Date());
-      setLoading(false);
-    }, (err) => {
-      console.error('Tracking heartbeats subscription error:', err);
-      setLoading(false);
-    });
+        setHeartbeats(map);
+        setLastSyncAt(new Date());
+        setLoading(false);
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'TrackingHealthMonitor', 'heartbeats-stream'));
+        setLoading(false);
+      })
+    );
 
-    return () => unsub();
-  }, []);
+    return () => unsubs.forEach(u => u());
+  }, [isAdmin, isManager, userAccess, userProfile]);
 
-  // 2. Subscribe to tracking integrity events
+  // 2. Subscribe to role-scoped tracking integrity events
   useEffect(() => {
     if (!db) return;
-    const eventsQuery = query(
+    const activeEmail = (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+    const { queries } = buildScopedQueries(
       collection(db, 'tracking_integrity_events'),
-      orderBy('startTime', 'desc'),
-      limit(100)
+      {
+        isAdmin: Boolean(isAdmin),
+        userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+        userProfile,
+        authUid: auth?.currentUser?.uid,
+        authEmail: activeEmail,
+      },
+      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('startTime', 'desc')] : undefined, adminLimit: 100, scopedLimit: 60 }
     );
 
-    const unsub = onSnapshot(eventsQuery, (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as TrackingIntegrityEvent));
-      setIntegrityEvents(list);
-    }, (err) => {
-      console.error('Tracking events subscription error:', err);
-    });
+    const map = new Map<string, TrackingIntegrityEvent>();
+    const unsubs = queries.map((eventsQuery) =>
+      onSnapshot(eventsQuery, (snap) => {
+        snap.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() } as TrackingIntegrityEvent));
+        setIntegrityEvents(Array.from(map.values()));
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'TrackingHealthMonitor', 'events-stream'));
+      })
+    );
 
-    return () => unsub();
-  }, []);
+    return () => unsubs.forEach(u => u());
+  }, [isAdmin, isManager, userAccess, userProfile]);
 
-  // 3. Subscribe to active Admin Alerts
+  // 3. Subscribe to active Admin Alerts (Admin & Assigned Managers only per rules)
   useEffect(() => {
-    if (!db) return;
-    const alertsQuery = query(
+    if (!db || (!isAdmin && !isManager)) {
+      setAdminAlerts([]);
+      return;
+    }
+    const activeEmail = (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+    const { queries } = buildScopedQueries(
       collection(db, 'admin_alerts'),
-      where('status', 'in', ['ACTIVE', 'ACKNOWLEDGED']),
-      limit(50)
+      {
+        isAdmin: Boolean(isAdmin),
+        userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+        userProfile,
+        authUid: auth?.currentUser?.uid,
+        authEmail: activeEmail,
+      },
+      { emailField: 'employeeEmail', extraConstraints: isAdmin ? [where('status', 'in', ['ACTIVE', 'ACKNOWLEDGED'])] : undefined, adminLimit: 50, scopedLimit: 40 }
     );
 
-    const unsub = onSnapshot(alertsQuery, (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as TrackingAdminAlert));
-      setAdminAlerts(list);
-      setLastSyncAt(new Date());
-    }, (err) => {
-      console.error('Admin alerts subscription error:', err);
-    });
-
-    return () => unsub();
-  }, []);
-
-  // 4. Subscribe to recent Telemetry for coordinate fallback
-  useEffect(() => {
-    if (!db) return;
-
-    const telQuery = query(
-      collection(db, 'telemetry'),
-      orderBy('timestamp', 'desc'),
-      limit(500)
-    );
-
-    const unsub = onSnapshot(telQuery, (snap) => {
-      const map: Record<string, any> = {};
-      snap.docs.forEach((d) => {
-        const data = d.data();
-        const keys = [
-          data.employeeId,
-          data.employeeId ? String(data.employeeId).toLowerCase() : null,
-          data.userId,
-          data.userEmail?.toLowerCase(),
-          d.id
-        ].filter(Boolean) as string[];
-        keys.forEach(k => {
-          if (!map[k]) {
-            map[k] = { id: d.id, ...data };
+    const map = new Map<string, TrackingAdminAlert>();
+    const unsubs = queries.map((alertsQuery) =>
+      onSnapshot(alertsQuery, (snap) => {
+        snap.docs.forEach(d => {
+          const data = d.data() as any;
+          if (data.status === 'ACTIVE' || data.status === 'ACKNOWLEDGED') {
+            map.set(d.id, { id: d.id, ...data } as TrackingAdminAlert);
+          } else {
+            map.delete(d.id);
           }
         });
-      });
-      setLatestTelemetry(map);
-      setLastSyncAt(new Date());
-    }, (err) => {
-      console.error('Telemetry query error:', err);
-    });
+        setAdminAlerts(Array.from(map.values()));
+        setLastSyncAt(new Date());
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'TrackingHealthMonitor', 'admin-alerts-stream'));
+      })
+    );
 
-    return () => unsub();
-  }, []);
+    return () => unsubs.forEach(u => u());
+  }, [isAdmin, isManager, userAccess, userProfile]);
+
+  // 4. Subscribe to role-scoped Telemetry for coordinate fallback
+  useEffect(() => {
+    if (!db) return;
+    const activeEmail = (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+    const { queries } = buildScopedQueries(
+      collection(db, 'telemetry'),
+      {
+        isAdmin: Boolean(isAdmin),
+        userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+        userProfile,
+        authUid: auth?.currentUser?.uid,
+        authEmail: activeEmail,
+      },
+      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined, adminLimit: 500, scopedLimit: 150 }
+    );
+
+    const docsMap = new Map<string, any>();
+    const unsubs = queries.map((telQuery) =>
+      onSnapshot(telQuery, (snap) => {
+        snap.docs.forEach((d) => docsMap.set(d.id, { id: d.id, ...d.data() }));
+        const sorted = Array.from(docsMap.values()).sort(
+          (a, b) => (parseTimestamp(b.timestamp)?.getTime() || 0) - (parseTimestamp(a.timestamp)?.getTime() || 0)
+        );
+        const map: Record<string, any> = {};
+        sorted.forEach((data) => {
+          const keys = [
+            data.employeeId,
+            data.employeeId ? String(data.employeeId).toLowerCase() : null,
+            data.userId,
+            data.userEmail?.toLowerCase(),
+            data.id
+          ].filter(Boolean) as string[];
+          keys.forEach(k => {
+            if (!map[k]) map[k] = data;
+          });
+        });
+        setLatestTelemetry(map);
+        setLastSyncAt(new Date());
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'TrackingHealthMonitor', 'telemetry-stream'));
+      })
+    );
+
+    return () => unsubs.forEach(u => u());
+  }, [isAdmin, isManager, userAccess, userProfile]);
 
   // Compute Comprehensive Employee Health Summaries
   const healthSummaries = useMemo<EmployeeTrackingHealthSummary[]>(() => {

@@ -23,6 +23,7 @@ import { useOutletContext } from 'react-router-dom';
 import { auth, db } from '../firebase';
 import SearchBar from './common/SearchBar';
 import { isEmployeeActiveForScheduling } from '../utils/employeeFilter';
+import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
 
 
 interface Shift {
@@ -68,7 +69,7 @@ const getShiftTimelinePosition = (timeStr: string) => {
 };
 
 export default function Scheduling() {
-  const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, userProfile, userPermissions } = useOutletContext<any>();
+  const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, isManager, userAccess, userProfile, userPermissions } = useOutletContext<any>();
   const isScheduler = isAdmin || userPermissions?.manageSchedules;
 
   const [teamList, setTeamList] = useState<any[]>([]);
@@ -234,14 +235,25 @@ export default function Scheduling() {
       return;
     }
 
-    const unsubTeam = onSnapshot(collection(db, 'team'), (snap) => {
+    const activeEmail = (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+    const scopeInput = {
+      isAdmin: Boolean(isAdmin),
+      userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+      userProfile,
+      authUid: auth?.currentUser?.uid,
+      authEmail: activeEmail,
+    };
+
+    const teamSourceCol = isAdmin ? 'team' : 'team_directory';
+    const unsubTeam = onSnapshot(collection(db, teamSourceCol), (snap) => {
       const activeTeam = snap.docs
         .map(d => ({ id: d.id, ...d.data() }))
         .filter(isEmployeeActiveForScheduling);
       setTeamList(activeTeam);
       setTeamLoaded(true);
     }, (err) => {
-      console.error('Error loading team in Scheduling:', err);
+      recordStructuredDiagnostic(classifyErpError(err, 'Scheduling', 'team-directory-listener'));
+      console.error('Error loading directory in Scheduling:', err?.code);
       setTeamLoaded(true);
     });
 
@@ -249,63 +261,72 @@ export default function Scheduling() {
       setProjectsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
 
-    const unsubSchedules = onSnapshot(collection(db, 'schedules'), (snap) => {
-      setSchedules(snap.docs.map(d => ({ id: d.id, ...d.data() }) as Shift));
-    });
-
-    // 30-day window query for attendance to avoid fetching all historical documents
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const qAttendance = query(
-      collection(db, 'attendance'),
-      where('timestamp', '>=', Timestamp.fromDate(thirtyDaysAgo))
+    // Role-scoped schedules listener
+    const schQueries = buildScopedQueries(
+      collection(db, 'schedules'),
+      scopeInput,
+      { emailField: 'technicianEmail', employeeIdField: 'technicianId', scopedLimit: 120, adminLimit: 250 }
+    ).queries;
+    const schMap = new Map<string, Shift>();
+    const unsubSchedulesList = schQueries.map((sq) =>
+      onSnapshot(sq, (snap) => {
+        snap.docs.forEach(d => schMap.set(d.id, { id: d.id, ...d.data() } as Shift));
+        setSchedules(Array.from(schMap.values()));
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'Scheduling', 'schedules-listener'));
+      })
     );
-    const unsubAttendance = onSnapshot(qAttendance, (snap) => {
-      const list = snap.docs.map(d => {
-        const data = d.data();
-        let tsString = new Date().toISOString();
-        if (data.timestamp) {
-          if (data.timestamp.toDate) tsString = data.timestamp.toDate().toISOString();
-          else if (data.timestamp.seconds) tsString = new Date(data.timestamp.seconds * 1000).toISOString();
-        }
-        return {
-          id: d.id,
-          ...data,
-          timestamp: tsString
-        };
-      });
-      setAttendanceLogs(list);
-      setLoading(false);
-    }, (err) => {
-      console.warn('Attendance query fallback in Scheduling:', err);
-      const qFallback = query(collection(db, 'attendance'), limit(200));
-      onSnapshot(qFallback, (fbSnap) => {
-        const list = fbSnap.docs.map(d => ({
-          id: d.id,
-          ...d.data(),
-          timestamp: d.data().timestamp?.toDate ? d.data().timestamp.toDate().toISOString() : new Date().toISOString()
-        }));
-        setAttendanceLogs(list);
-        setLoading(false);
-      }, () => {
-        setFirestoreError(err.code);
-        setLoading(false);
-      });
-    });
 
-    const unsubLeaves = onSnapshot(collection(db, 'leaves'), (snap) => {
-      setLeavesList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => {
-      console.error('Leaves listener error in Scheduling:', err);
-    });
+    // Role-scoped 30-day attendance listener
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const attQueries = isAdmin
+      ? [query(collection(db, 'attendance'), where('timestamp', '>=', Timestamp.fromDate(thirtyDaysAgo)))]
+      : buildScopedQueries(collection(db, 'attendance'), scopeInput, { emailField: 'userEmail', scopedLimit: 150 }).queries;
+    const attMap = new Map<string, any>();
+    const unsubAttendanceList = attQueries.map((aq) =>
+      onSnapshot(aq, (snap) => {
+        snap.docs.forEach(d => {
+          const data = d.data();
+          let tsString = new Date().toISOString();
+          if (data.timestamp) {
+            if (data.timestamp.toDate) tsString = data.timestamp.toDate().toISOString();
+            else if (data.timestamp.seconds) tsString = new Date(data.timestamp.seconds * 1000).toISOString();
+          }
+          attMap.set(d.id, { id: d.id, ...data, timestamp: tsString });
+        });
+        setAttendanceLogs(Array.from(attMap.values()));
+        setLoading(false);
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'Scheduling', 'attendance-listener'));
+        setLoading(false);
+      })
+    );
+    if (attQueries.length === 0) setLoading(false);
+
+    // Role-scoped leaves listener
+    const leaveQueries = buildScopedQueries(
+      collection(db, 'leaves'),
+      scopeInput,
+      { emailField: 'employeeEmail', scopedLimit: 100, adminLimit: 200 }
+    ).queries;
+    const leaveMap = new Map<string, any>();
+    const unsubLeavesList = leaveQueries.map((lq) =>
+      onSnapshot(lq, (snap) => {
+        snap.docs.forEach(d => leaveMap.set(d.id, { id: d.id, ...d.data() }));
+        setLeavesList(Array.from(leaveMap.values()));
+      }, (err) => {
+        recordStructuredDiagnostic(classifyErpError(err, 'Scheduling', 'leaves-listener'));
+      })
+    );
 
     return () => {
       unsubTeam();
       unsubProjects();
-      unsubSchedules();
-      unsubAttendance();
-      unsubLeaves();
+      unsubSchedulesList.forEach(u => u());
+      unsubAttendanceList.forEach(u => u());
+      unsubLeavesList.forEach(u => u());
     };
-  }, [setFirestoreError]);
+  }, [setFirestoreError, isAdmin, isManager, userAccess, userProfile]);
 
   // Auto-verify scheduled shifts based on live punch logs (runs automatically to ensure database updates)
   useEffect(() => {

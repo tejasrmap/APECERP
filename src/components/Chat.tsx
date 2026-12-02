@@ -22,7 +22,7 @@ import ImageViewerModal from './ImageViewerModal';
 import SearchBar from './common/SearchBar';
 
 export default function Chat() {
-  const { setFirestoreError } = useOutletContext<any>();
+  const { setFirestoreError, isAdmin } = useOutletContext<any>();
   const navigate = useNavigate();
 
   // States
@@ -44,8 +44,8 @@ export default function Chat() {
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   
-  const currentUserEmail = auth?.currentUser?.email || 'admin@apecpowersolutions.com';
-  const currentUserName = auth?.currentUser?.displayName || currentUserEmail.split('@')[0];
+  const currentUserEmail = (auth?.currentUser?.email || '').trim().toLowerCase();
+  const currentUserName = auth?.currentUser?.displayName || currentUserEmail.split('@')[0] || 'User';
 
   // Auto-scroll chat to bottom
   const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
@@ -70,18 +70,18 @@ export default function Chat() {
     return () => clearTimeout(timer);
   }, []);
 
-  // 1. Fetch team members contact list
+  // 1. Fetch non-sensitive employee directory contact list (`team_directory`)
   useEffect(() => {
     if (!db) return;
 
-    const unsubTeam = onSnapshot(collection(db, 'team'), (snapshot) => {
+    const unsubTeam = onSnapshot(collection(db, 'team_directory'), (snapshot) => {
       const members = snapshot.docs
         .map(d => ({ id: d.id, ...d.data() }))
         // Exclude current user from contact list
-        .filter((m: any) => m.email !== currentUserEmail);
+        .filter((m: any) => String(m.email || '').toLowerCase() !== currentUserEmail);
       setTeamList(members);
     }, (err) => {
-      console.error('Team contact list load error:', err);
+      console.error('Team directory contact list load error:', err);
       setFirestoreError(err.code);
     });
 
@@ -91,9 +91,9 @@ export default function Chat() {
   // 2. Resolve room ID based on selected chat
   const activeRoomId = selectedChat === 'group' 
     ? 'group' 
-    : [currentUserEmail, selectedChat.email].sort().join('--');
+    : [currentUserEmail, String(selectedChat.email || '').toLowerCase()].sort().join('--');
 
-  // 3. Listen to messages and filter/sort client-side to avoid Firestore index requirements
+  // 3. Rule-compliant message listeners (group or own sender/recipient DM queries)
   useEffect(() => {
     if (!db) {
       setIsChatLoading(false);
@@ -101,25 +101,23 @@ export default function Chat() {
     }
 
     setIsChatLoading(true);
-    const q = query(collection(db, 'messages'), where('roomId', '==', activeRoomId));
+    const mergedDocs = new Map<string, any>();
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const msgs = snapshot.docs
-        .map(docSnapshot => {
-          const data = docSnapshot.data();
+    const formatAndCommit = () => {
+      const msgs = Array.from(mergedDocs.values())
+        .map((data: any) => {
           let timeStr = '';
-          if (data.timestamp) {
-            const date = data.timestamp.toDate();
-            timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          if (data.timestamp?.toDate) {
+            timeStr = data.timestamp.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           }
           return {
-            id: docSnapshot.id,
+            id: data.id,
             roomId: data.roomId || 'group',
             senderEmail: data.senderEmail,
             senderName: data.senderName || data.senderEmail?.split('@')[0] || 'Unknown',
             text: data.text,
             time: timeStr,
-            timestampValue: data.timestamp?.toDate().getTime() || 0,
+            timestampValue: data.timestamp?.toDate ? data.timestamp.toDate().getTime() : 0,
             fileUrl: data.fileUrl || '',
             fileName: data.fileName || '',
             fileType: data.fileType || ''
@@ -131,14 +129,44 @@ export default function Chat() {
 
       setMessages(msgs);
       setIsChatLoading(false);
-    }, (err) => {
+    };
+
+    const onErr = (err: any) => {
       console.error('Chat listener error:', err);
       setFirestoreError(err.code);
       setIsChatLoading(false);
-    });
+    };
 
-    return () => unsubscribe();
-  }, [activeRoomId, setFirestoreError]);
+    const unsubs: (() => void)[] = [];
+    if (activeRoomId === 'group' || isAdmin) {
+      const q = query(collection(db, 'messages'), where('roomId', '==', activeRoomId));
+      unsubs.push(
+        onSnapshot(q, (snapshot) => {
+          mergedDocs.clear();
+          snapshot.docs.forEach(d => mergedDocs.set(d.id, { id: d.id, ...d.data() }));
+          formatAndCommit();
+        }, onErr)
+      );
+    } else if (currentUserEmail) {
+      const qSent = query(collection(db, 'messages'), where('senderEmail', '==', currentUserEmail));
+      const qRecv = query(collection(db, 'messages'), where('recipientEmail', '==', currentUserEmail));
+      unsubs.push(
+        onSnapshot(qSent, (snap) => {
+          snap.docs.forEach(d => mergedDocs.set(d.id, { id: d.id, ...d.data() }));
+          formatAndCommit();
+        }, onErr),
+        onSnapshot(qRecv, (snap) => {
+          snap.docs.forEach(d => mergedDocs.set(d.id, { id: d.id, ...d.data() }));
+          formatAndCommit();
+        }, onErr)
+      );
+    } else {
+      setMessages([]);
+      setIsChatLoading(false);
+    }
+
+    return () => unsubs.forEach(u => u());
+  }, [activeRoomId, isAdmin, currentUserEmail, setFirestoreError]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -201,9 +229,10 @@ export default function Chat() {
         roomId: activeRoomId,
         text: text || '',
         senderEmail: currentUserEmail,
+        ...(auth?.currentUser?.uid ? { authUid: auth.currentUser.uid } : {}),
         senderName: currentUserName,
         timestamp: Timestamp.now(),
-        ...(selectedChat !== 'group' ? { recipientEmail: selectedChat.email } : {}),
+        ...(selectedChat !== 'group' ? { recipientEmail: String(selectedChat.email || '').toLowerCase() } : {}),
         ...(fileUrl ? { fileUrl, fileName, fileType } : {})
       });
     } catch (err: any) {

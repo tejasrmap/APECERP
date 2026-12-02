@@ -164,10 +164,10 @@ export default function Projects() {
       setIsProjectsLoading(false);
     });
 
-    const unsubTeam = onSnapshot(collection(db, 'team'), (snapshot) => {
+    const unsubTeam = onSnapshot(collection(db, 'team_directory'), (snapshot) => {
       setTeamList(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => {
-      console.error('Team load error in Projects:', err);
+      console.error('Team directory load error in Projects:', err?.code);
     });
 
     return () => {

@@ -24,12 +24,16 @@ import {
   Activity,
   Check
 } from 'lucide-react';
-import { collection, onSnapshot, doc, deleteDoc, addDoc, updateDoc, Timestamp } from 'firebase/firestore';
+import { collection, onSnapshot, doc, deleteDoc, addDoc, updateDoc, Timestamp, writeBatch } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
 import { auth, db } from '../firebase';
 import { supabase } from '../supabase';
 import { AVATAR_THEMES, getAvatarTheme } from './colorUtils';
 import SearchBar from './common/SearchBar';
+import {
+  syncEmployeeAcrossSecurityCollections,
+  reconcileAllTeamProjections,
+} from '../services/teamSyncService';
 
 export default function TeamControl() {
   const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin, userPermissions, rolesList, userProfile } = useOutletContext<any>();
@@ -271,14 +275,19 @@ export default function TeamControl() {
         accessRole: editAccessRole
       };
 
-      await updateDoc(doc(db, 'team', selectedProfile.id), updatedFields);
+      const fullMergedPayload = {
+        ...selectedProfile,
+        ...updatedFields,
+      };
 
-      // Log activity
-      await addDoc(collection(db, 'activities'), {
-        title: 'Profile Updated',
-        desc: `Administrative updates saved for "${editName.trim()}" (Role: ${editRole.trim() || 'Staff Member'})`,
-        type: 'settings',
-        timestamp: Timestamp.now()
+      await syncEmployeeAcrossSecurityCollections({
+        db,
+        teamDocId: selectedProfile.id,
+        teamPayload: fullMergedPayload,
+        isCreate: false,
+        activityTitle: 'Profile Updated',
+        activityDesc: `Administrative updates saved for "${editName.trim()}" (Role: ${editRole.trim() || 'Staff Member'}) across team, directory, pass & access`,
+        activityType: 'settings',
       });
 
       // Update local state to reflect changes
@@ -345,7 +354,8 @@ export default function TeamControl() {
         try { photoUrl = await uploadEmployeePhoto(newPhotoFile, empId); } catch {}
       }
 
-      await addDoc(collection(db, 'team'), {
+      const newTeamRef = doc(collection(db, 'team'));
+      const newTeamPayload = {
         name: newName,
         email: newEmail.trim(),
         role: newRole || 'Staff Member',
@@ -383,14 +393,16 @@ export default function TeamControl() {
         bankAccountNumber: newBankAccountNumber.trim() || 'N/A',
         bankIfsc: newBankIfsc.trim().toUpperCase() || 'N/A',
         password: newPassword.trim()
-      });
+      };
 
-      // Log activity
-      await addDoc(collection(db, 'activities'), {
-        title: 'Team member added',
-        desc: `"${newName}" was registered as an ERP user with role "${newRole || 'Staff Member'}" in ${newBranch} Branch`,
-        type: 'task',
-        timestamp: Timestamp.now()
+      await syncEmployeeAcrossSecurityCollections({
+        db,
+        teamDocId: newTeamRef.id,
+        teamPayload: newTeamPayload,
+        isCreate: true,
+        activityTitle: 'Team member added',
+        activityDesc: `"${newName}" was registered across team, directory & badge pass with role "${newRole || 'Staff Member'}" in ${newBranch} Branch`,
+        activityType: 'task',
       });
 
       setNewName('');
@@ -470,19 +482,22 @@ export default function TeamControl() {
     }
 
     try {
-      await updateDoc(doc(db, 'team', id), {
-        accessRole: nextRole
-      });
-
-      // Log activity
-      await addDoc(collection(db, 'activities'), {
-        title: 'User role updated',
-        desc: `"${userName}" was assigned to the "${nextRole}" role`,
-        type: 'settings',
-        timestamp: Timestamp.now()
+      const mergedMember = {
+        ...(targetMember || { id }),
+        accessRole: nextRole,
+      };
+      await syncEmployeeAcrossSecurityCollections({
+        db,
+        teamDocId: id,
+        teamPayload: mergedMember,
+        isCreate: false,
+        activityTitle: 'User role updated',
+        activityDesc: `"${userName}" was assigned to the "${nextRole}" role`,
+        activityType: 'settings',
       });
     } catch (err) {
       console.error('Error updating user role:', err);
+      alert('Failed to update role cleanly across access collections.');
     } finally {
       setIsDbActionLoading(false);
     }
@@ -494,20 +509,23 @@ export default function TeamControl() {
     if (!db) return;
     setIsDbActionLoading(true);
     const nextStatus = currentStatus === 'Inactive' ? 'Active' : 'Inactive';
+    const targetMember = teamList.find(m => m.id === id) || { id };
     try {
-      await updateDoc(doc(db, 'team', id), {
-        status: nextStatus
-      });
-
-      // Log activity
-      await addDoc(collection(db, 'activities'), {
-        title: 'User status updated',
-        desc: `"${userName}" status was changed to ${nextStatus}`,
-        type: 'settings',
-        timestamp: Timestamp.now()
+      await syncEmployeeAcrossSecurityCollections({
+        db,
+        teamDocId: id,
+        teamPayload: {
+          ...targetMember,
+          status: nextStatus,
+        },
+        isCreate: false,
+        activityTitle: 'User status updated',
+        activityDesc: `"${userName}" status was changed to ${nextStatus}`,
+        activityType: 'settings',
       });
     } catch (err) {
       console.error('Error updating user status:', err);
+      alert('Failed to update user status cleanly.');
     } finally {
       setIsDbActionLoading(false);
     }
@@ -517,11 +535,21 @@ export default function TeamControl() {
     if (!db) return;
     setIsDbActionLoading(true);
     const nextRevoked = !currentRevoked;
+    const targetMember = teamList.find(m => m.id === id) || selectedProfile || { id };
     try {
-      await updateDoc(doc(db, 'team', id), {
-        accessRevoked: nextRevoked,
-        isAccessRevoked: nextRevoked,
-        status: nextRevoked ? 'Inactive' : 'Active'
+      await syncEmployeeAcrossSecurityCollections({
+        db,
+        teamDocId: id,
+        teamPayload: {
+          ...targetMember,
+          accessRevoked: nextRevoked,
+          isAccessRevoked: nextRevoked,
+          status: nextRevoked ? 'Inactive' : 'Active',
+        },
+        isCreate: false,
+        activityTitle: nextRevoked ? 'Portal Access Revoked' : 'Portal Access Restored',
+        activityDesc: `Access for "${userName}" was ${nextRevoked ? 'revoked' : 'restored'} by admin`,
+        activityType: 'settings',
       });
 
       setSelectedProfile((prev: any) => {
@@ -534,13 +562,6 @@ export default function TeamControl() {
           };
         }
         return prev;
-      });
-
-      await addDoc(collection(db, 'activities'), {
-        title: nextRevoked ? 'Portal Access Revoked' : 'Portal Access Restored',
-        desc: `Access for "${userName}" was ${nextRevoked ? 'revoked' : 'restored'} by admin`,
-        type: 'settings',
-        timestamp: Timestamp.now()
       });
     } catch (err) {
       console.error('Error toggling revoke access:', err);
@@ -586,17 +607,39 @@ export default function TeamControl() {
 
     setIsDbActionLoading(true);
     try {
-      await deleteDoc(doc(db, 'team', id));
-      
-      // Log activity
-      await addDoc(collection(db, 'activities'), {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'team', id));
+      batch.delete(doc(db, 'team_directory', id));
+      if (targetMember.employeeId) {
+        batch.set(
+          doc(db, 'public_employee_passes', String(targetMember.employeeId).trim()),
+          {
+            status: 'Inactive',
+            accessRevoked: true,
+            terminated: true,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+      }
+      const linkedUid = String(targetMember.authUid || targetMember.userId || '').trim();
+      if (linkedUid) {
+        batch.set(
+          doc(db, 'user_access', linkedUid),
+          { active: false, updatedAt: new Date().toISOString() },
+          { merge: true }
+        );
+      }
+      batch.set(doc(collection(db, 'activities')), {
         title: 'Access credentials revoked',
-        desc: `"${userName}" was removed from the ERP database`,
+        desc: `"${userName}" was removed from team & directory while preserving attendance audit history`,
         type: 'settings',
         timestamp: Timestamp.now()
       });
+      await batch.commit();
     } catch (err) {
       console.error('Error deleting user:', err);
+      alert('Failed to revoke user cleanly across security collections.');
     } finally {
       setIsDbActionLoading(false);
     }
@@ -645,15 +688,38 @@ export default function TeamControl() {
         </div>
         
         {!isAddingUser && !isEditingProfile && (
-          <button 
-            type="button"
-            onClick={() => setIsAddingUser(true)}
-            disabled={isDbActionLoading}
-            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition-all shadow-[0_4px_12px_rgba(6,182,212,0.15)] hover:shadow-lg disabled:opacity-50 cursor-pointer"
-          >
-            <UserPlus className="w-4 h-4" />
-            Add Team Member
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                if (!db) return;
+                setIsDbActionLoading(true);
+                try {
+                  const res = await reconcileAllTeamProjections(db);
+                  alert(`Synced ${res.teamCount} directory/pass projections (${res.userAccessSyncedCount} linked user_access records updated).`);
+                } catch (err) {
+                  console.error('Projection sync error:', err);
+                  alert('Failed to sync directory projections. Verify Admin permissions.');
+                } finally {
+                  setIsDbActionLoading(false);
+                }
+              }}
+              disabled={isDbActionLoading}
+              className="px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
+            >
+              <Shield className="w-4 h-4 text-cyan-400" />
+              Sync Directory Projections
+            </button>
+            <button 
+              type="button"
+              onClick={() => setIsAddingUser(true)}
+              disabled={isDbActionLoading}
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 text-xs font-bold flex items-center gap-1.5 transition-all shadow-[0_4px_12px_rgba(6,182,212,0.15)] hover:shadow-lg disabled:opacity-50 cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4" />
+              Add Team Member
+            </button>
+          </div>
         )}
 
         {(isAddingUser || isEditingProfile) && (

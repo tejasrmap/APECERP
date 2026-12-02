@@ -18,10 +18,19 @@ import {
 } from 'lucide-react';
 import { collection, onSnapshot, query, Timestamp, orderBy, limit, where } from 'firebase/firestore';
 import { useOutletContext, useNavigate } from 'react-router-dom';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
+import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
 
 export default function Overview() {
-  const { setFirestoreError, firestoreError, isAdmin, userPermissions } = useOutletContext<any>();
+  const {
+    setFirestoreError,
+    firestoreError,
+    isAdmin,
+    isManager,
+    userAccess,
+    userProfile,
+    userPermissions,
+  } = useOutletContext<any>();
   const navigate = useNavigate();
 
   const [projectsList, setProjectsList] = useState<any[]>([]);
@@ -125,12 +134,24 @@ export default function Overview() {
     const unsubscribes: (() => void)[] = [];
 
     const handleSnapshotError = (err: any, collectionName: string) => {
-      console.error(`${collectionName} listener error:`, err);
-      setFirestoreError(err.code);
+      const diag = classifyErpError(err, 'Overview', collectionName);
+      recordStructuredDiagnostic(diag);
+      console.warn(`${collectionName} listener warning:`, diag.code);
+      if (diag.category !== 'PERMISSION_DENIED') {
+        setFirestoreError(err.code);
+      }
       setLoadedCollections(prev => ({ ...prev, [collectionName]: true }));
     };
 
-    // 1. Projects listener
+    const scopeInput = {
+      isAdmin: Boolean(isAdmin),
+      userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+      userProfile,
+      authUid: auth?.currentUser?.uid,
+      authEmail: (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase(),
+    };
+
+    // 1. Projects listener (readable by all active users)
     unsubscribes.push(onSnapshot(query(collection(db, 'projects'), limit(60)), (snapshot) => {
       const projs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       setProjectsList(projs);
@@ -138,7 +159,7 @@ export default function Overview() {
       setLoadedCollections(prev => ({ ...prev, projects: true }));
     }, (err) => handleSnapshotError(err, 'projects')));
 
-    // 2. Alerts listener
+    // 2. Alerts listener (readable by all active users)
     unsubscribes.push(onSnapshot(query(collection(db, 'alerts'), limit(25)), (snapshot) => {
       const alts = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       setAlertsList(alts);
@@ -146,95 +167,106 @@ export default function Overview() {
       setLoadedCollections(prev => ({ ...prev, alerts: true }));
     }, (err) => handleSnapshotError(err, 'alerts')));
 
-    // 3. Tasks listener
-    unsubscribes.push(onSnapshot(query(collection(db, 'tasks'), limit(35)), (snapshot) => {
-      const tks = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setTasksList(tks);
-      setCompletedTasksCount(tks.filter((t: any) => t.status === 'completed').length);
+    // 3. Role-scoped Tasks listener
+    const taskQueries = buildScopedQueries(collection(db, 'tasks'), scopeInput, { scopedLimit: 35, adminLimit: 35 }).queries;
+    const taskMap = new Map<string, any>();
+    if (taskQueries.length === 0) {
       setLoadedCollections(prev => ({ ...prev, tasks: true }));
-    }, (err) => handleSnapshotError(err, 'tasks')));
+    } else {
+      taskQueries.forEach(tq => unsubscribes.push(onSnapshot(tq, (snapshot) => {
+        snapshot.docs.forEach(d => taskMap.set(d.id, { id: d.id, ...d.data() }));
+        const tks = Array.from(taskMap.values());
+        setTasksList(tks);
+        setCompletedTasksCount(tks.filter((t: any) => t.status === 'completed').length);
+        setLoadedCollections(prev => ({ ...prev, tasks: true }));
+      }, (err) => handleSnapshotError(err, 'tasks'))));
+    }
 
-    // 4. Activities listener
-    const qActivities = query(collection(db, 'activities'), orderBy('timestamp', 'desc'), limit(15));
-    unsubscribes.push(onSnapshot(qActivities, (snapshot) => {
-      const sortedActs = snapshot.docs
-        .map(d => ({ id: d.id, ...d.data() }))
-        .sort((a: any, b: any) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0))
-        .map((data: any) => {
-          let timeStr = 'Just now';
-          if (data.timestamp) {
-            const seconds = data.timestamp.seconds;
-            const diff = (Timestamp.now().seconds - seconds);
-            if (diff > 86400) {
-              timeStr = `${Math.floor(diff / 86400)}d ago`;
-            } else if (diff > 3600) {
-              timeStr = `${Math.floor(diff / 3600)}h ago`;
-            } else if (diff > 60) {
-              timeStr = `${Math.floor(diff / 60)}m ago`;
-            } else {
-              timeStr = 'Just now';
+    // 4. Activities listener (Managers & Admins only per security rules)
+    if (isAdmin || isManager) {
+      const qActivities = query(collection(db, 'activities'), orderBy('timestamp', 'desc'), limit(15));
+      unsubscribes.push(onSnapshot(qActivities, (snapshot) => {
+        const sortedActs = snapshot.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .sort((a: any, b: any) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0))
+          .map((data: any) => {
+            let timeStr = 'Just now';
+            if (data.timestamp) {
+              const seconds = data.timestamp.seconds;
+              const diff = (Timestamp.now().seconds - seconds);
+              if (diff > 86400) {
+                timeStr = `${Math.floor(diff / 86400)}d ago`;
+              } else if (diff > 3600) {
+                timeStr = `${Math.floor(diff / 3600)}h ago`;
+              } else if (diff > 60) {
+                timeStr = `${Math.floor(diff / 60)}m ago`;
+              } else {
+                timeStr = 'Just now';
+              }
             }
-          }
-          return {
-            id: data.id,
-            title: data.title,
-            desc: data.desc,
-            time: timeStr,
-            type: data.type
-          };
-        });
-      setActivitiesList(sortedActs);
+            return {
+              id: data.id,
+              title: data.title,
+              desc: data.desc,
+              time: timeStr,
+              type: data.type
+            };
+          });
+        setActivitiesList(sortedActs);
+        setLoadedCollections(prev => ({ ...prev, activities: true }));
+      }, (err) => handleSnapshotError(err, 'activities')));
+    } else {
+      setActivitiesList([]);
       setLoadedCollections(prev => ({ ...prev, activities: true }));
-    }, (err) => handleSnapshotError(err, 'activities')));
+    }
 
-    // 5. Schedules listener
-    unsubscribes.push(onSnapshot(query(collection(db, 'schedules'), limit(60)), (snapshot) => {
-      const schs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setSchedulesList(schs);
+    // 5. Role-scoped Schedules listener
+    const scheduleQueries = buildScopedQueries(
+      collection(db, 'schedules'),
+      scopeInput,
+      { emailField: 'technicianEmail', employeeIdField: 'technicianId', scopedLimit: 60, adminLimit: 60 }
+    ).queries;
+    const schMap = new Map<string, any>();
+    if (scheduleQueries.length === 0) {
       setLoadedCollections(prev => ({ ...prev, schedules: true }));
-    }, (err) => handleSnapshotError(err, 'schedules')));
+    } else {
+      scheduleQueries.forEach(sq => unsubscribes.push(onSnapshot(sq, (snapshot) => {
+        snapshot.docs.forEach(d => schMap.set(d.id, { id: d.id, ...d.data() }));
+        setSchedulesList(Array.from(schMap.values()));
+        setLoadedCollections(prev => ({ ...prev, schedules: true }));
+      }, (err) => handleSnapshotError(err, 'schedules'))));
+    }
 
-    // 6. Leads listener
-    unsubscribes.push(onSnapshot(query(collection(db, 'leads'), limit(50)), (snapshot) => {
-      const leads = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setLeadsList(leads);
+    // 6. Role-scoped Leads listener
+    const leadQueries = buildScopedQueries(
+      collection(db, 'leads'),
+      scopeInput,
+      { emailField: 'userEmail', scopedLimit: 50, adminLimit: 50 }
+    ).queries;
+    const leadMap = new Map<string, any>();
+    if (leadQueries.length === 0) {
       setLoadedCollections(prev => ({ ...prev, leads: true }));
-    }, (err) => handleSnapshotError(err, 'leads')));
+    } else {
+      leadQueries.forEach(lq => unsubscribes.push(onSnapshot(lq, (snapshot) => {
+        snapshot.docs.forEach(d => leadMap.set(d.id, { id: d.id, ...d.data() }));
+        setLeadsList(Array.from(leadMap.values()));
+        setLoadedCollections(prev => ({ ...prev, leads: true }));
+      }, (err) => handleSnapshotError(err, 'leads'))));
+    }
 
-    // 7. Attendance listener (bounded to today's records)
+    // 7. Role-scoped Attendance listener (bounded to today's records for admin; own/team for manager/employee)
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
-    const qAttendance = query(
-      collection(db, 'attendance'),
-      where('timestamp', '>=', Timestamp.fromDate(startOfToday))
-    );
-    unsubscribes.push(onSnapshot(qAttendance, (snapshot) => {
-      const logs = snapshot.docs.map(d => {
-        const data = d.data();
-        let tsString = new Date().toISOString();
-        if (data.timestamp) {
-          if (typeof data.timestamp.toDate === 'function') {
-            tsString = data.timestamp.toDate().toISOString();
-          } else if (data.timestamp.seconds) {
-            tsString = new Date(data.timestamp.seconds * 1000).toISOString();
-          } else {
-            tsString = new Date(data.timestamp).toISOString();
-          }
-        }
-        return {
-          id: d.id,
-          ...data,
-          timestamp: tsString
-        };
-      });
-      setAttendanceList(logs);
+    const attQueries = isAdmin
+      ? [query(collection(db, 'attendance'), where('timestamp', '>=', Timestamp.fromDate(startOfToday)), limit(150))]
+      : buildScopedQueries(collection(db, 'attendance'), scopeInput, { emailField: 'userEmail', scopedLimit: 100 }).queries;
+
+    const attMap = new Map<string, any>();
+    if (attQueries.length === 0) {
       setLoadedCollections(prev => ({ ...prev, attendance: true }));
-    }, (err) => {
-      console.warn('Today attendance query fallback:', err);
-      // Fallback with limit if inequality query fails
-      const qFallback = query(collection(db, 'attendance'), limit(100));
-      unsubscribes.push(onSnapshot(qFallback, (fbSnap) => {
-        const logs = fbSnap.docs.map(d => {
+    } else {
+      attQueries.forEach(aq => unsubscribes.push(onSnapshot(aq, (snapshot) => {
+        snapshot.docs.forEach(d => {
           const data = d.data();
           let tsString = new Date().toISOString();
           if (data.timestamp) {
@@ -246,24 +278,34 @@ export default function Overview() {
               tsString = new Date(data.timestamp).toISOString();
             }
           }
-          return { id: d.id, ...data, timestamp: tsString };
+          attMap.set(d.id, { id: d.id, ...data, timestamp: tsString });
         });
-        setAttendanceList(logs);
+        setAttendanceList(Array.from(attMap.values()));
         setLoadedCollections(prev => ({ ...prev, attendance: true }));
-      }, (fbErr) => handleSnapshotError(fbErr, 'attendance')));
-    }));
+      }, (err) => handleSnapshotError(err, 'attendance'))));
+    }
 
-    // 8. Leaves listener
-    unsubscribes.push(onSnapshot(query(collection(db, 'leaves'), limit(60)), (snapshot) => {
-      const leaves = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setLeavesList(leaves);
+    // 8. Role-scoped Leaves listener
+    const leaveQueries = buildScopedQueries(
+      collection(db, 'leaves'),
+      scopeInput,
+      { emailField: 'employeeEmail', scopedLimit: 60, adminLimit: 60 }
+    ).queries;
+    const leaveMap = new Map<string, any>();
+    if (leaveQueries.length === 0) {
       setLoadedCollections(prev => ({ ...prev, leaves: true }));
-    }, (err) => handleSnapshotError(err, 'leaves')));
+    } else {
+      leaveQueries.forEach(lq => unsubscribes.push(onSnapshot(lq, (snapshot) => {
+        snapshot.docs.forEach(d => leaveMap.set(d.id, { id: d.id, ...d.data() }));
+        setLeavesList(Array.from(leaveMap.values()));
+        setLoadedCollections(prev => ({ ...prev, leaves: true }));
+      }, (err) => handleSnapshotError(err, 'leaves'))));
+    }
 
     return () => {
       unsubscribes.forEach(unsub => unsub());
     };
-  }, [setFirestoreError]);
+  }, [setFirestoreError, isAdmin, isManager, userAccess, userProfile]);
 
   // Compute Stats
   const computedStats = useMemo(() => {

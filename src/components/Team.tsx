@@ -50,12 +50,13 @@ export default function Team() {
       return;
     }
 
-    const unsubTeam = onSnapshot(collection(db, 'team'), (snapshot) => {
+    const sourceCollection = isAdmin ? 'team' : 'team_directory';
+    const unsubTeam = onSnapshot(collection(db, sourceCollection), (snapshot) => {
       const members = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       setTeamList(members);
       setIsTeamLoading(false);
     }, (err) => {
-      console.error('Team listener error:', err);
+      console.error('Team directory listener error:', err);
       setFirestoreError(err.code);
       setIsTeamLoading(false);
     });

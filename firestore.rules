@@ -85,8 +85,12 @@ service cloud.firestore {
           strLower(data.get('employeeEmail', '')) == email ||
           strLower(data.get('email', '')) == email ||
           strLower(data.get('requestedBy', '')) == email ||
-          strLower(data.get('appliedByEmail', '')) == email
+          strLower(data.get('appliedByEmail', '')) == email ||
+          strLower(data.get('createdByEmail', '')) == email ||
+          strLower(data.get('authorEmail', '')) == email ||
+          strLower(data.get('technicianEmail', '')) == email
         )) ||
+        data.get('authorUid', '') == uid ||
         (cKey != '' && data.get('canonicalEmployeeKey', '') == cKey) ||
         (empId != '' && empId != 'APEC-MEMBER' && data.get('employeeId', '') == empId)
       );
@@ -182,7 +186,7 @@ service cloud.firestore {
     // Sensitive PII (password, Aadhaar, PAN, bank details, medical notes) lives in `team`.
     match /team/{memberId} {
       allow read: if canManagerReadOrAct(resource.data) || (
-        isAuthenticated() && (
+        isActiveUser() && (
           memberId == request.auth.uid ||
           (getAccessOrNull() != null && getAccessOrNull().get('teamDocId', '') == memberId)
         )
@@ -190,9 +194,9 @@ service cloud.firestore {
 
       allow create, delete: if isAdmin();
 
-      // Ordinary users may only update non-privileged personal contact/emergency fields on their own doc.
+      // Ordinary active users may only update non-privileged personal contact/emergency fields on their own doc.
       allow update: if isAdmin() || (
-        (
+        isActiveUser() && (
           isOwnerData(resource.data) ||
           memberId == request.auth.uid ||
           (getAccessOrNull() != null && getAccessOrNull().get('teamDocId', '') == memberId)
@@ -380,7 +384,11 @@ service cloud.firestore {
 
       allow create: if isAdmin() || (
         isValidSelfWrite(request.resource.data) &&
-        request.resource.data.get('status', '') == 'OPEN'
+        (
+          request.resource.data.get('status', '') == 'OPEN' ||
+          (request.resource.data.get('eventType', '') == 'TRACKING_RESTORED' &&
+           request.resource.data.get('status', '') == 'CLOSED')
+        )
       );
 
       allow update: if isAdmin() || (

@@ -38,7 +38,8 @@ import {
   limit 
 } from 'firebase/firestore';
 import { useOutletContext, useNavigate } from 'react-router-dom';
-import { db } from '../firebase';
+import { db, auth } from '../firebase';
+import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { resolveEmployeeHex } from './colorUtils';
@@ -70,7 +71,7 @@ const getDefaultSiteCoordinates = (siteName: string) => {
 
 export default function LiveTracking() {
   const navigate = useNavigate();
-  const { isAdmin } = useOutletContext<any>() || {};
+  const { isAdmin, isManager, userAccess, userProfile } = useOutletContext<any>() || {};
   
   // UI & Filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -121,71 +122,85 @@ export default function LiveTracking() {
 
     try {
       const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      const activeEmail = (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+      const scopeInput = {
+        isAdmin: Boolean(isAdmin),
+        userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+        userProfile,
+        authUid: auth?.currentUser?.uid,
+        authEmail: activeEmail,
+      };
 
-      // Execute initial parallel queries
+      const fetchScoped = async (
+        colName: string,
+        opts: { emailField?: string; employeeIdField?: string; extra?: any[]; adminLim?: number; scopedLim?: number }
+      ) => {
+        const { queries } = buildScopedQueries(collection(db, colName), scopeInput, {
+          emailField: opts.emailField || 'userEmail',
+          employeeIdField: opts.employeeIdField || 'employeeId',
+          extraConstraints: isAdmin ? opts.extra : undefined,
+          adminLimit: opts.adminLim ?? 300,
+          scopedLimit: opts.scopedLim ?? 150,
+        });
+        if (queries.length === 0) return [];
+        const snaps = await Promise.all(queries.map((q) => getDocs(q)));
+        const map = new globalThis.Map<string, any>();
+        snaps.forEach((s) => s.docs.forEach((d) => map.set(d.id, { id: d.id, ...d.data() })));
+        return Array.from(map.values());
+      };
+
       const [
-        teamSnap,
-        projectsSnap,
-        schedulesSnap,
-        attendanceSnap,
-        telemetrySnap,
-        heartbeatSnap,
-        eventsSnap
+        teamRes,
+        projectsRes,
+        schedulesRes,
+        attendanceRes,
+        telemetryRes,
+        heartbeatRes,
+        eventsRes
       ] = await Promise.allSettled([
-        getDocs(collection(db, 'team')),
-        getDocs(collection(db, 'projects')),
-        getDocs(collection(db, 'schedules')),
-        getDocs(query(collection(db, 'attendance'), where('date', '==', todayStr))),
-        getDocs(query(
-          collection(db, 'telemetry'),
-          orderBy('timestamp', 'desc'),
-          limit(1000)
-        )),
-        getDocs(query(
-          collection(db, 'tracking_heartbeats'),
-          orderBy('timestamp', 'desc'),
-          limit(300)
-        )),
-        getDocs(query(collection(db, 'tracking_integrity_events'), where('status', '==', 'OPEN'), limit(50)))
+        getDocs(collection(db, isAdmin ? 'team' : 'team_directory')).then(s => s.docs.map(d => ({ id: d.id, ...d.data() }))),
+        getDocs(collection(db, 'projects')).then(s => s.docs.map(d => ({ id: d.id, ...d.data() }))),
+        fetchScoped('schedules', { emailField: 'technicianEmail', employeeIdField: 'technicianId' }),
+        fetchScoped('attendance', { extra: [where('date', '==', todayStr)] }),
+        fetchScoped('telemetry', { extra: [orderBy('timestamp', 'desc')], adminLim: 1000, scopedLim: 200 }),
+        fetchScoped('tracking_heartbeats', { extra: [orderBy('timestamp', 'desc')], adminLim: 300, scopedLim: 100 }),
+        fetchScoped('tracking_integrity_events', { extra: [where('status', '==', 'OPEN')], adminLim: 50, scopedLim: 30 }),
       ]);
 
-      if (teamSnap.status === 'fulfilled') {
-        setTeamList(teamSnap.value.docs.map(d => ({ id: d.id, ...d.data() })));
+      if (teamRes.status === 'fulfilled') {
+        setTeamList(teamRes.value);
       }
-      if (projectsSnap.status === 'fulfilled') {
-        setProjectsList(projectsSnap.value.docs.map(d => ({ id: d.id, ...d.data() })));
+      if (projectsRes.status === 'fulfilled') {
+        setProjectsList(projectsRes.value);
       }
-      if (schedulesSnap.status === 'fulfilled') {
-        setSchedulesList(schedulesSnap.value.docs.map(d => ({ id: d.id, ...d.data() })));
+      if (schedulesRes.status === 'fulfilled') {
+        setSchedulesList(schedulesRes.value);
       }
-      if (attendanceSnap.status === 'fulfilled') {
-        setAttendanceList(attendanceSnap.value.docs.map(d => ({ id: d.id, ...d.data() })));
+      if (attendanceRes.status === 'fulfilled') {
+        setAttendanceList(attendanceRes.value.filter((a: any) => !a.date || a.date === todayStr));
       }
-      if (telemetrySnap.status === 'fulfilled') {
-        setTodayTelemetry(telemetrySnap.value.docs.map(d => ({ id: d.id, ...d.data() })));
+      if (telemetryRes.status === 'fulfilled') {
+        setTodayTelemetry(telemetryRes.value);
       }
-      if (heartbeatSnap.status === 'fulfilled') {
+      if (heartbeatRes.status === 'fulfilled') {
         const hbMap: Record<string, any> = {};
-        heartbeatSnap.value.docs.forEach(d => {
-          const data = d.data();
+        heartbeatRes.value.forEach((data: any) => {
           const keys = [
             data.employeeId,
             data.employeeId ? String(data.employeeId).toLowerCase() : null,
             data.userId,
             data.userEmail ? String(data.userEmail).toLowerCase() : null,
-            d.id
+            data.id
           ].filter(Boolean) as string[];
 
           keys.forEach(k => {
-            if (!hbMap[k]) hbMap[k] = { id: d.id, ...data };
+            if (!hbMap[k]) hbMap[k] = data;
           });
         });
         setHeartbeatsMap(hbMap);
       }
-      if (eventsSnap.status === 'fulfilled') {
-        setIntegrityEventsList(eventsSnap.value.docs.map(d => ({ id: d.id, ...d.data() })));
+      if (eventsRes.status === 'fulfilled') {
+        setIntegrityEventsList(eventsRes.value.filter((e: any) => !e.status || e.status === 'OPEN'));
       }
 
       const elapsed = Date.now() - fetchStart;
@@ -198,9 +213,10 @@ export default function LiveTracking() {
         setActiveDataSource('Authoritative Snapshot');
       }
     } catch (err: any) {
-      console.warn('Authoritative initial fetch partial error:', err);
+      recordStructuredDiagnostic(classifyErpError(err, 'LiveTracking', 'initial-fetch'));
+      console.warn('Authoritative initial fetch partial error:', err?.code || err?.message);
     }
-  }, []);
+  }, [isAdmin, isManager, userAccess, userProfile]);
 
   // -------------------------------------------------------------
   // LAYER 2 & LAYER 3: Realtime Listeners with Fallback Polling
@@ -259,54 +275,81 @@ export default function LiveTracking() {
       }, 20000);
     };
 
-    // Subscriptions
-    const unsubTeam = onSnapshot(collection(db, 'team'), (snap) => {
+    // Role-scoped Realtime Subscriptions
+    const activeEmail = (userAccess?.employeeEmail || userProfile?.email || auth?.currentUser?.email || '').toLowerCase();
+    const scopeInput = {
+      isAdmin: Boolean(isAdmin),
+      userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+      userProfile,
+      authUid: auth?.currentUser?.uid,
+      authEmail: activeEmail,
+    };
+
+    const subUnsubs: (() => void)[] = [];
+
+    subUnsubs.push(onSnapshot(collection(db, isAdmin ? 'team' : 'team_directory'), (snap) => {
       setTeamList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       markStreamSuccess();
     }, (err) => {
-      console.warn('Team realtime subscription error:', err);
+      recordStructuredDiagnostic(classifyErpError(err, 'LiveTracking', 'directory-stream'));
+      console.warn('Directory realtime subscription error:', err?.code);
       setConnectionState('DEGRADED');
       setActiveDataSource('Fallback Polling (20s)');
       startFallbackPolling();
-    });
+    }));
 
-    const unsubProjects = onSnapshot(collection(db, 'projects'), (snap) => {
+    subUnsubs.push(onSnapshot(collection(db, 'projects'), (snap) => {
       setProjectsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       markStreamSuccess();
     }, (err) => {
-      console.warn('Projects realtime error:', err);
+      console.warn('Projects realtime error:', err?.code);
+    }));
+
+    const subscribeScoped = (
+      colName: string,
+      opts: { emailField?: string; employeeIdField?: string; extra?: any[]; adminLim?: number; scopedLim?: number },
+      onData: (rows: any[]) => void,
+      onErr?: (err: any) => void
+    ) => {
+      const { queries } = buildScopedQueries(collection(db, colName), scopeInput, {
+        emailField: opts.emailField || 'userEmail',
+        employeeIdField: opts.employeeIdField || 'employeeId',
+        extraConstraints: isAdmin ? opts.extra : undefined,
+        adminLimit: opts.adminLim ?? 300,
+        scopedLimit: opts.scopedLim ?? 150,
+      });
+      const map = new globalThis.Map<string, any>();
+      queries.forEach((q) => {
+        subUnsubs.push(
+          onSnapshot(
+            q,
+            (snap) => {
+              snap.docs.forEach((d) => map.set(d.id, { id: d.id, ...d.data() }));
+              onData(Array.from(map.values()));
+              markStreamSuccess();
+            },
+            (err) => {
+              recordStructuredDiagnostic(classifyErpError(err, 'LiveTracking', `${colName}-stream`));
+              if (onErr) onErr(err);
+            }
+          )
+        );
+      });
+    };
+
+    subscribeScoped('schedules', { emailField: 'technicianEmail', employeeIdField: 'technicianId' }, (rows) => {
+      setSchedulesList(rows);
     });
 
-    const unsubSchedules = onSnapshot(collection(db, 'schedules'), (snap) => {
-      setSchedulesList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      markStreamSuccess();
-    }, (err) => {
-      console.warn('Schedules realtime error:', err);
+    subscribeScoped('attendance', { extra: [where('date', '==', todayStr)] }, (rows) => {
+      setAttendanceList(rows.filter(a => !a.date || a.date === todayStr));
     });
 
-    const unsubAttendance = onSnapshot(
-      query(collection(db, 'attendance'), where('date', '==', todayStr)),
-      (snap) => {
-        setAttendanceList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        markStreamSuccess();
-      },
+    subscribeScoped(
+      'telemetry',
+      { extra: [orderBy('timestamp', 'desc')], adminLim: 500, scopedLim: 150 },
+      (rows) => setTodayTelemetry(rows),
       (err) => {
-        console.warn('Attendance realtime error:', err);
-      }
-    );
-
-    const unsubTelemetry = onSnapshot(
-      query(
-        collection(db, 'telemetry'),
-        orderBy('timestamp', 'desc'),
-        limit(500)
-      ),
-      (snap) => {
-        setTodayTelemetry(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        markStreamSuccess();
-      },
-      (err) => {
-        console.error('Telemetry stream error:', err);
         setErrorMessage(err.message || 'Stream error');
         setConnectionState('DEGRADED');
         setActiveDataSource('Fallback Polling (20s)');
@@ -314,45 +357,40 @@ export default function LiveTracking() {
       }
     );
 
-    const unsubHeartbeats = onSnapshot(
-      query(
-        collection(db, 'tracking_heartbeats'),
-        orderBy('timestamp', 'desc'),
-        limit(300)
-      ),
-      (snap) => {
+    subscribeScoped(
+      'tracking_heartbeats',
+      { extra: [orderBy('timestamp', 'desc')], adminLim: 300, scopedLim: 100 },
+      (rows) => {
         const hbMap: Record<string, any> = {};
-        snap.docs.forEach(d => {
-          const data = d.data();
+        rows.forEach((data: any) => {
           const keys = [
             data.employeeId,
             data.employeeId ? String(data.employeeId).toLowerCase() : null,
             data.userId,
             data.userEmail ? String(data.userEmail).toLowerCase() : null,
-            d.id
+            data.id
           ].filter(Boolean) as string[];
-
           keys.forEach(k => {
-            if (!hbMap[k]) hbMap[k] = { id: d.id, ...data };
+            if (!hbMap[k]) hbMap[k] = data;
           });
         });
         setHeartbeatsMap(hbMap);
-        markStreamSuccess();
-      },
-      (err) => {
-        console.warn('Heartbeats realtime error:', err);
       }
     );
 
-    const unsubEvents = onSnapshot(
-      query(collection(db, 'tracking_integrity_events'), where('status', '==', 'OPEN'), limit(50)),
-      (snap) => {
-        setIntegrityEventsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      },
-      (err) => {
-        console.warn('Integrity events realtime error:', err);
-      }
+    subscribeScoped(
+      'tracking_integrity_events',
+      { extra: [where('status', '==', 'OPEN')], adminLim: 50, scopedLim: 30 },
+      (rows) => setIntegrityEventsList(rows.filter(r => !r.status || r.status === 'OPEN'))
     );
+
+    const unsubTeam = () => subUnsubs.forEach(u => u());
+    const unsubProjects = () => {};
+    const unsubSchedules = () => {};
+    const unsubAttendance = () => {};
+    const unsubTelemetry = () => {};
+    const unsubHeartbeats = () => {};
+    const unsubEvents = () => {};
 
     // -------------------------------------------------------------
     // LAYER 4: Network & State Recovery Handlers

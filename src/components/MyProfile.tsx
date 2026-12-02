@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { auth, db } from '../firebase';
-import { collection, query, where, getDocs, doc, updateDoc, addDoc, Timestamp } from 'firebase/firestore';
+import { collection, query, where, getDocs, getDoc, doc, limit, updateDoc, addDoc, Timestamp } from 'firebase/firestore';
 
 export default function MyProfile() {
   const { userProfile: ctxProfile } = useOutletContext<any>();
@@ -70,9 +70,38 @@ export default function MyProfile() {
       ].filter(Boolean);
 
       try {
-        // 1. Try by email first (Google auth)
-        if (user.email) {
-          const q = query(collection(db, 'team'), where('email', '==', user.email));
+        // 1. Authoritative O(1) lookup via user_access/{uid} -> team/{teamDocId}
+        let teamDocId = '';
+        let accessEmail = userEmail;
+        try {
+          const accessSnap = await getDoc(doc(db, 'user_access', user.uid));
+          if (accessSnap.exists()) {
+            const aData = accessSnap.data() || {};
+            teamDocId = String(aData.teamDocId || '');
+            if (aData.employeeEmail) accessEmail = String(aData.employeeEmail).toLowerCase();
+          }
+        } catch { /* fallback below */ }
+
+        if (teamDocId) {
+          const directSnap = await getDoc(doc(db, 'team', teamDocId));
+          if (directSnap.exists()) {
+            setProfile({ id: directSnap.id, ...directSnap.data() });
+            setLoading(false);
+            return;
+          }
+        }
+
+        // 2. Direct UID document lookup on team/{uid}
+        const uidSnap = await getDoc(doc(db, 'team', user.uid));
+        if (uidSnap.exists()) {
+          setProfile({ id: uidSnap.id, ...uidSnap.data() });
+          setLoading(false);
+          return;
+        }
+
+        // 3. Scoped corporate email query
+        if (accessEmail && !accessEmail.endsWith('@apec-erp.local')) {
+          const q = query(collection(db, 'team'), where('email', '==', accessEmail), limit(1));
           const snap = await getDocs(q);
           if (!snap.empty) {
             setProfile({ id: snap.docs[0].id, ...snap.docs[0].data() });
@@ -81,10 +110,10 @@ export default function MyProfile() {
           }
         }
 
-        // 2. Try each phone format via indexed where queries
+        // 4. Scoped phone lookup ONLY when authorized
         for (const candidate of phoneCandidates) {
           try {
-            const q = query(collection(db, 'team'), where('phone', '==', candidate));
+            const q = query(collection(db, 'team'), where('phone', '==', candidate), limit(1));
             const snap = await getDocs(q);
             if (!snap.empty) {
               setProfile({ id: snap.docs[0].id, ...snap.docs[0].data() });
@@ -94,22 +123,7 @@ export default function MyProfile() {
           } catch (_) { /* try next format */ }
         }
 
-        // 3. Normalized full-scan fallback (handles any storage format)
-        if (cleanPhone.length >= 10) {
-          const allSnap = await getDocs(collection(db, 'team'));
-          const loginLast10 = cleanPhone.slice(-10);
-          for (const docSnap of allSnap.docs) {
-            const phoneVal = docSnap.data().phone;
-            const stored = (phoneVal !== undefined && phoneVal !== null ? String(phoneVal) : '').replace(/[\s+-]/g, '');
-            if (stored.length >= 10 && stored.slice(-10) === loginLast10) {
-              setProfile({ id: docSnap.id, ...docSnap.data() });
-              setLoading(false);
-              return;
-            }
-          }
-        }
-
-        // Nothing found
+        // Nothing found (never fall back to unscoped full-collection `team` scan)
         setError('not-found');
       } catch (err: any) {
         console.error('MyProfile fetch error:', err);
