@@ -32,6 +32,8 @@ const DailyReports = lazy(() => import('./components/DailyReports'));
 const Leads        = lazy(() => import('./components/Leads'));
 const PrivacyPolicy = lazy(() => import('./components/PrivacyPolicy'));
 const TrackingHealthMonitor = lazy(() => import('./components/TrackingHealthMonitor'));
+const AttendanceCalendar = lazy(() => import('./components/AttendanceCalendar'));
+const NotificationsCenter = lazy(() => import('./components/NotificationsCenter'));
 
 const PageLoader = () => (
   <div className="absolute inset-0 flex items-center justify-center bg-[#070a13]/50 z-30">
@@ -145,6 +147,16 @@ export default function App() {
           <Route path="tracking-monitor" element={
             <ErrorBoundary moduleName="Tracking Health Monitor">
               <Suspense fallback={<PageLoader />}><TrackingHealthMonitor /></Suspense>
+            </ErrorBoundary>
+          } />
+          <Route path="attendance-calendar" element={
+            <ErrorBoundary moduleName="Attendance Calendar">
+              <Suspense fallback={<PageLoader />}><AttendanceCalendar /></Suspense>
+            </ErrorBoundary>
+          } />
+          <Route path="notifications" element={
+            <ErrorBoundary moduleName="Notifications Center">
+              <Suspense fallback={<PageLoader />}><NotificationsCenter /></Suspense>
             </ErrorBoundary>
           } />
 

@@ -33,6 +33,8 @@ import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { useAuth } from '../context/AuthContext';
 import ErrorBoundary from './common/ErrorBoundary';
+import { registerAttendancePushDevice } from '../services/notificationService';
+import { resolveCanonicalEmployeeKey } from '../utils/attendanceSessionEngine';
 import {
   SantaHat,
   ChristmasSnowOverlay,
@@ -137,6 +139,18 @@ export default function Dashboard() {
     };
     requestNotificationPermission();
   }, []);
+
+  // Register Capacitor native FCM / browser push device token once user profile is ready
+  useEffect(() => {
+    if (status !== 'READY' || !userProfile) return;
+    const key = resolveCanonicalEmployeeKey(userProfile);
+    if (!key || key === 'unknown') return;
+    registerAttendancePushDevice({
+      canonicalEmployeeKey: key,
+      userEmail: userProfile.email || user?.email || '',
+      onDeepLink: (path) => navigate(path),
+    }).catch(() => {});
+  }, [status, userProfile, user?.email, navigate]);
 
   // Listen to new direct messages globally
   useEffect(() => {
@@ -257,6 +271,8 @@ export default function Dashboard() {
 
   const navItems = [
     { name: 'Attendance', icon: Clock },
+    { name: 'My Calendar', icon: CalendarRange },
+    { name: 'Notifications', icon: Bell },
     ...(hasPermission('viewDashboard') ? [{ name: 'Dashboard', icon: LayoutDashboard }] : []),
     { name: 'My Profile', icon: User },
     { name: 'Daily Reports', icon: ClipboardList },
@@ -292,6 +308,8 @@ export default function Dashboard() {
     if (path === '/dashboard/tracking-monitor') return 'Tracking Monitor';
     if (path === '/dashboard/location-history') return 'Location History';
     if (path === '/dashboard/attendance') return 'Attendance';
+    if (path === '/dashboard/attendance-calendar') return 'My Calendar';
+    if (path === '/dashboard/notifications') return 'Notifications';
     if (path === '/dashboard/reports') return 'Reports';
     if (path === '/dashboard/leaves') return 'Leaves';
     if (path === '/dashboard/my-profile') return 'My Profile';
@@ -303,6 +321,8 @@ export default function Dashboard() {
 
   const getPathForTab = (tabName: string) => {
     if (tabName === 'Dashboard') return '/dashboard';
+    if (tabName === 'My Calendar') return '/dashboard/attendance-calendar';
+    if (tabName === 'Notifications') return '/dashboard/notifications';
     if (tabName === 'Team Control') return '/dashboard/team-control';
     if (tabName === 'Roles Control') return '/dashboard/roles';
     if (tabName === 'Live Tracking') return '/dashboard/live-tracking';
@@ -511,12 +531,24 @@ export default function Dashboard() {
                     >
                       <div className="flex justify-between items-center pb-2 border-b border-slate-800">
                         <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Control Room Alerts</span>
-                        <button 
-                          onClick={() => setNotifications([])}
-                          className="text-[10px] text-slate-500 hover:text-rose-450 transition-colors"
-                        >
-                          Clear All
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsNotificationsOpen(false);
+                              navigate('/dashboard/notifications');
+                            }}
+                            className="text-[10px] font-bold text-cyan-400 hover:text-cyan-300 transition-colors cursor-pointer"
+                          >
+                            Center
+                          </button>
+                          <button 
+                            onClick={() => setNotifications([])}
+                            className="text-[10px] text-slate-500 hover:text-rose-450 transition-colors"
+                          >
+                            Clear All
+                          </button>
+                        </div>
                       </div>
                       
                       {notifications.length === 0 ? (

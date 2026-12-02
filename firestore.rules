@@ -65,6 +65,49 @@ service cloud.firestore {
       allow delete: if false; // Audit trail preserved for all correction & assistance requests
     }
 
+    // v1.0.33 QR Attendance, Biometric Templates, Notifications, & Calendar
+    match /attendance_qr_locations/{locationId} {
+      allow read, create, update: if isAuthenticated();
+      allow delete: if false;
+    }
+
+    match /attendance_qr_tokens/{tokenId} {
+      allow read, create, update: if isAuthenticated();
+      allow delete: if false;
+    }
+
+    match /attendance_qr_scans/{scanId} {
+      allow read, create: if isAuthenticated();
+      allow update, delete: if false; // Prevent erasing or altering replay audit entries
+    }
+
+    match /employee_face_enrollments/{employeeKey} {
+      allow read, create, update: if isAuthenticated();
+      allow delete: if false;
+    }
+
+    match /attendance_notifications/{notificationId} {
+      allow read, create, update: if isAuthenticated();
+      allow delete: if false;
+    }
+
+    match /employee_notification_preferences/{employeeKey} {
+      allow read, create, update: if isAuthenticated();
+      allow delete: if false;
+    }
+
+    match /employee_push_tokens/{deviceId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /attendance_shifts/{shiftId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /attendance_holidays/{holidayId} {
+      allow read, write: if isAuthenticated();
+    }
+
     // Default fallback rule for any remaining collections
     match /{document=**} {
       allow read, write: if isAuthenticated();

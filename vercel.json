@@ -9,8 +9,14 @@
       "destination": "/privacy.html"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/notifications/reminders",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

@@ -437,6 +437,9 @@ export function buildEmployeeSessions(params: {
       shortSessionCategory: shortCat,
       requiresReview,
       reviewReason,
+      attendanceSource: docSess.attendanceSource || linked?.inLog?.attendanceSource || linked?.outLog?.attendanceSource,
+      qrVerification: docSess.qrVerification || linked?.inLog?.qrVerification || linked?.outLog?.qrVerification || null,
+      faceVerification: docSess.faceVerification || linked?.inLog?.faceVerification || linked?.outLog?.faceVerification || null,
     });
   });
 
@@ -522,6 +525,9 @@ export function buildEmployeeSessions(params: {
       reviewReason,
       operationIdIn: inLog?.operationId || null,
       operationIdOut: outLog?.operationId || null,
+      attendanceSource: inLog?.attendanceSource || outLog?.attendanceSource,
+      qrVerification: inLog?.qrVerification || outLog?.qrVerification || null,
+      faceVerification: inLog?.faceVerification || outLog?.faceVerification || null,
     });
   };
 

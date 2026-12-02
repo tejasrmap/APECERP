@@ -25,6 +25,12 @@ export default defineConfig(({mode}) => {
         output: {
           manualChunks(id) {
             if (id.includes('node_modules')) {
+              if (id.includes('@vladmandic/human') || id.includes('@tensorflow')) {
+                return 'vendor-vision';
+              }
+              if (id.includes('qrcode') || id.includes('jsqr')) {
+                return 'vendor-qr';
+              }
               if (
                 id.includes('@react-pdf') ||
                 id.includes('pdfkit') ||

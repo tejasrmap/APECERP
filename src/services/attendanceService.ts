@@ -29,8 +29,11 @@ import {
   AttendanceLocationRecord,
   AttendanceSessionLifecycle,
   AttendanceSessionRecord,
+  AttendanceSource,
+  FaceVerificationMetadata,
   GeofenceResult,
   PendingAttendanceOperation,
+  QrVerificationMetadata,
 } from '../types/attendance';
 import {
   buildEmployeeSessions,
@@ -119,6 +122,9 @@ export interface SubmitPunchParams {
   photoUrl: string;
   location: AttendanceLocationRecord;
   geofenceStatus?: GeofenceResult | null;
+  attendanceSource?: AttendanceSource;
+  qrVerification?: QrVerificationMetadata | null;
+  faceVerification?: FaceVerificationMetadata | null;
   targetSessionId?: string | null;
   capturedAtIso?: string;
   platform?: string;
@@ -341,6 +347,9 @@ export async function executeTransactionalPunch(
             photoUrl: params.photoUrl,
             location: params.location,
             geofenceStatus: params.geofenceStatus || null,
+            attendanceSource: params.attendanceSource || 'MANUAL',
+            qrVerification: params.qrVerification || null,
+            faceVerification: params.faceVerification || null,
             deviceId,
             platform: params.platform || 'web',
             appVersion: params.appVersion || null,
@@ -367,6 +376,9 @@ export async function executeTransactionalPunch(
             geofenceStatus: params.geofenceStatus || null,
             operationIdIn: operationId,
             operationIdOut: null,
+            attendanceSource: params.attendanceSource || 'MANUAL',
+            qrVerification: params.qrVerification || null,
+            faceVerification: params.faceVerification || null,
             deviceId,
             platform: params.platform || 'web',
             appVersion: params.appVersion || undefined,
@@ -482,6 +494,9 @@ export async function executeTransactionalPunch(
           shortSessionReview: shortCheck.requiresReview,
           photoUrl: params.photoUrl,
           location: params.location,
+          attendanceSource: params.attendanceSource || targetSession.attendanceSource || 'MANUAL',
+          qrVerification: params.qrVerification || null,
+          faceVerification: params.faceVerification || null,
           deviceId,
           platform: params.platform || 'web',
           appVersion: params.appVersion || null,
@@ -505,6 +520,8 @@ export async function executeTransactionalPunch(
             requiresReview: shortCheck.requiresReview,
             reviewReason: shortCheck.reason,
             operationIdOut: operationId,
+            ...(params.qrVerification ? { qrVerification: params.qrVerification } : {}),
+            ...(params.faceVerification ? { faceVerification: params.faceVerification } : {}),
           },
           true
         );

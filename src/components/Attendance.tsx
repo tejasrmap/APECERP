@@ -23,10 +23,14 @@ import {
   Play,
   FileEdit,
   HelpCircle,
-  Ban
+  Ban,
+  QrCode,
+  UserCheck,
+  Bell,
+  CalendarDays
 } from 'lucide-react';
-import { collection, onSnapshot, addDoc, Timestamp, query, where, limit, orderBy } from 'firebase/firestore';
-import { useOutletContext } from 'react-router-dom';
+import { collection, doc, onSnapshot, addDoc, Timestamp, query, where, limit, orderBy } from 'firebase/firestore';
+import { useOutletContext, useNavigate } from 'react-router-dom';
 import app, { db, auth } from '../firebase';
 import { supabase } from '../supabase';
 import ImageViewerModal from './ImageViewerModal';
@@ -42,10 +46,14 @@ import {
   AttendanceCorrectionRequest,
   AttendanceLocationRecord,
   AttendanceSessionRecord,
+  AttendanceSource,
   AttendanceUiState,
   EmployeeAttendanceState,
+  FaceEnrollmentMetadata,
+  FaceVerificationMetadata,
   LocationCaptureSource,
-  PendingAttendanceOperation
+  PendingAttendanceOperation,
+  QrVerificationMetadata
 } from '../types/attendance';
 import {
   BUSINESS_TIMEZONE,
@@ -61,6 +69,11 @@ import {
   softCancelAttendanceLog,
   submitCorrectionRequest
 } from '../services/attendanceService';
+import QrScannerPanel from './attendance/QrScannerPanel';
+import AdminQrManagementPanel from './attendance/AdminQrManagementPanel';
+import FaceVerificationModal from './attendance/FaceVerificationModal';
+import { adminResetFaceEnrollment } from '../services/faceVerificationService';
+import { dispatchAttendanceNotification } from '../services/notificationService';
 
 const safeToDate = (ts: any): Date => {
   if (!ts) return new Date();
@@ -292,6 +305,7 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({
 
 export default function Attendance() {
   const { triggerPunchCelebration, isFestiveSeason } = useChristmas();
+  const navigate = useNavigate();
   const outletCtx = useOutletContext<any>() || {};
   const setFirestoreError = outletCtx.setFirestoreError || (() => { });
   const isDbActionLoading = outletCtx.isDbActionLoading || false;
@@ -368,6 +382,17 @@ export default function Attendance() {
 
   // Photo viewer modal state
   const [viewerPhoto, setViewerPhoto] = useState<{ url: string; name: string } | null>(null);
+
+  // v1.0.33 Mode Tabs, Face Enrollment & Liveness Verification Modal
+  const [attendanceTab, setAttendanceTab] = useState<'DESK' | 'QR_SCAN' | 'FACE_SETUP' | 'ADMIN_QR'>('DESK');
+  const [faceEnrollment, setFaceEnrollment] = useState<FaceEnrollmentMetadata | null>(null);
+  const [faceModalState, setFaceModalState] = useState<{
+    isOpen: boolean;
+    mode: 'ENROLL' | 'VERIFY' | 'REENROLL';
+    onVerified?: (meta?: FaceVerificationMetadata) => void;
+    onAlternative?: (meta: FaceVerificationMetadata) => void;
+  } | null>(null);
+  const [resetFaceStatusMsg, setResetFaceStatusMsg] = useState<string | null>(null);
 
   // Admin Delete log modal states
   const [deletingLog, setDeletingLog] = useState<any | null>(null);
@@ -482,6 +507,190 @@ export default function Attendance() {
     activeEmployeeHasInterruption,
     lastCheckoutFailed
   ]);
+
+  // Subscribe to employee face enrollment metadata (zero raw frames/vectors held in UI state)
+  useEffect(() => {
+    if (!db || !attendanceState.canonicalEmployeeKey) {
+      setFaceEnrollment(null);
+      return;
+    }
+    const unsubFace = onSnapshot(
+      doc(db, 'employee_face_enrollments', attendanceState.canonicalEmployeeKey),
+      (snap) => {
+        if (!snap.exists()) {
+          setFaceEnrollment(null);
+        } else {
+          const data = snap.data() as any;
+          setFaceEnrollment({
+            canonicalEmployeeKey: attendanceState.canonicalEmployeeKey,
+            employeeId: data.employeeId || selectedUser?.employeeId || 'APEC-MEMBER',
+            employeeName: data.employeeName || selectedUser?.name || 'Member',
+            employeeEmail: data.employeeEmail || activeEmail,
+            status: data.status || 'RESET',
+            consentAcceptedAt: data.consentAcceptedAt || data.updatedAtIso || '',
+            enrolledAtIso: data.enrolledAtIso || '',
+            modelVersion: data.modelVersion || '@vladmandic/human-3.3.6',
+            vectorDim: Number(data.vectorDim || 1024),
+            qualityScore: Number(data.qualityScore || 0),
+            reEnrollCount: Number(data.reEnrollCount || 0)
+          });
+        }
+      },
+      (err) => {
+        console.warn('Face enrollment listener error:', err?.message || err);
+      }
+    );
+    return () => unsubFace();
+  }, [attendanceState.canonicalEmployeeKey, activeEmail, selectedUser?.employeeId, selectedUser?.name]);
+
+  const handleRequestGpsOnly = () => {
+    setLocationError(null);
+    if (!navigator.geolocation) {
+      setLocationError('Geolocation is not supported by your browser.');
+      return;
+    }
+    const captureGen = ++captureGenRef.current;
+    setIsLocationLoading(true);
+    const activeSource: LocationCaptureSource = Capacitor.isNativePlatform()
+      ? 'capacitor-native'
+      : 'gps-high-accuracy';
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        if (captureGen !== captureGenRef.current) return;
+        const lat = position.coords.latitude;
+        const lon = position.coords.longitude;
+        const acc = position.coords.accuracy;
+        const gpsCapturedAtMs = position.timestamp || Date.now();
+        let isMockLocation = false;
+        if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+          try {
+            const st: any = await NativeTracking.getTrackingIntegrityStatus?.();
+            if (st?.isMockLocation) isMockLocation = true;
+          } catch {
+            // non-fatal
+          }
+        }
+        setCoords({
+          latitude: lat,
+          longitude: lon,
+          accuracy: acc,
+          gpsCapturedAtMs,
+          locationSource: activeSource,
+          isMockLocation
+        });
+        setIsLocationLoading(false);
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`, {
+            headers: { 'User-Agent': 'APECERP-Attendance/1.0' }
+          });
+          if (captureGen !== captureGenRef.current) return;
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.display_name) setAddress(data.display_name);
+          }
+        } catch {
+          // Non-fatal
+        }
+      },
+      (err) => {
+        if (captureGen !== captureGenRef.current) return;
+        setIsLocationLoading(false);
+        setLocationError(err?.message || 'Unable to acquire GPS coordinates.');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
+
+  const handleSwitchAttendanceTab = (tab: 'DESK' | 'QR_SCAN' | 'FACE_SETUP' | 'ADMIN_QR') => {
+    if (tab !== 'DESK') {
+      stopCamera();
+    }
+    setAttendanceTab(tab);
+  };
+
+  const handleCompleteQrPunch = async (params: {
+    punchType: 'punch_in' | 'punch_out';
+    qrVerification: QrVerificationMetadata;
+    requireFaceVerification: boolean;
+  }) => {
+    if (!selectedUser) return;
+    if (!coords) {
+      setPunchNotice({
+        type: 'warning',
+        title: 'GPS Required',
+        message: 'Please capture fresh GPS coordinates before submitting QR attendance.'
+      });
+      return;
+    }
+
+    if (params.requireFaceVerification && faceEnrollment?.status !== 'OPTED_OUT_ALTERNATIVE') {
+      const mode: 'ENROLL' | 'VERIFY' =
+        faceEnrollment?.status === 'ACTIVE' ? 'VERIFY' : 'ENROLL';
+      setFaceModalState({
+        isOpen: true,
+        mode,
+        onVerified: async (faceMeta) => {
+          setFaceModalState(null);
+          if (mode === 'ENROLL') {
+            setFaceModalState({
+              isOpen: true,
+              mode: 'VERIFY',
+              onVerified: async (verifiedMeta) => {
+                setFaceModalState(null);
+                await executePunch(params.punchType, {
+                  attendanceSource: 'QR_CODE',
+                  qrVerification: params.qrVerification,
+                  faceVerification: verifiedMeta
+                });
+              },
+              onAlternative: async (altMeta) => {
+                setFaceModalState(null);
+                await executePunch(params.punchType, {
+                  attendanceSource: 'QR_CODE',
+                  qrVerification: params.qrVerification,
+                  faceVerification: altMeta
+                });
+              }
+            });
+            return;
+          }
+          await executePunch(params.punchType, {
+            attendanceSource: 'QR_CODE',
+            qrVerification: params.qrVerification,
+            faceVerification: faceMeta
+          });
+        },
+        onAlternative: async (altMeta) => {
+          setFaceModalState(null);
+          await executePunch(params.punchType, {
+            attendanceSource: 'QR_CODE',
+            qrVerification: params.qrVerification,
+            faceVerification: altMeta
+          });
+        }
+      });
+      return;
+    }
+
+    const optOutMeta: FaceVerificationMetadata | undefined =
+      faceEnrollment?.status === 'OPTED_OUT_ALTERNATIVE'
+        ? {
+            verified: false,
+            method: 'ALTERNATIVE_VERIFIED_PHOTO',
+            confidence: null,
+            livenessResult: 'NOT_APPLICABLE_FALLBACK',
+            modelVersion: 'policy-alternative',
+            verifiedAtIso: new Date().toISOString(),
+            fallbackReason: 'Employee selected organizational non-biometric policy alternative'
+          }
+        : undefined;
+
+    await executePunch(params.punchType, {
+      attendanceSource: 'QR_CODE',
+      qrVerification: params.qrVerification,
+      faceVerification: optOutMeta
+    });
+  };
 
   const isPunchedInToday = React.useMemo(() => {
     return Boolean(attendanceState.currentActiveSession);
@@ -1409,8 +1618,23 @@ export default function Attendance() {
     });
   };
 
-  const executePunch = async (punchType: 'punch_in' | 'punch_out') => {
+  const executePunch = async (
+    punchType: 'punch_in' | 'punch_out',
+    v1033Overrides?: {
+      attendanceSource?: AttendanceSource;
+      qrVerification?: QrVerificationMetadata;
+      faceVerification?: FaceVerificationMetadata;
+    }
+  ) => {
     if (isPunchSubmittingRef.current) return;
+    if (!coords) {
+      setLocationError('Fresh GPS coordinates are required before submitting attendance.');
+      return;
+    }
+    if (!v1033Overrides?.attendanceSource && !capturedPhoto) {
+      setCameraError('Please capture a real-time camera snapshot first.');
+      return;
+    }
     isPunchSubmittingRef.current = true;
     setIsDbActionLoading(true);
     setPunchNotice(null);
@@ -1418,15 +1642,15 @@ export default function Attendance() {
     try {
       const capturedAt = new Date();
       const locValidation = validateAndBuildLocationRecord({
-        latitude: coords!.latitude,
-        longitude: coords!.longitude,
-        accuracy: coords!.accuracy,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracy: coords.accuracy,
         address:
           address ||
-          `Coordinates: ${coords!.latitude.toFixed(6)}, ${coords!.longitude.toFixed(6)}`,
-        gpsCapturedAtMs: coords!.gpsCapturedAtMs || capturedAt.getTime(),
-        locationSource: coords!.locationSource || 'gps-high-accuracy',
-        isMockLocation: Boolean(coords!.isMockLocation),
+          `Coordinates: ${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`,
+        gpsCapturedAtMs: coords.gpsCapturedAtMs || capturedAt.getTime(),
+        locationSource: coords.locationSource || 'gps-high-accuracy',
+        isMockLocation: Boolean(coords.isMockLocation),
         capturedAtMs: capturedAt.getTime()
       });
 
@@ -1445,8 +1669,10 @@ export default function Attendance() {
       }
       const operationId = activeOperationIdRef.current;
 
-      // 1. Upload photo to storage (skips cleanly if offline; bounded 8s timeout)
-      const finalPhotoUrl = await uploadPhoto(capturedPhoto!, selectedUser.employeeId || selectedUser.id);
+      // 1. Upload photo to storage (skips cleanly for QR/biometric punches or offline; bounded 8s timeout)
+      const finalPhotoUrl = capturedPhoto
+        ? await uploadPhoto(capturedPhoto, selectedUser.employeeId || selectedUser.id)
+        : '';
 
       // 2. Prepare geofence evaluation on punch_in
       let geofenceStatus: any = null;
@@ -1502,7 +1728,10 @@ export default function Attendance() {
             targetSessionId: targetOpenSession?.sessionId || null,
             capturedAtIso: capturedAt.toISOString(),
             platform: Capacitor.getPlatform(),
-            recentLogs: logs
+            recentLogs: logs,
+            attendanceSource: v1033Overrides?.attendanceSource || 'MANUAL',
+            qrVerification: v1033Overrides?.qrVerification || null,
+            faceVerification: v1033Overrides?.faceVerification || null
           },
           createFirestoreAttendanceAdapter()
         );
@@ -1587,6 +1816,9 @@ export default function Attendance() {
           photoUrl: finalPhotoUrl,
           location: locValidation.location,
           ...(geofenceStatus ? { geofenceStatus } : {}),
+          attendanceSource: v1033Overrides?.attendanceSource || 'MANUAL',
+          ...(v1033Overrides?.qrVerification ? { qrVerification: v1033Overrides.qrVerification } : {}),
+          ...(v1033Overrides?.faceVerification ? { faceVerification: v1033Overrides.faceVerification } : {}),
           timestamp: capturedAt.toISOString()
         };
         currentLogs.unshift(localRecord);
@@ -1609,6 +1841,23 @@ export default function Attendance() {
       }
 
       setPunchSuccess({ type: punchType, time: capturedAt, duration: durationStr });
+
+      // Non-blocking deduplicated confirmation notification
+      dispatchAttendanceNotification({
+        recipientKey: attendanceState.canonicalEmployeeKey,
+        recipientEmail: selectedUser.email || activeEmail,
+        category: punchType === 'punch_in' ? 'PUNCH_IN' : 'PUNCH_OUT',
+        priority: 'INFO',
+        title: punchType === 'punch_in' ? 'Check-In Confirmed' : 'Check-Out Confirmed',
+        message:
+          punchType === 'punch_in'
+            ? `${v1033Overrides?.attendanceSource === 'QR_CODE' ? 'QR ' : ''}Punch-in recorded at ${capturedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
+            : `Punch-out recorded at ${capturedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${durationStr ? ` (${durationStr})` : ''}.`,
+        deepLink: '/dashboard/attendance',
+        contextId: operationId,
+        sessionId: targetOpenSession?.sessionId || null,
+        operationId
+      }).catch(() => {});
 
       // Trigger celebratory confetti strictly AFTER confirmation
       try {
@@ -1814,11 +2063,232 @@ export default function Attendance() {
         )}
       </div>
 
-      {/* Main split grid or centered container */}
+      {/* v1.0.33 Mode Tabs & Quick Links */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-2xl glass-card border border-white/10">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => handleSwitchAttendanceTab('DESK')}
+            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${attendanceTab === 'DESK'
+              ? 'bg-cyan-500 text-slate-950 shadow-lg shadow-cyan-500/20'
+              : 'bg-slate-900/60 text-slate-300 hover:bg-slate-800 border border-slate-800'
+              }`}
+          >
+            <Camera className="w-3.5 h-3.5" />
+            Manual Desk
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchAttendanceTab('QR_SCAN')}
+            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${attendanceTab === 'QR_SCAN'
+              ? 'bg-cyan-500 text-slate-950 shadow-lg shadow-cyan-500/20'
+              : 'bg-slate-900/60 text-slate-300 hover:bg-slate-800 border border-slate-800'
+              }`}
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            Scan QR
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchAttendanceTab('FACE_SETUP')}
+            className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${attendanceTab === 'FACE_SETUP'
+              ? 'bg-cyan-500 text-slate-950 shadow-lg shadow-cyan-500/20'
+              : 'bg-slate-900/60 text-slate-300 hover:bg-slate-800 border border-slate-800'
+              }`}
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            Face Setup
+          </button>
+          {isUserAdmin && (
+            <button
+              type="button"
+              onClick={() => handleSwitchAttendanceTab('ADMIN_QR')}
+              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${attendanceTab === 'ADMIN_QR'
+                ? 'bg-cyan-500 text-slate-950 shadow-lg shadow-cyan-500/20'
+                : 'bg-slate-900/60 text-slate-300 hover:bg-slate-800 border border-slate-800'
+                }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              Admin QR
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard/attendance-calendar')}
+            className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/60 hover:bg-slate-800 text-slate-300 border border-slate-800 flex items-center gap-1.5 cursor-pointer"
+          >
+            <CalendarDays className="w-3.5 h-3.5 text-cyan-400" />
+            My Calendar
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard/notifications')}
+            className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/60 hover:bg-slate-800 text-slate-300 border border-slate-800 flex items-center gap-1.5 cursor-pointer"
+          >
+            <Bell className="w-3.5 h-3.5 text-amber-400" />
+            Notifications
+          </button>
+        </div>
+      </div>
+
+      {attendanceTab === 'ADMIN_QR' && isUserAdmin ? (
+        <ErrorBoundary moduleName="Admin QR Attendance Management">
+          <AdminQrManagementPanel
+            projectsList={projectsList}
+            teamList={teamList}
+            adminEmail={activeEmail}
+          />
+        </ErrorBoundary>
+      ) : (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
 
-        {/* PUNCH CARD INTERFACE */}
+        {/* LEFT COLUMN: PUNCH DESK / QR SCANNER / FACE SETUP */}
         <div className="xl:col-span-6 h-full flex flex-col">
+          {attendanceTab === 'QR_SCAN' ? (
+            <ErrorBoundary moduleName="QR Attendance Scanner">
+              <div className="space-y-4">
+                <QrScannerPanel
+                  selectedUser={selectedUser}
+                  canPunchIn={attendanceState.canPunchIn}
+                  canPunchOut={attendanceState.canPunchOut}
+                  punchInBlockReason={attendanceState.punchInBlockReason}
+                  coords={coords}
+                  address={address}
+                  isLocationLoading={isLocationLoading}
+                  onRequestGps={handleRequestGpsOnly}
+                  onCompleteQrPunch={handleCompleteQrPunch}
+                />
+                <TrackingStatusBanner isPunchedIn={isPunchedInToday} employeeId={selectedUser?.employeeId} />
+                <ErrorBoundary moduleName="Work Session Widget">
+                  <WorkSessionWidget logs={logs} selectedUser={selectedUser} attendanceState={attendanceState} />
+                </ErrorBoundary>
+              </div>
+            </ErrorBoundary>
+          ) : attendanceTab === 'FACE_SETUP' ? (
+            <ErrorBoundary moduleName="Face Verification Setup">
+              <div className="glass-card rounded-2xl border border-white/10 p-5 space-y-4 shadow-xl">
+                <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
+                  <div>
+                    <h3 className="text-sm font-extrabold uppercase tracking-widest text-slate-100 flex items-center gap-2">
+                      <UserCheck className="w-4 h-4 text-cyan-400" />
+                      Face Verification & Liveness Setup
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Encrypted 1024-d face template only — raw camera frames are discarded immediately after local extraction.
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-full border ${faceEnrollment?.status === 'ACTIVE'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                      : faceEnrollment?.status === 'OPTED_OUT_ALTERNATIVE'
+                        ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                      }`}
+                  >
+                    {faceEnrollment?.status || 'UNENROLLED'}
+                  </span>
+                </div>
+
+                {selectedUser && (
+                  <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800 space-y-2 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Employee:</span>
+                      <span className="text-slate-100 font-bold">{selectedUser.name} ({selectedUser.employeeId || 'APEC-MEMBER'})</span>
+                    </div>
+                    {faceEnrollment?.enrolledAtIso && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Enrolled At:</span>
+                        <span className="text-slate-200 font-mono text-[11px]">{new Date(faceEnrollment.enrolledAtIso).toLocaleString()}</span>
+                      </div>
+                    )}
+                    {faceEnrollment?.modelVersion && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Model & Cipher:</span>
+                        <span className="text-cyan-300 font-mono text-[11px]">{faceEnrollment.modelVersion} (AES-256-GCM • {faceEnrollment.vectorDim}d)</span>
+                      </div>
+                    )}
+                    {faceEnrollment?.status === 'OPTED_OUT_ALTERNATIVE' && (
+                      <div className="text-[11px] text-cyan-300 pt-1">
+                        Alternative non-biometric policy workflow is active for this employee.
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    disabled={!selectedUser}
+                    onClick={() =>
+                      setFaceModalState({
+                        isOpen: true,
+                        mode: faceEnrollment?.status === 'ACTIVE' ? 'REENROLL' : 'ENROLL',
+                        onVerified: () => setFaceModalState(null),
+                        onAlternative: () => setFaceModalState(null)
+                      })
+                    }
+                    className="flex-1 min-w-[180px] py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 font-extrabold text-xs uppercase tracking-wider cursor-pointer"
+                  >
+                    {faceEnrollment?.status === 'ACTIVE' ? 'Re-Enroll Face Template' : 'Enroll Face Template'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!selectedUser || faceEnrollment?.status !== 'ACTIVE'}
+                    onClick={() =>
+                      setFaceModalState({
+                        isOpen: true,
+                        mode: 'VERIFY',
+                        onVerified: () => {
+                          setFaceModalState(null);
+                          setPunchNotice({
+                            type: 'info',
+                            title: 'Face Liveness Verified',
+                            message: 'Test biometric liveness check passed against encrypted server template.'
+                          });
+                        }
+                      })
+                    }
+                    className="py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs uppercase tracking-wider disabled:opacity-40 cursor-pointer"
+                  >
+                    Run Liveness Check
+                  </button>
+                </div>
+
+                {isUserAdmin && selectedUser && (
+                  <div className="pt-3 border-t border-slate-800/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-200">Administrator Template Reset</p>
+                        <p className="text-[11px] text-slate-400">
+                          Reset enrollment for the selected employee above so they can re-enroll on next verification.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await adminResetFaceEnrollment(attendanceState.canonicalEmployeeKey, activeEmail);
+                          setResetFaceStatusMsg(
+                            res.ok
+                              ? `Enrollment reset for ${selectedUser.name}.`
+                              : res.error || 'Failed to reset enrollment.'
+                          );
+                        }}
+                        className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-bold cursor-pointer shrink-0"
+                      >
+                        Reset Selected
+                      </button>
+                    </div>
+                    {resetFaceStatusMsg && (
+                      <p className="text-[11px] text-cyan-300">{resetFaceStatusMsg}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </ErrorBoundary>
+          ) : (
           <ErrorBoundary moduleName="Attendance Punch Interface">
             <div className="glass-card rounded-2xl border border-white/10 p-5 space-y-5 shadow-xl relative overflow-hidden h-full flex flex-col">
 
@@ -2367,6 +2837,7 @@ export default function Attendance() {
 
             </div>
           </ErrorBoundary>
+          )}
         </div>
 
         {/* ATTENDANCE HISTORY LIST */}
@@ -2556,6 +3027,21 @@ export default function Attendance() {
                                   }`}>
                                   {isPunchIn ? 'Punch In' : 'Punch Out'}
                                 </span>
+                                {log.attendanceSource === 'QR_CODE' && (
+                                  <span className="px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none bg-cyan-500/10 text-cyan-300 border-cyan-500/30">
+                                    QR {log.qrVerification?.locationName ? `• ${log.qrVerification.locationName}` : 'Scan'}
+                                  </span>
+                                )}
+                                {log.faceVerification?.verified && (
+                                  <span className="px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none bg-emerald-500/10 text-emerald-300 border-emerald-500/30">
+                                    Face Verified
+                                  </span>
+                                )}
+                                {log.faceVerification?.method === 'ALTERNATIVE_VERIFIED_PHOTO' && (
+                                  <span className="px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none bg-slate-800 text-slate-300 border-slate-700">
+                                    Policy Alt
+                                  </span>
+                                )}
                                 {isPunchIn && log.geofenceStatus && (
                                   <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${log.geofenceStatus.status === 'Verified'
                                     ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20 shadow-[0_0_8px_rgba(6,182,212,0.05)]'
@@ -2672,6 +3158,7 @@ export default function Attendance() {
         </div>
 
       </div>
+      )}
 
       {/* Admin Non-Destructive Void Confirmation Modal */}
       <AnimatePresence>
@@ -3055,6 +3542,22 @@ export default function Attendance() {
           </div>
         )}
       </AnimatePresence>
+
+      {faceModalState?.isOpen && selectedUser && (
+        <FaceVerificationModal
+          isOpen={faceModalState.isOpen}
+          mode={faceModalState.mode}
+          canonicalEmployeeKey={attendanceState.canonicalEmployeeKey}
+          employee={{
+            employeeId: selectedUser.employeeId || 'APEC-MEMBER',
+            name: selectedUser.name || 'APEC Member',
+            email: selectedUser.email || activeEmail
+          }}
+          onClose={() => setFaceModalState(null)}
+          onSuccess={(meta) => faceModalState.onVerified?.(meta)}
+          onUseAlternativeFallback={(meta) => faceModalState.onAlternative?.(meta)}
+        />
+      )}
     </motion.div>
   );
 }
