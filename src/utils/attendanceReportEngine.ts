@@ -1,6 +1,13 @@
 import {
+  AttendanceCorrectionRequest,
+  AttendancePolicyConfig,
+  AttendanceSessionRecord,
+} from '../types/attendance';
+import { DEFAULT_ATTENDANCE_POLICY } from './attendanceSessionEngine';
+import {
   calculateHaversineDistanceMeters,
   EmployeeProfile,
+  isOperationalIndiaCoordinate,
   isValidCoordinate,
   parseTimestamp,
   resolveEmployeeIdentity,
@@ -12,9 +19,15 @@ export interface AttendanceLogInput {
   id: string;
   employeeId?: string;
   userId?: string;
+  canonicalEmployeeKey?: string;
   userName?: string;
   userEmail?: string;
   type?: 'punch_in' | 'punch_out' | string;
+  sessionId?: string;
+  operationId?: string;
+  relatedCheckInId?: string;
+  isCancelled?: boolean;
+  status?: string;
   timestamp: any;
   date?: string;
   department?: string;
@@ -28,6 +41,11 @@ export interface AttendanceLogInput {
     longitude?: number;
     accuracy?: number;
     address?: string;
+    gpsCapturedAt?: string | null;
+    locationSource?: string;
+    isMockLocation?: boolean;
+    isOutsideOperationalRegion?: boolean;
+    locationIntegrityNote?: string | null;
   } | null;
   geofenceStatus?: {
     status?: string;
@@ -90,6 +108,11 @@ export interface AttendanceReportSession {
   auditFlags: AuditFlag[];
 }
 
+export type AuditReviewStatusLabel =
+  | 'Pending Review'
+  | 'Correction Requested'
+  | 'Resolved (Admin Corrected)';
+
 export interface AuditReviewItem {
   id: string;
   sessionId: string;
@@ -98,7 +121,22 @@ export interface AuditReviewItem {
   category: AuditFlagCategory;
   timestamps: string;
   reason: string;
-  reviewStatus: 'Pending Review';
+  reviewStatus: AuditReviewStatusLabel;
+}
+
+export interface AuditCase {
+  caseId: string;
+  sessionId: string;
+  canonicalEmployeeKey: string;
+  employeeName: string;
+  employeeId: string;
+  dateDisplay: string;
+  timestamps: string;
+  primaryIssue: string;
+  findings: AuditFlag[];
+  reviewStatus: AuditReviewStatusLabel;
+  sessionRef: AttendanceReportSession;
+  correctionRequest?: AttendanceCorrectionRequest | null;
 }
 
 export interface DepartmentBreakdownRow {
@@ -145,6 +183,11 @@ export interface AttendanceReportSummary {
   missingPunchOuts: number;
   missingCheckIns: number;
   attendanceExceptions: number;
+  uniqueAuditCases: number;
+  totalTechnicalFindings: number;
+  pendingReviewCases: number;
+  resolvedCases: number;
+  cancelledRecordsCount: number;
   multipleSessionEmployees: number;
   totalCompletedDurationMs: number;
   averageCompletedDurationMs: number | null;
@@ -161,6 +204,7 @@ export interface AttendanceReportResult {
   departmentBreakdown: DepartmentBreakdownRow[];
   siteBreakdown: SiteBreakdownRow[];
   auditItems: AuditReviewItem[];
+  auditCases: AuditCase[];
   narrative: string;
   keyObservations: string[];
 }
@@ -307,6 +351,7 @@ export function filterAttendanceLogs({
 
   return (logs || [])
     .filter((log) => {
+      if (!log || log.isCancelled || log.status === 'CANCELLED') return false;
       const parsed = parseTimestamp(log?.timestamp);
       if (!parsed) return false;
 
@@ -368,35 +413,71 @@ export interface BuildReportOptions {
   filteredLogs: AttendanceLogInput[];
   teamList: EmployeeProfile[];
   schedulesList?: any[];
+  sessionDocs?: AttendanceSessionRecord[];
+  correctionRequests?: AttendanceCorrectionRequest[];
+  policy?: Partial<AttendancePolicyConfig>;
   startDateStr: string;
   endDateStr: string;
   timeZone?: string;
   nowMs?: number;
 }
 
-const DUPLICATE_THRESHOLD_MS = 5 * 60_000;
-const SHORT_SESSION_THRESHOLD_MS = 5 * 60_000;
-const MISSING_PUNCHOUT_AGE_MS = 16 * 3600_000;
-const LOCATION_DISPLACEMENT_METERS = 50_000;
-const LOCATION_DISPLACEMENT_WINDOW_MS = 30 * 60_000;
-
 export function buildAttendanceReport({
   filteredLogs,
   teamList,
   schedulesList = [],
+  sessionDocs = [],
+  correctionRequests = [],
+  policy: policyOverride,
   startDateStr,
   endDateStr,
   timeZone = DEFAULT_REPORT_TIMEZONE,
   nowMs = Date.now(),
 }: BuildReportOptions): AttendanceReportResult {
+  const policy: AttendancePolicyConfig = {
+    ...DEFAULT_ATTENDANCE_POLICY,
+    ...(policyOverride || {}),
+  };
+  const DUPLICATE_THRESHOLD_MS = policy.duplicateWindowMs;
+  const SHORT_SESSION_THRESHOLD_MS = policy.shortSessionThresholdMs;
+  const MISSING_PUNCHOUT_AGE_MS = policy.staleOpenSessionHours * 3600_000;
+  const LOCATION_DISPLACEMENT_METERS = policy.locationDisplacementMeters;
+  const LOCATION_DISPLACEMENT_WINDOW_MS = policy.displacementWindowMs;
+
   const todayDateKey = toReportDateKey(new Date(nowMs), timeZone);
   const timezoneLabel = getTimezoneLabel(timeZone);
+
+  // Track explicitly soft-cancelled records separately while excluding them from active pairing
+  let cancelledRecordsCount = 0;
+  const activeFilteredLogs = (filteredLogs || []).filter((log) => {
+    if (!log || log.isCancelled || log.status === 'CANCELLED') {
+      cancelledRecordsCount++;
+      return false;
+    }
+    return true;
+  });
+
+  // Index authoritative sessionDocs and correctionRequests
+  const sessionDocById = new Map<string, AttendanceSessionRecord>();
+  (sessionDocs || []).forEach((s) => {
+    if (s && (s.sessionId || s.id)) {
+      sessionDocById.set(s.sessionId || s.id, s);
+    }
+  });
+  const corrBySessionId = new Map<string, AttendanceCorrectionRequest>();
+  (correctionRequests || []).forEach((c) => {
+    if (!c?.sessionId) return;
+    const prev = corrBySessionId.get(c.sessionId);
+    if (!prev || (c.requestedAt || '') > (prev.requestedAt || '')) {
+      corrBySessionId.set(c.sessionId, c);
+    }
+  });
 
   // Group filtered logs by canonical employee identity so pairing never drops records
   // when email is missing or casing differs.
   const groups = new Map<string, { emp: EmployeeProfile | null; logs: AttendanceLogInput[] }>();
 
-  filteredLogs.forEach((log) => {
+  activeFilteredLogs.forEach((log) => {
     const emp = resolveEmployeeIdentity(log, teamList);
     const canonicalKey = (
       emp?.employeeId ||
@@ -420,6 +501,7 @@ export function buildAttendanceReport({
 
   const sessions: AttendanceReportSession[] = [];
   const auditItems: AuditReviewItem[] = [];
+  const auditCases: AuditCase[] = [];
   let multipleSessionEmployees = 0;
 
   const resolveSiteForLog = (
@@ -472,23 +554,44 @@ export function buildAttendanceReport({
     extraFlags: AuditFlag[] = []
   ): AttendanceReportSession => {
     const primaryLog = checkIn || checkOut!;
+    const explicitSid = checkIn?.sessionId || checkOut?.sessionId;
+    const rawFallbackSid =
+      checkIn && checkOut
+        ? `${checkIn.id}--${checkOut.id}`
+        : primaryLog.id || `${canonicalKey}-${toReportDateKey(parseTimestamp(primaryLog.timestamp), timeZone)}`;
+    const sessionDoc =
+      (explicitSid ? sessionDocById.get(explicitSid) : undefined) ||
+      sessionDocById.get(rawFallbackSid);
+
+    // Apply auditable admin correction overlay cleanly if present (preserving original checkIn & log metadata)
+    const effectiveCheckOut =
+      checkOut ||
+      (sessionDoc?.adminCorrection?.correctedCheckoutTimestamp
+        ? ({
+            id: `${rawFallbackSid}-admin-out`,
+            type: 'punch_out',
+            timestamp: sessionDoc.adminCorrection.correctedCheckoutTimestamp,
+            location: sessionDoc.checkOutLocation || checkIn?.location || null,
+          } as AttendanceLogInput)
+        : null);
+
     const inDate = checkIn ? parseTimestamp(checkIn.timestamp) : null;
-    const outDate = checkOut ? parseTimestamp(checkOut.timestamp) : null;
+    const outDate = effectiveCheckOut ? parseTimestamp(effectiveCheckOut.timestamp) : null;
     const refDateKey = toReportDateKey(inDate || outDate, timeZone);
 
     const employeeName =
-      emp?.name || checkIn?.userName || checkOut?.userName || 'Unknown Employee';
+      emp?.name || checkIn?.userName || effectiveCheckOut?.userName || 'Unknown Employee';
     const employeeId =
-      emp?.employeeId || checkIn?.employeeId || checkOut?.employeeId || 'N/A';
-    const email = emp?.email || checkIn?.userEmail || checkOut?.userEmail || '';
+      emp?.employeeId || checkIn?.employeeId || effectiveCheckOut?.employeeId || 'N/A';
+    const email = emp?.email || checkIn?.userEmail || effectiveCheckOut?.userEmail || '';
     const department =
       emp?.department || emp?.branch || primaryLog.department || 'Unassigned';
     const designation =
       emp?.designation || emp?.role || primaryLog.designation || primaryLog.role || '';
-    const siteName = resolveSiteForLog(checkIn, checkOut, emp, refDateKey);
+    const siteName = resolveSiteForLog(checkIn, effectiveCheckOut, emp, refDateKey);
 
     const checkInLocation = formatLocationInfo(checkIn?.location);
-    const checkOutLocation = formatLocationInfo(checkOut?.location);
+    const checkOutLocation = formatLocationInfo(effectiveCheckOut?.location);
 
     const flags: AuditFlag[] = [...extraFlags];
     let durationMs: number | null = null;
@@ -496,7 +599,25 @@ export function buildAttendanceReport({
     let statusLabel: string;
     let statusSubLabel = '';
 
-    if (checkIn && checkOut && inDate && outDate) {
+    // Flag anomalous out-of-region or OS-flagged mock coordinates for neutral review (never accuse fraud)
+    if (
+      (checkInLocation.latitude !== null &&
+        checkInLocation.longitude !== null &&
+        (!isOperationalIndiaCoordinate(checkInLocation.latitude, checkInLocation.longitude) ||
+          Boolean(checkIn?.location?.isMockLocation))) ||
+      (checkOutLocation.latitude !== null &&
+        checkOutLocation.longitude !== null &&
+        (!isOperationalIndiaCoordinate(checkOutLocation.latitude, checkOutLocation.longitude) ||
+          Boolean(effectiveCheckOut?.location?.isMockLocation)))
+    ) {
+      flags.push({
+        category: 'LOCATION_INCONSISTENCY',
+        reason:
+          'Recorded coordinates fall outside operational region or reported by test/mock provider (preserved for location review).',
+      });
+    }
+
+    if (checkIn && effectiveCheckOut && inDate && outDate) {
       durationMs = outDate.getTime() - inDate.getTime();
       if (durationMs < 0) {
         status = 'COMPLETED';
@@ -507,11 +628,14 @@ export function buildAttendanceReport({
         });
       } else {
         status = 'COMPLETED';
-        statusLabel = 'Completed';
+        statusLabel = sessionDoc?.adminCorrection ? 'Completed (Admin Corrected)' : 'Completed';
+        if (sessionDoc?.adminCorrection?.correctionReason) {
+          statusSubLabel = `Corrected by ${sessionDoc.adminCorrection.correctedByName}: ${sessionDoc.adminCorrection.correctionReason}`;
+        }
         if (durationMs < SHORT_SESSION_THRESHOLD_MS) {
           flags.push({
             category: 'UNUSUALLY_SHORT_SESSION',
-            reason: `Short session duration (${formatReportDuration(durationMs)}) below 5m threshold.`,
+            reason: `Short session duration (${formatReportDuration(durationMs)}) below ${Math.round(SHORT_SESSION_THRESHOLD_MS / 60_000)}m policy threshold.`,
           });
         }
       }
@@ -569,10 +693,7 @@ export function buildAttendanceReport({
       });
     }
 
-    const sessionId =
-      checkIn && checkOut
-        ? `${checkIn.id}--${checkOut.id}`
-        : primaryLog.id || `${canonicalKey}-${refDateKey}`;
+    const sessionId = explicitSid || rawFallbackSid;
 
     return {
       id: sessionId,
@@ -584,7 +705,7 @@ export function buildAttendanceReport({
       designation,
       siteName,
       checkIn,
-      checkOut,
+      checkOut: effectiveCheckOut,
       checkInIso: inDate ? inDate.toISOString() : null,
       checkOutIso: outDate ? outDate.toISOString() : null,
       checkInDateDisplay: inDate ? formatReportDate(inDate, timeZone) : '-',
@@ -696,14 +817,48 @@ export function buildAttendanceReport({
 
     empSessions.forEach((sess) => {
       sessions.push(sess);
-      sess.auditFlags.forEach((flag, idx) => {
-        const tsSummary =
-          sess.checkInIso && sess.checkOutIso
-            ? `${sess.checkInDateDisplay} ${sess.checkInTimeDisplay} → ${sess.checkOutTimeDisplay}`
-            : sess.checkInIso
-            ? `In: ${sess.checkInDateDisplay} ${sess.checkInTimeDisplay}`
-            : `Out: ${sess.checkOutDateDisplay} ${sess.checkOutTimeDisplay}`;
+      if (sess.auditFlags.length === 0) return;
 
+      const tsSummary =
+        sess.checkInIso && sess.checkOutIso
+          ? `${sess.checkInDateDisplay} ${sess.checkInTimeDisplay} → ${sess.checkOutTimeDisplay}`
+          : sess.checkInIso
+          ? `In: ${sess.checkInDateDisplay} ${sess.checkInTimeDisplay}`
+          : `Out: ${sess.checkOutDateDisplay} ${sess.checkOutTimeDisplay}`;
+
+      const matchedSessDoc = sessionDocById.get(sess.id);
+      const matchedCorr = corrBySessionId.get(sess.id) || null;
+      const reviewStatus: AuditReviewStatusLabel = matchedSessDoc?.adminCorrection
+        ? 'Resolved (Admin Corrected)'
+        : matchedCorr?.status === 'PENDING_ADMIN_REVIEW'
+        ? 'Correction Requested'
+        : 'Pending Review';
+
+      const primaryCategory = sess.auditFlags[0].category;
+      const primaryIssueMap: Record<AuditFlagCategory, string> = {
+        INCOMPLETE_SESSION: 'Incomplete Session / Missing Checkout',
+        POTENTIAL_DUPLICATE: 'Potential Duplicate Punch Sequence',
+        OVERLAPPING_SESSION: 'Overlapping Session Timestamps',
+        UNUSUALLY_SHORT_SESSION: 'Short Attendance Session Review',
+        LOCATION_INCONSISTENCY: 'Location Integrity Review',
+      };
+
+      auditCases.push({
+        caseId: `case-${sess.id}`,
+        sessionId: sess.id,
+        canonicalEmployeeKey: sess.canonicalEmployeeKey,
+        employeeName: sess.employeeName,
+        employeeId: sess.employeeId,
+        dateDisplay: sess.checkInDateDisplay !== '-' ? sess.checkInDateDisplay : sess.checkOutDateDisplay,
+        timestamps: tsSummary,
+        primaryIssue: primaryIssueMap[primaryCategory] || 'Session Review',
+        findings: [...sess.auditFlags],
+        reviewStatus,
+        sessionRef: sess,
+        correctionRequest: matchedCorr,
+      });
+
+      sess.auditFlags.forEach((flag, idx) => {
         auditItems.push({
           id: `${sess.id}-audit-${idx}`,
           sessionId: sess.id,
@@ -712,7 +867,7 @@ export function buildAttendanceReport({
           category: flag.category,
           timestamps: tsSummary,
           reason: flag.reason,
-          reviewStatus: 'Pending Review',
+          reviewStatus,
         });
       });
     });
@@ -872,15 +1027,23 @@ export function buildAttendanceReport({
         : 'No verified completed sessions with valid duration exist in this dataset. Active and incomplete records are excluded.',
   };
 
+  const resolvedCasesCount = auditCases.filter((c) => c.reviewStatus === 'Resolved (Admin Corrected)').length;
+  const pendingReviewCasesCount = auditCases.length - resolvedCasesCount;
+
   const summary: AttendanceReportSummary = {
     totalRecords: sessions.length,
-    rawLogCount: filteredLogs.length,
+    rawLogCount: activeFilteredLogs.length,
     uniqueEmployees: uniqueEmpSet.size,
     completedSessions,
     activeSessions,
     missingPunchOuts,
     missingCheckIns,
     attendanceExceptions,
+    uniqueAuditCases: auditCases.length,
+    totalTechnicalFindings: auditItems.length,
+    pendingReviewCases: pendingReviewCasesCount,
+    resolvedCases: resolvedCasesCount,
+    cancelledRecordsCount,
     multipleSessionEmployees,
     totalCompletedDurationMs,
     averageCompletedDurationMs,
@@ -949,6 +1112,7 @@ export function buildAttendanceReport({
     departmentBreakdown,
     siteBreakdown,
     auditItems,
+    auditCases,
     narrative,
     keyObservations,
   };

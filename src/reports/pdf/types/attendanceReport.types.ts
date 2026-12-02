@@ -63,8 +63,10 @@ export type AuditClassificationKind = 'SYSTEM FLAG' | 'HUMAN VERIFIED FINDING';
 
 export interface AttendanceReportAuditSectionData {
   flaggedRecordsCount: number;
+  uniqueAuditCasesCount: number;
   totalFlagsCount: number;
   systemPendingCount: number;
+  resolvedCasesCount: number;
   hasHumanWorkflow: boolean;
   classificationNote: string;
   reviewCategories: AttendanceReportAuditCategorySummary[];

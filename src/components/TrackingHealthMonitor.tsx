@@ -121,6 +121,7 @@ export default function TrackingHealthMonitor() {
         const list = snap.docs
           .map(d => ({ id: d.id, ...d.data() } as any))
           .filter(att => {
+            if (att.isCancelled || att.status === 'CANCELLED') return false;
             const attDate = att.date || (att.timestamp ? (parseTimestamp(att.timestamp)?.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) || '') : '');
             return attDate === todayStr;
           });

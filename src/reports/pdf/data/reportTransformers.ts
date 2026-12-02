@@ -117,6 +117,11 @@ export function transformToAttendanceReportData({
       ? siteBreakdown.map((s) => s.site).join(', ')
       : `${siteBreakdown[0].site} + ${siteBreakdown.length - 1} more`;
 
+  const resolvedCasesCount = summary.resolvedCases ?? 0;
+  const uniqueAuditCasesCount = summary.uniqueAuditCases ?? summary.attendanceExceptions;
+  const hasHumanWorkflow =
+    resolvedCasesCount > 0 || (report.auditCases?.some((c) => c.reviewStatus !== 'Pending Review') ?? false);
+
   return {
     metadata: {
       reportTitle: 'ATTENDANCE & OPERATIONS REPORT',
@@ -174,18 +179,26 @@ export function transformToAttendanceReportData({
     },
     audit: {
       flaggedRecordsCount: summary.attendanceExceptions,
+      uniqueAuditCasesCount,
       totalFlagsCount: auditItems.length,
-      systemPendingCount: auditItems.length,
-      hasHumanWorkflow: false,
-      classificationNote:
-        'Flags below are strictly automated SYSTEM FLAG detections for management audit review. No separate human-verified workflow state exists in Firestore, so human-reviewed or resolved counts are never fabricated. Multiple non-overlapping shifts per employee are preserved cleanly.',
+      systemPendingCount: summary.pendingReviewCases ?? auditCasesCountFallback(uniqueAuditCasesCount, resolvedCasesCount),
+      resolvedCasesCount,
+      hasHumanWorkflow,
+      classificationNote: hasHumanWorkflow
+        ? 'Audit cases group multiple technical findings belonging to the same session. Administrative corrections and employee recovery requests are tracked non-destructively with original timestamps preserved.'
+        : 'Flags below group technical findings per unique session case for management review. No separate human-reviewed resolution has been recorded on these items yet; multiple non-overlapping shifts per employee are preserved cleanly.',
       reviewCategories,
       items: auditItems.map((item) => ({
         ...item,
         timestamps: item.timestamps.replace(/→/g, 'to'),
-        classificationType: 'SYSTEM FLAG',
+        classificationType:
+          item.reviewStatus === 'Resolved (Admin Corrected)' ? 'HUMAN VERIFIED FINDING' : 'SYSTEM FLAG',
         categoryLabel: AUDIT_CATEGORY_LABELS[item.category] ?? item.category,
       })),
     },
   };
+}
+
+function auditCasesCountFallback(totalCases: number, resolved: number): number {
+  return Math.max(0, totalCases - resolved);
 }

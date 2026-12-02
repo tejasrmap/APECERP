@@ -296,22 +296,24 @@ export default function Overview() {
       formattedPipeline = `₹${(pipelineValue / 100000).toFixed(2)} L`;
     }
 
-    // Attendance (Today's Active Users)
+    // Attendance (Today's Active Users - chronological last non-cancelled punch wins)
     const todayStr = new Date().toDateString();
-    const activeTechIds = new Set();
-    attendanceList.forEach(log => {
-      const logDate = new Date(log.timestamp).toDateString();
-      if (logDate === todayStr && log.type === 'punch_in') {
-        // We assume they are active if they punched in today (to be exact we should check for punch out, but this is a good estimate)
-        activeTechIds.add(log.employeeId || log.userEmail);
+    const latestStatusByEmp = new Map<string, { type: string; ts: number }>();
+    attendanceList.forEach((log) => {
+      if (!log || log.isCancelled || log.status === 'CANCELLED') return;
+      const d = new Date(log.timestamp);
+      if (isNaN(d.getTime()) || d.toDateString() !== todayStr) return;
+      const key = String(log.canonicalEmployeeKey || log.employeeId || log.userEmail || '').toLowerCase();
+      if (!key) return;
+      const ms = d.getTime();
+      const prev = latestStatusByEmp.get(key);
+      if (!prev || ms >= prev.ts) {
+        latestStatusByEmp.set(key, { type: log.type, ts: ms });
       }
     });
-    // Remove those who punched out later today
-    attendanceList.forEach(log => {
-      const logDate = new Date(log.timestamp).toDateString();
-      if (logDate === todayStr && log.type === 'punch_out') {
-        activeTechIds.delete(log.employeeId || log.userEmail);
-      }
+    const activeTechIds = new Set<string>();
+    latestStatusByEmp.forEach((val, key) => {
+      if (val.type === 'punch_in') activeTechIds.add(key);
     });
 
     // Leaves Today
