@@ -65,10 +65,11 @@ export const MobileFiltersSheet: React.FC<MobileFiltersSheetProps> = ({
               <option value="ACTIVE">Healthy</option>
               <option value="GPS_DISABLED">GPS Disabled</option>
               <option value="PERMISSION_REVOKED">Permission Issue</option>
-              <option value="TRACKING_INTERRUPTED">Interrupted</option>
+              <option value="INTERRUPTED_GROUP">Interrupted / No GPS Fix</option>
+              <option value="TRACKING_INTERRUPTED">Interrupted Only</option>
               <option value="HEARTBEAT_STALE">Stale Heartbeat</option>
               <option value="DEVICE_OFFLINE">Offline Device</option>
-              <option value="LOCATION_UNAVAILABLE">No GPS Fix</option>
+              <option value="LOCATION_UNAVAILABLE">No GPS Fix Only</option>
               <option value="RESTORED">Restored</option>
             </select>
           </div>

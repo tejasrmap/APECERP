@@ -17,6 +17,7 @@ import {
   AlertOctagon,
   Bell,
   RotateCcw,
+  RefreshCw,
   X
 } from 'lucide-react';
 import { collection, onSnapshot, query, where, updateDoc, doc, orderBy, limit } from 'firebase/firestore';
@@ -30,10 +31,12 @@ import {
 } from '../types/trackingIntegrity';
 import { classifyTrackingStatus, INTEGRITY_THRESHOLDS } from '../utils/trackingIntegrityEngine';
 import { parseTimestamp, resolveEmployeeIdentity } from '../utils/liveTrackingService';
+import { isEmployeeActiveForScheduling } from '../utils/employeeFilter';
 import { AlertCommandCenter } from './tracking-monitor/AlertCommandCenter';
 import { EmployeeDetailsDrawer } from './tracking-monitor/EmployeeDetailsDrawer';
 import { MobileFiltersSheet } from './tracking-monitor/MobileFiltersSheet';
 import {
+  AttentionItem,
   deriveAttentionItems,
   formatDurationCompact,
   formatTimestampShort,
@@ -60,6 +63,14 @@ export default function TrackingHealthMonitor() {
   const [latestTelemetry, setLatestTelemetry] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
   const [lastSyncAt, setLastSyncAt] = useState<Date | null>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowTick(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -247,7 +258,7 @@ export default function TrackingHealthMonitor() {
   // Compute Comprehensive Employee Health Summaries
   const healthSummaries = useMemo<EmployeeTrackingHealthSummary[]>(() => {
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    const now = Date.now();
+    const now = nowTick;
 
     // Index today's latest attendance punch per employee
     const latestAttendanceByEmp: Record<string, any> = {};
@@ -267,7 +278,18 @@ export default function TrackingHealthMonitor() {
       });
     });
 
-    const summaries: EmployeeTrackingHealthSummary[] = teamList.map((member: any): EmployeeTrackingHealthSummary => {
+    const summaries: EmployeeTrackingHealthSummary[] = teamList
+      .filter((member: any) => {
+        if (isEmployeeActiveForScheduling(member)) return true;
+        const empIdL = String(member.employeeId || member.id || '').toLowerCase();
+        const emailL = String(member.email || '').toLowerCase();
+        return Boolean(
+          (empIdL && (heartbeats[empIdL] || latestTelemetry[empIdL] || latestAttendanceByEmp[empIdL])) ||
+          (member.id && (heartbeats[member.id] || latestTelemetry[member.id] || latestAttendanceByEmp[member.id])) ||
+          (emailL && (heartbeats[emailL] || latestTelemetry[emailL] || latestAttendanceByEmp[emailL]))
+        );
+      })
+      .map((member: any): EmployeeTrackingHealthSummary => {
       const empId = member.employeeId || member.id;
       const empIdLower = String(empId).toLowerCase();
       const emailLower = (member.email || '').toLowerCase();
@@ -310,10 +332,14 @@ export default function TrackingHealthMonitor() {
         telMs && hbLocMs ? Math.max(telMs, hbLocMs) : (telMs || hbLocMs || null);
 
       // Match integrity events & admin alerts case-insensitively
-      const matchesMember = (item: { employeeId?: string; userEmail?: string; employeeEmail?: string }) => {
+      const matchesMember = (item: { employeeId?: string; userId?: string; userEmail?: string; employeeEmail?: string }) => {
         const iEmp = (item.employeeId || '').toLowerCase();
         const iEmail = (item.userEmail || item.employeeEmail || '').toLowerCase();
-        return (iEmp && iEmp === empIdLower) || (emailLower && iEmail && iEmail === emailLower);
+        return (
+          (iEmp && iEmp === empIdLower) ||
+          (member.id && item.userId && item.userId === member.id) ||
+          (emailLower && iEmail && iEmail === emailLower)
+        );
       };
 
       const activeEvent = integrityEvents.find(e => matchesMember(e) && e.status === 'OPEN');
@@ -407,7 +433,7 @@ export default function TrackingHealthMonitor() {
       if (diff !== 0) return diff;
       return a.name.localeCompare(b.name);
     });
-  }, [teamList, heartbeats, latestTelemetry, attendanceList, integrityEvents, adminAlerts, schedulesList, projectsList]);
+  }, [teamList, heartbeats, latestTelemetry, attendanceList, integrityEvents, adminAlerts, schedulesList, projectsList, nowTick]);
 
   // High-Level Metrics
   const metrics = useMemo(() => {
@@ -462,8 +488,17 @@ export default function TrackingHealthMonitor() {
       }
 
       // 2. Status Filter
-      if (statusFilter !== 'ALL' && s.trackingStatus !== statusFilter) {
-        return false;
+      if (statusFilter !== 'ALL') {
+        if (statusFilter === 'INTERRUPTED_GROUP') {
+          if (
+            s.trackingStatus !== 'TRACKING_INTERRUPTED' &&
+            s.trackingStatus !== 'LOCATION_UNAVAILABLE'
+          ) {
+            return false;
+          }
+        } else if (s.trackingStatus !== statusFilter) {
+          return false;
+        }
       }
 
       // 3. Dept Filter
@@ -554,11 +589,68 @@ export default function TrackingHealthMonitor() {
     }
   }, [resolutionNotes, userProfile]);
 
+  const handleInspectAttentionItem = useCallback((item: AttentionItem) => {
+    if (item.summary) {
+      openEmployeeDrawer(item.summary);
+      return;
+    }
+
+    const alert = item.alertRecord;
+    const rawAlert = alert as (TrackingAdminAlert & { userId?: string; userEmail?: string; siteName?: string; timestamp?: string }) | undefined;
+    const fallbackEmpId = item.employeeId || alert?.employeeId || rawAlert?.userId || item.id;
+    const fallbackStatus: TrackingIntegrityStatus =
+      item.filterStatus && item.filterStatus !== 'ALL' ? item.filterStatus : 'GPS_DISABLED';
+    const synthesizedSummary: EmployeeTrackingHealthSummary = {
+      employeeId: fallbackEmpId,
+      userId: rawAlert?.userId,
+      name: item.employeeName || alert?.employeeName || 'Employee',
+      email: rawAlert?.userEmail || alert?.employeeEmail || '',
+      department: alert?.department || 'Operations',
+      designation: alert?.designation || 'Field Staff',
+      assignedSite: rawAlert?.siteName || alert?.assignedSite || 'Headquarters',
+      shiftName: 'Alert Record',
+      isOnShift: true,
+      trackingStatus: fallbackStatus,
+      gpsStatus: fallbackStatus === 'GPS_DISABLED' ? 'DISABLED' : 'UNKNOWN',
+      permissionStatus: fallbackStatus === 'PERMISSION_REVOKED' ? 'REVOKED' : 'RESTRICTED',
+      deviceStatus: fallbackStatus === 'DEVICE_OFFLINE' ? 'OFFLINE' : 'ONLINE',
+      lastGpsUpdate: null,
+      lastHeartbeat: typeof alert?.createdAt === 'string' ? alert.createdAt : (rawAlert?.timestamp || null),
+      lastKnownLocation: alert?.lastValidLocation || null,
+      activeInterruption: null,
+      currentInterruptionDurationMs: alert?.interruptionDurationMs || 0,
+      totalShiftInterruptionDurationMs: alert?.interruptionDurationMs || 0,
+      shiftInterruptionCount: 0,
+      activeAlertCount: alert ? 1 : 0
+    };
+    openEmployeeDrawer(synthesizedSummary);
+  }, [openEmployeeDrawer]);
+
+  const handleFilterAttentionItem = useCallback((item: AttentionItem) => {
+    const targetStatus = item.filterStatus;
+    const matchingCount = healthSummaries.filter((s) => s.trackingStatus === targetStatus).length;
+
+    if (matchingCount > 0) {
+      setSearchQuery('');
+      setDeptFilter('ALL');
+      setSiteFilter('ALL');
+      setStatusFilter(targetStatus);
+    } else {
+      // Fallback for stale/unresolved alerts whose live telemetry has recovered:
+      // show matching employee records instead of an empty 0-row filtered table.
+      setStatusFilter('ALL');
+      setDeptFilter('ALL');
+      setSiteFilter('ALL');
+      setSearchQuery(item.employeeId || item.employeeName || '');
+    }
+  }, [healthSummaries]);
+
   const quickFilterTabs: Array<{ key: TrackingIntegrityStatus | 'ALL'; label: string; count: number }> = [
     { key: 'ALL', label: 'All', count: quickCounts.ALL },
     { key: 'ACTIVE', label: 'Healthy', count: quickCounts.ACTIVE },
     { key: 'GPS_DISABLED', label: 'GPS Disabled', count: quickCounts.GPS_DISABLED },
     { key: 'TRACKING_INTERRUPTED', label: 'Interrupted', count: quickCounts.TRACKING_INTERRUPTED },
+    { key: 'LOCATION_UNAVAILABLE', label: 'No GPS Fix', count: quickCounts.LOCATION_UNAVAILABLE },
     { key: 'DEVICE_OFFLINE', label: 'Offline', count: quickCounts.DEVICE_OFFLINE },
     { key: 'HEARTBEAT_STALE', label: 'Stale', count: quickCounts.HEARTBEAT_STALE },
     { key: 'PERMISSION_REVOKED', label: 'Permission Issues', count: quickCounts.PERMISSION_REVOKED }
@@ -596,7 +688,7 @@ export default function TrackingHealthMonitor() {
       iconClass: 'text-rose-400 bg-rose-500/10 border-rose-500/25'
     },
     {
-      key: 'TRACKING_INTERRUPTED',
+      key: 'INTERRUPTED_GROUP',
       label: 'Interrupted',
       value: metrics.interrupted,
       subtitle: 'Service or signal lost',
@@ -651,7 +743,7 @@ export default function TrackingHealthMonitor() {
   ];
 
   return (
-    <div className="w-full flex-1 flex flex-col min-h-0 bg-[#050811] text-slate-100 px-3 pt-4 pb-24 sm:px-5 sm:pt-5 sm:pb-16 lg:px-6 overflow-y-auto overflow-x-hidden">
+    <div className="w-full shrink-0 bg-[#050811] text-slate-100 px-3 pt-4 pb-20 sm:px-5 sm:pt-5 sm:pb-12 lg:px-6 rounded-2xl">
       {/* 1. Command Center Header */}
       <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 pb-4 mb-5 border-b border-slate-800/80">
         <div className="flex items-start sm:items-center gap-3 min-w-0">
@@ -681,6 +773,19 @@ export default function TrackingHealthMonitor() {
               Updated {lastSyncAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setNowTick(Date.now());
+              setLastSyncAt(new Date());
+            }}
+            title="Re-evaluate telemetry freshness"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0b1220] border border-slate-800 hover:border-slate-700 text-[11px] font-medium text-slate-300 transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
 
           {adminAlerts.length > 0 ? (
             <a
@@ -764,12 +869,13 @@ export default function TrackingHealthMonitor() {
       </section>
 
       {/* 3. Alert Command Center */}
-      <div id="requires-attention">
+      <div id="requires-attention" className="shrink-0">
         <AlertCommandCenter
           items={attentionItems}
           unresolvedCount={adminAlerts.length}
-          onInspectEmployee={openEmployeeDrawer}
-          onFilterByStatus={(st) => setStatusFilter(st)}
+          onInspectItem={handleInspectAttentionItem}
+          onFilterByItem={handleFilterAttentionItem}
+          onResolveAlertDirect={handleResolveAlert}
         />
       </div>
 
@@ -842,7 +948,9 @@ export default function TrackingHealthMonitor() {
               <option value="ACTIVE">Healthy (Active)</option>
               <option value="GPS_DISABLED">GPS Disabled</option>
               <option value="PERMISSION_REVOKED">Permission Issues</option>
-              <option value="TRACKING_INTERRUPTED">Interrupted</option>
+              <option value="INTERRUPTED_GROUP">Interrupted / No GPS Fix</option>
+              <option value="TRACKING_INTERRUPTED">Interrupted Only</option>
+              <option value="LOCATION_UNAVAILABLE">No GPS Fix Only</option>
               <option value="HEARTBEAT_STALE">Stale Heartbeat</option>
               <option value="DEVICE_OFFLINE">Offline</option>
               <option value="RESTORED">Restored</option>
@@ -948,8 +1056,8 @@ export default function TrackingHealthMonitor() {
       ) : (
         <>
           {/* Desktop Employee Monitoring Table */}
-          <div className="hidden lg:block rounded-xl bg-[#0b1220] border border-slate-800/90 overflow-hidden shadow-sm">
-            <div className="overflow-x-auto">
+          <div className="hidden lg:block shrink-0 rounded-xl bg-[#0b1220] border border-slate-800/90 shadow-sm">
+            <div className="overflow-x-auto rounded-xl">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-[#0e1628] border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">

@@ -1,32 +1,32 @@
 import React from 'react';
 import {
-  AlertTriangle,
   CheckCircle2,
   ChevronRight,
   Clock,
   Filter,
   ShieldAlert
 } from 'lucide-react';
-import { EmployeeTrackingHealthSummary, TrackingIntegrityStatus } from '../../types/trackingIntegrity';
 import { AttentionItem, formatDurationCompact } from './trackingMonitorUtils';
 
 interface AlertCommandCenterProps {
   items: AttentionItem[];
   unresolvedCount: number;
-  onInspectEmployee: (summary: EmployeeTrackingHealthSummary) => void;
-  onFilterByStatus: (status: TrackingIntegrityStatus | 'ALL') => void;
+  onInspectItem: (item: AttentionItem) => void;
+  onFilterByItem: (item: AttentionItem) => void;
+  onResolveAlertDirect?: (alertId: string) => void;
 }
 
 export const AlertCommandCenter: React.FC<AlertCommandCenterProps> = React.memo(({
   items,
   unresolvedCount,
-  onInspectEmployee,
-  onFilterByStatus
+  onInspectItem,
+  onFilterByItem,
+  onResolveAlertDirect
 }) => {
   return (
     <section
       aria-label="Requires Attention"
-      className="rounded-xl bg-[#0b1220] border border-slate-800/90 shadow-sm overflow-hidden mb-5"
+      className="rounded-xl bg-[#0b1220] border border-slate-800/90 shadow-sm overflow-hidden mb-5 shrink-0"
     >
       {/* Header Bar */}
       <div className="px-4 py-3 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 bg-[#0d1526]">
@@ -58,7 +58,7 @@ export const AlertCommandCenter: React.FC<AlertCommandCenterProps> = React.memo(
 
         {items.length > 0 && (
           <span className="text-[11px] text-slate-400">
-            Select an item to inspect timeline or filter table
+            Select an item to inspect timeline, filter table, or resolve alert
           </span>
         )}
       </div>
@@ -70,7 +70,7 @@ export const AlertCommandCenter: React.FC<AlertCommandCenterProps> = React.memo(
           <span>No active GPS, permission, or device compliance alerts at this time.</span>
         </div>
       ) : (
-        <div className="divide-y divide-slate-800/70 max-h-60 overflow-y-auto">
+        <div className="divide-y divide-slate-800/70 max-h-64 overflow-y-auto">
           {items.map((item) => {
             const sevStyles =
               item.severity === 'CRITICAL'
@@ -114,36 +114,34 @@ export const AlertCommandCenter: React.FC<AlertCommandCenterProps> = React.memo(
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                  {item.filterStatus !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => onFilterByItem(item)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-[11px] font-medium text-slate-300 flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Filter className="w-3 h-3 text-cyan-400" />
+                    Filter
+                  </button>
+
+                  {item.alertRecord && onResolveAlertDirect && (
                     <button
                       type="button"
-                      onClick={() => onFilterByStatus(item.filterStatus)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-[11px] font-medium text-slate-300 flex items-center gap-1 transition-colors cursor-pointer"
+                      onClick={() => onResolveAlertDirect(item.alertRecord!.id)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 flex items-center gap-1 transition-colors cursor-pointer"
                     >
-                      <Filter className="w-3 h-3 text-cyan-400" />
-                      Filter
+                      <CheckCircle2 className="w-3 h-3" />
+                      Resolve
                     </button>
                   )}
 
-                  {item.summary ? (
-                    <button
-                      type="button"
-                      onClick={() => onInspectEmployee(item.summary!)}
-                      className="px-2.5 py-1 rounded-lg bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-500/30 text-[11px] font-semibold text-cyan-300 flex items-center gap-1 transition-colors cursor-pointer"
-                    >
-                      <span>Inspect</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onFilterByStatus(item.filterStatus)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
-                    >
-                      <AlertTriangle className="w-3 h-3 text-amber-400" />
-                      View
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => onInspectItem(item)}
+                    className="px-2.5 py-1 rounded-lg bg-cyan-500/12 hover:bg-cyan-500/20 border border-cyan-500/30 text-[11px] font-semibold text-cyan-300 flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <span>Inspect</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             );

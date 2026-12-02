@@ -54,11 +54,16 @@ export const EmployeeDetailsDrawer: React.FC<EmployeeDetailsDrawerProps> = ({
   const statusMeta = getTrackingStatusPresentation(employee.trackingStatus);
   const empIdLower = employee.employeeId.toLowerCase();
   const empEmailLower = (employee.email || '').toLowerCase();
+  const empUserId = employee.userId || '';
 
-  const matchesEmployee = (item: { employeeId?: string; userEmail?: string; employeeEmail?: string }) => {
+  const matchesEmployee = (item: { employeeId?: string; userId?: string; userEmail?: string; employeeEmail?: string }) => {
     const iId = (item.employeeId || '').toLowerCase();
     const iEm = (item.userEmail || item.employeeEmail || '').toLowerCase();
-    return (iId && iId === empIdLower) || (empEmailLower && iEm && iEm === empEmailLower);
+    return (
+      (iId && iId === empIdLower) ||
+      (empUserId && item.userId && item.userId === empUserId) ||
+      (empEmailLower && iEm && iEm === empEmailLower)
+    );
   };
 
   const empAlerts = adminAlerts.filter((a) => matchesEmployee(a) && a.status !== 'RESOLVED');

@@ -214,6 +214,18 @@ export function deriveAttentionItems(
         durationMs: s.currentInterruptionDurationMs,
         summary: s
       });
+    } else if (s.trackingStatus === 'LOCATION_UNAVAILABLE') {
+      items.push({
+        id: `health-${s.employeeId}`,
+        severity: 'WARNING',
+        employeeId: s.employeeId,
+        employeeName: s.name,
+        category: 'No GPS Fix',
+        filterStatus: 'LOCATION_UNAVAILABLE',
+        explanation: 'On active shift with no recent GPS location fix (>10 minutes).',
+        durationMs: s.currentInterruptionDurationMs,
+        summary: s
+      });
     } else if (s.trackingStatus === 'HEARTBEAT_STALE') {
       items.push({
         id: `health-${s.employeeId}`,
@@ -249,6 +261,7 @@ export function getQuickFilterCounts(healthSummaries: EmployeeTrackingHealthSumm
     ACTIVE: healthSummaries.filter((s) => s.trackingStatus === 'ACTIVE').length,
     GPS_DISABLED: healthSummaries.filter((s) => s.trackingStatus === 'GPS_DISABLED').length,
     TRACKING_INTERRUPTED: healthSummaries.filter((s) => s.trackingStatus === 'TRACKING_INTERRUPTED').length,
+    LOCATION_UNAVAILABLE: healthSummaries.filter((s) => s.trackingStatus === 'LOCATION_UNAVAILABLE').length,
     DEVICE_OFFLINE: healthSummaries.filter((s) => s.trackingStatus === 'DEVICE_OFFLINE').length,
     HEARTBEAT_STALE: healthSummaries.filter((s) => s.trackingStatus === 'HEARTBEAT_STALE').length,
     PERMISSION_REVOKED: healthSummaries.filter((s) => s.trackingStatus === 'PERMISSION_REVOKED').length

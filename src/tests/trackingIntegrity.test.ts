@@ -9,6 +9,14 @@ import {
   INTEGRITY_THRESHOLDS,
   TrackingStateInputs
 } from '../utils/trackingIntegrityEngine';
+import {
+  deriveAttentionItems,
+  getQuickFilterCounts
+} from '../components/tracking-monitor/trackingMonitorUtils';
+import type {
+  EmployeeTrackingHealthSummary,
+  TrackingAdminAlert
+} from '../types/trackingIntegrity';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -266,6 +274,76 @@ console.log('\n[Suite 3: Duration & Clock Skew Guard Validations]');
   }
   assert(testQueue.length === 100, 'Offline queue strictly bounds FIFO buffer to 100 items');
   assert(testQueue[0].index === 10, 'Offline queue oldest elements evicted first (index 10 is first)');
+}
+
+console.log('\n[Suite 4: Monitor Quick Filter & Attention Item Reconciliation]');
+{
+  const mkSummary = (
+    employeeId: string,
+    trackingStatus: EmployeeTrackingHealthSummary['trackingStatus'],
+    isOnShift = true
+  ): EmployeeTrackingHealthSummary => ({
+    employeeId,
+    name: `Staff ${employeeId}`,
+    email: `${employeeId.toLowerCase()}@apec.test`,
+    department: 'Operations',
+    designation: 'Technician',
+    assignedSite: 'Main Plant',
+    shiftName: '09:00 - 18:00',
+    isOnShift,
+    trackingStatus,
+    gpsStatus: trackingStatus === 'GPS_DISABLED' ? 'DISABLED' : 'ENABLED',
+    permissionStatus: trackingStatus === 'PERMISSION_REVOKED' ? 'REVOKED' : 'GRANTED',
+    deviceStatus: trackingStatus === 'DEVICE_OFFLINE' ? 'OFFLINE' : 'ONLINE',
+    lastGpsUpdate: null,
+    lastHeartbeat: null,
+    shiftInterruptionCount: 0,
+    activeAlertCount: 0
+  });
+
+  const summaries: EmployeeTrackingHealthSummary[] = [
+    mkSummary('EMP-1', 'ACTIVE'),
+    mkSummary('EMP-2', 'LOCATION_UNAVAILABLE'),
+    mkSummary('EMP-3', 'TRACKING_INTERRUPTED'),
+    mkSummary('EMP-4', 'GPS_DISABLED')
+  ];
+
+  const counts = getQuickFilterCounts(summaries);
+  assert(counts.ALL === 4, 'Quick filter ALL reflects total employees (4)');
+  assert(counts.LOCATION_UNAVAILABLE === 1, 'Quick filter includes LOCATION_UNAVAILABLE count');
+  assert(
+    counts.ACTIVE +
+      counts.GPS_DISABLED +
+      counts.TRACKING_INTERRUPTED +
+      counts.LOCATION_UNAVAILABLE +
+      counts.DEVICE_OFFLINE +
+      counts.HEARTBEAT_STALE +
+      counts.PERMISSION_REVOKED ===
+      counts.ALL,
+    'Sum of status quick filter counts reconciles with ALL'
+  );
+
+  const orphanAlert: TrackingAdminAlert = {
+    id: 'alert-orphan-1',
+    employeeId: 'LEGACY-001',
+    employeeName: 'Legacy User',
+    alertType: 'GPS_DISABLED',
+    severity: 'CRITICAL',
+    title: 'GPS Disabled',
+    message: 'Location disabled',
+    status: 'ACTIVE',
+    createdAt: new Date(baseTime).toISOString()
+  };
+
+  const items = deriveAttentionItems([orphanAlert], summaries);
+  assert(
+    items.some((i) => i.alertRecord?.id === 'alert-orphan-1' && !i.summary && i.filterStatus === 'GPS_DISABLED'),
+    'Unmatched admin alerts are preserved with filterStatus for inline resolution/fallback filtering'
+  );
+  assert(
+    items.some((i) => i.employeeId === 'EMP-2' && i.filterStatus === 'LOCATION_UNAVAILABLE'),
+    'LOCATION_UNAVAILABLE employees appear in Requires Attention list'
+  );
 }
 
 console.log('\n--- ALL UNIT TESTS COMPLETED SUCCESSFULLY ---\n');
