@@ -92,14 +92,14 @@ export default function Login() {
     }
   };
 
-  if (status === 'INITIALIZING') {
+  if (status === 'INITIALIZING' || (status === 'LOADING_PROFILE' && !localLoading) || status === 'READY') {
     return (
       <SecureSessionLoader subTitle="Restoring your authenticated session and workspace..." />
     );
   }
 
   const isAuthenticating = localLoading || status === 'AUTHENTICATING' || status === 'LOADING_PROFILE';
-  const isSuccess = status === 'READY' || status === 'AUTHENTICATED';
+  const isSuccess = status === 'AUTHENTICATED';
 
   return (
     <div 

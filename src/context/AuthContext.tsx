@@ -131,6 +131,83 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, operationLabel =
   });
 }
 
+const CACHED_SESSION_KEY = 'apec_cached_session_v1';
+
+interface CachedUiSession {
+  uid: string;
+  profile: Record<string, any>;
+  access: UserAccessRecord | null;
+  isAdm: boolean;
+  savedAt: number;
+}
+
+function buildSafeCachedProfile(profile: any): Record<string, any> {
+  if (!profile || typeof profile !== 'object') return {};
+  return {
+    id: profile.id || '',
+    userId: profile.userId || profile.id || '',
+    employeeId: profile.employeeId || '',
+    name: profile.name || profile.fullName || '',
+    fullName: profile.fullName || profile.name || '',
+    email: profile.email || '',
+    phone: profile.phone || '',
+    role: profile.role || '',
+    accessRole: profile.accessRole || '',
+    roleType: profile.roleType || '',
+    branch: profile.branch || '',
+    department: profile.department || '',
+    designation: profile.designation || '',
+    status: profile.status || 'Active',
+    avatar: profile.avatar || 'cyan',
+    photoUrl: profile.photoUrl || '',
+    joinedDate: profile.joinedDate || '',
+    profileUrl: profile.profileUrl || '',
+  };
+}
+
+function readCachedSession(uid: string): { profile: any; access: UserAccessRecord | null; isAdm: boolean } | null {
+  if (!uid || typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(CACHED_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedUiSession;
+    if (!parsed || parsed.uid !== uid || !parsed.profile) return null;
+    return {
+      profile: parsed.profile,
+      access: parsed.access || null,
+      isAdm: Boolean(parsed.isAdm),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedSession(
+  uid: string,
+  result: { profile: any; access: UserAccessRecord | null; isAdm: boolean }
+): void {
+  if (!uid || typeof localStorage === 'undefined') return;
+  try {
+    const payload: CachedUiSession = {
+      uid,
+      profile: buildSafeCachedProfile(result.profile),
+      access: result.access,
+      isAdm: Boolean(result.isAdm),
+      savedAt: Date.now(),
+    };
+    localStorage.setItem(CACHED_SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // Non-fatal storage quota fallback
+  }
+}
+
+function clearCachedSession(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(CACHED_SESSION_KEY);
+  } catch {}
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [status, setStatus] = useState<AuthStatus>('INITIALIZING');
   const [user, setUser] = useState<User | null>(null);
@@ -535,36 +612,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         logAuthEvent('AUTH_USER_DETECTED', { uid: currentUser.uid, email: currentUser.email, resId: currentResId });
 
         setUser(currentUser);
-        setStatus('LOADING_PROFILE');
         setAuthError(null);
         setProfileErrorCode(null);
 
-        // Safety timeout guard: transition to PROFILE_ERROR if resolution stalls > 6 seconds
-        if (safetyTimer) clearTimeout(safetyTimer);
-        safetyTimer = setTimeout(() => {
-          if (activeResId === currentResId && statusRef.current === 'LOADING_PROFILE') {
-            logAuthEvent('PROFILE_TIMEOUT_SAFETY_TRIGGERED', { uid: currentUser.uid });
-            const isOff = typeof navigator !== 'undefined' && navigator.onLine === false;
-            const code: ProfileErrorCode = isOff ? 'NETWORK_OFFLINE' : 'NETWORK_TIMEOUT';
-            const msg = isOff
-              ? 'Your device is currently offline. Please reconnect to the internet.'
-              : 'Profile resolution timed out. Network connection may be slow or unstable.';
+        const cachedSession = readCachedSession(currentUser.uid);
+        if (cachedSession) {
+          // Instagram-style instant session restore from cached non-sensitive UI profile while revalidating silently
+          setUserProfile(cachedSession.profile);
+          setUserAccess(cachedSession.access);
+          setIsAdmin(cachedSession.isAdm);
+          localStorage.removeItem('apec_isAdmin');
+          setStatus('READY');
+          setDiagnosticInfo(null);
+          logAuthEvent('SESSION_HYDRATED_FROM_CACHE', { uid: currentUser.uid });
+        } else {
+          setStatus('LOADING_PROFILE');
 
-            setProfileErrorCode(code);
-            setAuthError(msg);
-            setDiagnosticInfo({
-              errorCode: code,
-              message: msg,
-              stage: 'SAFETY_TIMEOUT_EXCEEDED',
-              timestamp: new Date().toISOString(),
-              correlationId: correlationIdRef.current,
-              isOnline: !isOff,
-              uid: currentUser.uid,
-              email: currentUser.email || undefined
-            });
-            setStatus('PROFILE_ERROR');
-          }
-        }, 6000);
+          // Safety timeout guard only when blocking on cold profile load
+          if (safetyTimer) clearTimeout(safetyTimer);
+          safetyTimer = setTimeout(() => {
+            if (activeResId === currentResId && statusRef.current === 'LOADING_PROFILE') {
+              logAuthEvent('PROFILE_TIMEOUT_SAFETY_TRIGGERED', { uid: currentUser.uid });
+              const isOff = typeof navigator !== 'undefined' && navigator.onLine === false;
+              const code: ProfileErrorCode = isOff ? 'NETWORK_OFFLINE' : 'NETWORK_TIMEOUT';
+              const msg = isOff
+                ? 'Your device is currently offline. Please reconnect to the internet.'
+                : 'Profile resolution timed out. Network connection may be slow or unstable.';
+
+              setProfileErrorCode(code);
+              setAuthError(msg);
+              setDiagnosticInfo({
+                errorCode: code,
+                message: msg,
+                stage: 'SAFETY_TIMEOUT_EXCEEDED',
+                timestamp: new Date().toISOString(),
+                correlationId: correlationIdRef.current,
+                isOnline: !isOff,
+                uid: currentUser.uid,
+                email: currentUser.email || undefined
+              });
+              setStatus('PROFILE_ERROR');
+            }
+          }, 6000);
+        }
 
         try {
           const result = await resolveUserProfile(currentUser);
@@ -583,6 +673,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUserProfile(result.profile);
           setUserAccess(result.access);
           setIsAdmin(result.isAdm);
+          writeCachedSession(currentUser.uid, result);
           localStorage.removeItem('apec_isAdmin');
           setStatus('READY');
           setAuthError(null);
@@ -597,9 +688,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             safetyTimer = null;
           }
 
+          const rawCode = profileErr?.code || '';
+          const isTransientOfflineOrTimeout =
+            rawCode === 'NETWORK_TIMEOUT' ||
+            rawCode === 'NETWORK_OFFLINE' ||
+            profileErr.message?.includes('TIMEOUT') ||
+            profileErr.message?.includes('NETWORK_OFFLINE');
+
+          // If hydrated from cache and only offline/timed out, stay logged in smoothly
+          if (cachedSession && isTransientOfflineOrTimeout) {
+            logAuthEvent('BACKGROUND_REVALIDATION_DEFERRED_OFFLINE', { uid: currentUser.uid, code: rawCode });
+            return;
+          }
+
+          clearCachedSession();
           logAuthEvent('PROFILE_RESOLUTION_ERROR', { code: profileErr.code });
 
-          const rawCode = profileErr?.code || '';
           let resolvedCode: ProfileErrorCode = 'UNKNOWN_ERROR';
           if (rawCode === 'NETWORK_TIMEOUT' || profileErr.message?.includes('TIMEOUT')) resolvedCode = 'NETWORK_TIMEOUT';
           else if (rawCode === 'NETWORK_OFFLINE' || profileErr.message?.includes('NETWORK_OFFLINE')) resolvedCode = 'NETWORK_OFFLINE';
@@ -631,6 +735,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           clearTimeout(safetyTimer);
           safetyTimer = null;
         }
+        clearCachedSession();
         setUser(null);
         setUserProfile(null);
         setUserAccess(null);
@@ -969,6 +1074,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Immediately clear all authentication state and session caches
     localStorage.removeItem('isAuthenticated');
     localStorage.removeItem('apec_isAdmin');
+    clearCachedSession();
     setUser(null);
     setUserProfile(null);
     setUserAccess(null);
@@ -1026,6 +1132,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUserProfile(result.profile);
       setUserAccess(result.access);
       setIsAdmin(result.isAdm);
+      writeCachedSession(user.uid, result);
       localStorage.removeItem('apec_isAdmin');
       setStatus('READY');
       setAuthError(null);

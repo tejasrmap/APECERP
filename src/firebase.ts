@@ -5,7 +5,7 @@ import {
   browserLocalPersistence, 
   indexedDBLocalPersistence 
 } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
 const env = (typeof import.meta !== 'undefined' && import.meta.env) ? import.meta.env : (typeof process !== 'undefined' ? process.env : {}) as any;
@@ -44,7 +44,13 @@ if (isConfigured) {
       auth = getAuth(app);
     }
 
-    db = getFirestore(app);
+    try {
+      db = initializeFirestore(app, {
+        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+      });
+    } catch (_) {
+      db = getFirestore(app);
+    }
     storage = getStorage(app);
   } catch (error) {
     console.error('Failed to initialize Firebase:', error);
