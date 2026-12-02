@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { flushSync } from 'react-dom';
 import { useOutletContext, Navigate } from 'react-router-dom';
 import { collection, onSnapshot } from 'firebase/firestore';
 import {
@@ -8,7 +7,7 @@ import {
   Users,
   MapPin,
   Download,
-  Printer,
+  FileDown,
   Loader2,
   AlertTriangle,
   CheckCircle2,
@@ -25,11 +24,9 @@ import {
   buildAttendanceReport,
   DEFAULT_REPORT_TIMEZONE,
   filterAttendanceLogs,
-  formatReportDate,
-  formatReportTime,
   toReportDateKey,
 } from '../utils/attendanceReportEngine';
-import { ExecutiveAttendancePrintView } from './reports/ExecutiveAttendancePrintView';
+import type { AttendanceReportExportMode } from '../reports/pdf/types/attendanceReport.types';
 
 export default function Reports() {
   const { isAdmin, userPermissions } = useOutletContext<any>();
@@ -54,7 +51,8 @@ export default function Reports() {
   const [teamList, setTeamList] = useState<any[]>([]);
   const [schedulesList, setSchedulesList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [generatedAt, setGeneratedAt] = useState<Date>(() => new Date());
+  const [pdfGeneratingMode, setPdfGeneratingMode] = useState<AttendanceReportExportMode | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Fetch collections
   useEffect(() => {
@@ -194,13 +192,6 @@ export default function Reports() {
     return found ? `${found.name}${found.employeeId ? ` (${found.employeeId})` : ''}` : 'Selected Employee';
   }, [employeeFilter, teamList]);
 
-  const generatedAtDisplay = useMemo(() => {
-    return `${formatReportDate(generatedAt, DEFAULT_REPORT_TIMEZONE)}, ${formatReportTime(
-      generatedAt,
-      DEFAULT_REPORT_TIMEZONE
-    )}`;
-  }, [generatedAt]);
-
   // Export reconciled report dataset to CSV
   const handleExportCSV = () => {
     const csvBody = buildAttendanceCsvContent(report);
@@ -215,11 +206,36 @@ export default function Reports() {
     URL.revokeObjectURL(url);
   };
 
-  const handlePrint = () => {
-    flushSync(() => {
-      setGeneratedAt(new Date());
-    });
-    window.print();
+  // Programmatic dedicated PDF generation & direct download (completely independent of browser DOM/print)
+  const handleGeneratePdf = async (mode: AttendanceReportExportMode) => {
+    if (pdfGeneratingMode) return;
+    setPdfGeneratingMode(mode);
+    setPdfNotice(null);
+    try {
+      const { downloadAttendancePdf } = await import(
+        '../reports/pdf/services/generateAttendancePDF'
+      );
+      const { filename } = await downloadAttendancePdf({
+        report,
+        employeeFilterId: employeeFilter,
+        employeeFilterLabel,
+        searchTerm,
+        generatedAt: new Date(),
+        mode,
+      });
+      setPdfNotice({
+        type: 'success',
+        message: `Generated & downloaded ${filename} (${report.summary.totalRecords} record${
+          report.summary.totalRecords === 1 ? '' : 's'
+        }).`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to generate PDF document.';
+      console.error('Executive PDF generation error:', err);
+      setPdfNotice({ type: 'error', message: msg });
+    } finally {
+      setPdfGeneratingMode(null);
+    }
   };
 
   if (loading) {
@@ -233,94 +249,11 @@ export default function Reports() {
   const { summary, departmentBreakdown, siteBreakdown, auditItems, sessions } = report;
 
   return (
-    <div className="space-y-6 pb-20 sm:pb-12 print:block print:space-y-0 print:bg-white print:text-slate-900 print:p-0 print:m-0">
-      {/* Executive A4 Landscape Print & PDF Overrides */}
-      <style
-        dangerouslySetInnerHTML={{
-          __html: `
-        @media print {
-          @page {
-            size: A4 landscape;
-            margin: 12mm 12mm 16mm 12mm;
-            @bottom-left {
-              content: "APEC Power Solutions Pvt. Ltd. — Confidential / Internal Use";
-              font-family: Inter, system-ui, sans-serif;
-              font-size: 8.5pt;
-              color: #475569;
-            }
-            @bottom-center {
-              content: "Reporting Period: ${startDateStr} to ${endDateStr}";
-              font-family: Inter, system-ui, sans-serif;
-              font-size: 8.5pt;
-              color: #475569;
-            }
-            @bottom-right {
-              content: "Page " counter(page) " of " counter(pages);
-              font-family: Inter, system-ui, sans-serif;
-              font-size: 8.5pt;
-              font-weight: 700;
-              color: #0f294a;
-            }
-          }
-          html, body, #root, .apec-app-shell, main, .apec-scroll-container, .apec-content-wrap, .max-w-7xl {
-            background: #ffffff !important;
-            background-color: #ffffff !important;
-            color: #0f172a !important;
-            width: 100% !important;
-            max-width: none !important;
-            height: auto !important;
-            min-height: 0 !important;
-            max-height: none !important;
-            overflow: visible !important;
-            overflow-x: visible !important;
-            overflow-y: visible !important;
-            position: static !important;
-            display: block !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            transform: none !important;
-            box-shadow: none !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          aside, nav, main > header, .sidebar, .apec-bg-ambience, .print\\:hidden, .apec-festive-no-print {
-            display: none !important;
-            visibility: hidden !important;
-          }
-          .apec-executive-print-root {
-            display: block !important;
-            width: 100% !important;
-            background: #ffffff !important;
-            color: #0f172a !important;
-          }
-          .apec-page-break-before {
-            break-before: page !important;
-            page-break-before: always !important;
-          }
-          .apec-executive-print-root table thead {
-            display: table-header-group !important;
-          }
-          .apec-executive-print-root table tr {
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
-          }
-        }
-      `,
-        }}
-      />
-
-      {/* Dedicated Executive Print / PDF Document View (Hidden on screen, active on print/PDF) */}
-      <ExecutiveAttendancePrintView
-        report={report}
-        generatedAtDisplay={generatedAtDisplay}
-        employeeFilterLabel={employeeFilterLabel}
-        searchTerm={searchTerm}
-      />
-
-      {/* ────────────── ON-SCREEN INTERACTIVE REPORTS CONSOLE (Hidden in Print/PDF) ────────────── */}
-      <div className="space-y-5 print:hidden">
+    <div className="space-y-6 pb-20 sm:pb-12">
+      {/* ────────────── ON-SCREEN INTERACTIVE REPORTS CONSOLE ────────────── */}
+      <div className="space-y-5">
         {/* Top Action Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 p-4 lg:p-6 rounded-2xl glass-card border border-white/10">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 p-4 lg:p-6 rounded-2xl glass-card border border-white/10">
           <div>
             <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-widest font-mono">
               Operations Center
@@ -337,26 +270,66 @@ export default function Reports() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
             <button
               type="button"
-              onClick={handlePrint}
-              className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/40 text-slate-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              disabled={pdfGeneratingMode !== null}
+              onClick={() => handleGeneratePdf('executive')}
+              className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 disabled:opacity-60 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
-              <Printer className="w-4 h-4 text-cyan-400" />
-              Print / Export PDF
+              {pdfGeneratingMode === 'executive' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileDown className="w-4 h-4" />
+              )}
+              {pdfGeneratingMode === 'executive' ? 'Generating PDF...' : 'Generate Executive PDF'}
+            </button>
+
+            <button
+              type="button"
+              disabled={pdfGeneratingMode !== null}
+              onClick={() => handleGeneratePdf('register_only')}
+              className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/40 disabled:opacity-60 text-slate-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              {pdfGeneratingMode === 'register_only' ? (
+                <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+              ) : (
+                <FileText className="w-4 h-4 text-cyan-400" />
+              )}
+              {pdfGeneratingMode === 'register_only'
+                ? 'Preparing Register...'
+                : 'Download Attendance Register'}
             </button>
 
             <button
               type="button"
               onClick={handleExportCSV}
-              className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-cyan-400 hover:from-cyan-400 hover:to-cyan-300 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-4 h-4 text-emerald-400" />
               Export to CSV
             </button>
           </div>
         </div>
+
+        {pdfNotice && (
+          <div
+            className={`px-4 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+              pdfNotice.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+            }`}
+          >
+            <span>{pdfNotice.message}</span>
+            <button
+              type="button"
+              onClick={() => setPdfNotice(null)}
+              className="text-[11px] opacity-80 hover:opacity-100 underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Date Presets, Employee Dropdown & Search Filters */}
         <div className="p-4 sm:p-5 rounded-2xl glass-card border border-white/10 space-y-3.5">

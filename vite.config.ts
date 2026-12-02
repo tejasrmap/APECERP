@@ -25,6 +25,19 @@ export default defineConfig(({mode}) => {
         output: {
           manualChunks(id) {
             if (id.includes('node_modules')) {
+              if (
+                id.includes('@react-pdf') ||
+                id.includes('pdfkit') ||
+                id.includes('fontkit') ||
+                id.includes('yoga-layout') ||
+                id.includes('unicode-trie') ||
+                id.includes('unicode-properties') ||
+                id.includes('dfa') ||
+                id.includes('brotli') ||
+                id.includes('pako')
+              ) {
+                return 'vendor-pdf';
+              }
               if (id.includes('firebase')) {
                 return 'vendor-firebase';
               }

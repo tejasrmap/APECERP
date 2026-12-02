@@ -117,6 +117,7 @@ export interface SiteBreakdownRow {
   uniqueEmployees: number;
   active: number;
   completed: number;
+  exceptions: number;
 }
 
 export interface DurationAnalysis {
@@ -747,7 +748,7 @@ export function buildAttendanceReport({
   >();
   const siteMap = new Map<
     string,
-    { empSet: Set<string>; sessions: number; active: number; completed: number }
+    { empSet: Set<string>; sessions: number; active: number; completed: number; exceptions: number }
   >();
 
   let longestSessionMs: number | null = null;
@@ -808,6 +809,7 @@ export function buildAttendanceReport({
         sessions: 0,
         active: 0,
         completed: 0,
+        exceptions: 0,
       });
     }
     const sEntry = siteMap.get(s.siteName)!;
@@ -815,6 +817,7 @@ export function buildAttendanceReport({
     sEntry.sessions++;
     if (s.status === 'ACTIVE') sEntry.active++;
     if (s.status === 'COMPLETED') sEntry.completed++;
+    if (hasException) sEntry.exceptions++;
   });
 
   const departmentBreakdown: DepartmentBreakdownRow[] = Array.from(deptMap.entries())
@@ -836,6 +839,7 @@ export function buildAttendanceReport({
       uniqueEmployees: st.empSet.size,
       active: st.active,
       completed: st.completed,
+      exceptions: st.exceptions,
     }))
     .sort((a, b) => b.sessions - a.sessions);
 

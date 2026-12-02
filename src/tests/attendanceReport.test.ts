@@ -9,6 +9,12 @@ import {
   formatReportTime,
 } from '../utils/attendanceReportEngine';
 import { EmployeeProfile } from '../utils/liveTrackingService';
+import {
+  buildAttendancePdfFilename,
+  prepareValidatedAttendanceReportData,
+  renderAttendancePdfToBuffer,
+} from '../reports/pdf/services/generateAttendancePDF';
+import { validateAttendanceReportData } from '../reports/pdf/data/reportValidation';
 
 let passed = 0;
 let failed = 0;
@@ -472,5 +478,97 @@ assert(
   'Empty report narrative explains zero matching records cleanly'
 );
 
-console.log(`\nRESULTS: ${passed} passed, ${failed} failed.`);
-if (failed > 0) process.exit(1);
+// 9. Programmatic PDF Data Contract, Validation, Filename & Binary Rendering
+async function runPdfEngineTests() {
+  assert(
+    buildAttendancePdfFilename('2026-12-01', '2026-12-01') === 'APEC_Attendance_Report_2026-12-01.pdf',
+    'Single-day executive PDF filename omits redundant end date'
+  );
+  assert(
+    buildAttendancePdfFilename('2026-11-29', '2026-12-01') ===
+      'APEC_Attendance_Report_2026-11-29_to_YYYY-MM-DD.pdf'.replace('YYYY-MM-DD', '2026-12-01'),
+    'Range executive PDF filename uses _to_ format'
+  );
+  assert(
+    buildAttendancePdfFilename('2026-11-29', '2026-12-01', 'register_only') ===
+      'APEC_Attendance_Register_2026-11-29_to_2026-12-01.pdf',
+    'Register-only PDF uses dedicated filename prefix'
+  );
+
+  const complexPdfData = prepareValidatedAttendanceReportData({
+    report: complexReport,
+    employeeFilterId: 'All',
+    employeeFilterLabel: 'All Employees',
+    searchTerm: '',
+    generatedAt: new Date('2026-12-01T13:00:00.000Z'),
+  });
+  assert(
+    complexPdfData.analytics.sites.reduce((a, s) => a + s.exceptions, 0) ===
+      complexPdfData.summary.exceptions,
+    'Site summary exceptions reconcile 100% with Executive Summary exceptions'
+  );
+  assert(
+    validateAttendanceReportData({
+      ...complexPdfData,
+      summary: { ...complexPdfData.summary, totalRecords: 999 },
+    }).valid === false,
+    'Validation rejects mismatched summary vs register counts'
+  );
+
+  const singlePdfData = prepareValidatedAttendanceReportData({
+    report: singleReport,
+    employeeFilterId: 'All',
+    employeeFilterLabel: 'All Employees',
+    searchTerm: '',
+    generatedAt: new Date('2026-12-01T13:00:00.000Z'),
+  });
+  const largePdfData = prepareValidatedAttendanceReportData({
+    report: largeReport,
+    employeeFilterId: 'All',
+    employeeFilterLabel: 'All Employees',
+    searchTerm: '',
+    generatedAt: new Date('2026-11-12T10:00:00.000Z'),
+  });
+  const emptyPdfData = prepareValidatedAttendanceReportData({
+    report: emptyReport,
+    employeeFilterId: 'All',
+    employeeFilterLabel: 'All Employees',
+    searchTerm: '',
+    generatedAt: new Date('2026-12-01T13:00:00.000Z'),
+  });
+
+  const singleBuf = await renderAttendancePdfToBuffer(singlePdfData, 'executive');
+  const complexBuf = await renderAttendancePdfToBuffer(complexPdfData, 'executive');
+  const registerBuf = await renderAttendancePdfToBuffer(complexPdfData, 'register_only');
+  const largeBuf = await renderAttendancePdfToBuffer(largePdfData, 'executive');
+  const emptyBuf = await renderAttendancePdfToBuffer(emptyPdfData, 'executive');
+
+  assert(
+    singleBuf.subarray(0, 5).toString('ascii') === '%PDF-' && singleBuf.length > 1500,
+    `Single-record programmatic PDF renders valid binary PDF (${singleBuf.length} bytes)`
+  );
+  assert(
+    complexBuf.subarray(0, 5).toString('ascii') === '%PDF-' && complexBuf.length > 2000,
+    `Complex executive PDF renders valid binary PDF (${complexBuf.length} bytes)`
+  );
+  assert(
+    registerBuf.subarray(0, 5).toString('ascii') === '%PDF-' && registerBuf.length > 1500,
+    `Register-only mode renders valid standalone PDF (${registerBuf.length} bytes)`
+  );
+  assert(
+    largeBuf.subarray(0, 5).toString('ascii') === '%PDF-' && largeBuf.length > 5000,
+    `110-record multi-page programmatic PDF renders valid binary PDF (${largeBuf.length} bytes)`
+  );
+  assert(
+    emptyBuf.subarray(0, 5).toString('ascii') === '%PDF-' && emptyBuf.length > 1200,
+    `Empty dataset programmatic PDF renders valid binary PDF (${emptyBuf.length} bytes)`
+  );
+
+  console.log(`\nRESULTS: ${passed} passed, ${failed} failed.`);
+  if (failed > 0) process.exit(1);
+}
+
+runPdfEngineTests().catch((err) => {
+  console.error('PDF engine test suite error:', err);
+  process.exit(1);
+});
