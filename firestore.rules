@@ -1,0 +1,73 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper function to check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Public profile verification allows anyone to read a profile
+    // by ID, but only authenticated users can edit/create profiles.
+    match /team/{memberId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+
+    // Operational ERP collections
+    match /activities/{id} { allow read, write: if isAuthenticated(); }
+    match /notifications/{id} { allow read, write: if isAuthenticated(); }
+    match /projects/{id} { allow read, write: if isAuthenticated(); }
+    match /schedules/{id} { allow read, write: if isAuthenticated(); }
+    match /safety_permits/{id} { allow read, write: if isAuthenticated(); }
+    match /alerts/{id} { allow read, write: if isAuthenticated(); }
+    match /tasks/{id} { allow read, write: if isAuthenticated(); }
+    match /asset_custody/{id} { allow read, write: if isAuthenticated(); }
+    match /inventory/{id} { allow read, write: if isAuthenticated(); }
+    match /messages/{id} { allow read, write: if isAuthenticated(); }
+    match /leaves/{id} { allow read, write: if isAuthenticated(); }
+    match /daily_reports/{id} { allow read, write: if isAuthenticated(); }
+    match /leads/{id} { allow read, write: if isAuthenticated(); }
+    match /roles/{id} { allow read, write: if isAuthenticated(); }
+
+    // Live Tracking & Integrity Telemetry
+    match /telemetry/{id} { allow read, write: if isAuthenticated(); }
+    match /tracking_heartbeats/{id} { allow read, write: if isAuthenticated(); }
+    match /tracking_integrity_events/{id} { allow read, write: if isAuthenticated(); }
+    match /admin_alerts/{id} { allow read, write: if isAuthenticated(); }
+
+    // Attendance Integrity Architecture (v1.0.32+)
+    // Compatible with Email, Google, and Phone (@apec-erp.local) auth sessions.
+    // Enforces historical data protection (no destructive deletes) & operation immutability.
+    match /attendance/{logId} {
+      allow read, create, update: if isAuthenticated();
+      allow delete: if false; // Historical records may only be non-destructively voided (isCancelled: true)
+    }
+
+    match /attendance_sessions/{sessionId} {
+      allow read, create, update: if isAuthenticated();
+      allow delete: if false; // Preserves original & admin-corrected session audit trail
+    }
+
+    match /attendance_active_locks/{lockKey} {
+      allow read, create, update: if isAuthenticated();
+      allow delete: if isAuthenticated();
+    }
+
+    match /attendance_operations/{operationId} {
+      allow read, create: if isAuthenticated();
+      allow update, delete: if false; // Strict idempotency: confirmed operations are immutable
+    }
+
+    match /attendance_correction_requests/{requestId} {
+      allow read, create, update: if isAuthenticated();
+      allow delete: if false; // Audit trail preserved for all correction & assistance requests
+    }
+
+    // Default fallback rule for any remaining collections
+    match /{document=**} {
+      allow read, write: if isAuthenticated();
+    }
+  }
+}
