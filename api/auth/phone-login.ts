@@ -633,7 +633,7 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       } catch {}
     }
     if (!uid) {
-      const targetCreateEmail = isRealEmailExclusive && realEmail && isEmailMode ? realEmail : virtualEmail;
+      const targetCreateEmail = isRealEmailExclusive && realEmail ? realEmail : virtualEmail;
       try {
         const created = await adminAuth.createUser({
           email: targetCreateEmail,

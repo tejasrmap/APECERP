@@ -99,6 +99,9 @@ export async function syncEmployeeAcrossSecurityCollections(
 
   // Normalize stored phone formatting and handle password resets safely without leaving stale scrypt hashes.
   const sanitizedTeamWrite = { ...teamPayload };
+  if (typeof sanitizedTeamWrite.email === 'string') {
+    sanitizedTeamWrite.email = sanitizedTeamWrite.email.trim().toLowerCase();
+  }
   if (typeof sanitizedTeamWrite.phone === 'string') {
     sanitizedTeamWrite.phone = normalizeEmployeePhoneStorage(sanitizedTeamWrite.phone);
   }
