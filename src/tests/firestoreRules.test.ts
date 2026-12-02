@@ -949,6 +949,9 @@ async function runSuite() {
         'FCM token matcher excludes sender/disabled tokens and routes by employeeId & email'
       );
 
+      // Admin must be able to probe non-existent legacy attendance_sessions docs without permission errors
+      await assertSucceeds(getDoc(doc(adminDb, 'attendance_sessions', 'non_existent_legacy_session')));
+
       // Verify structured error classifier
       const permDiag = classifyErpError({ code: 'permission-denied', message: 'Missing permissions' }, 'Leaves', 'listener');
       assert(permDiag.category === 'PERMISSION_DENIED' && !permDiag.retryable, 'Permission denied classified non-retryable');

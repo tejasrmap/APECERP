@@ -249,7 +249,8 @@ service cloud.firestore {
     }
 
     match /attendance_sessions/{sessionId} {
-      allow read: if canManagerReadOrAct(resource.data);
+      allow get: if isAdmin() || (resource != null && canManagerReadOrAct(resource.data));
+      allow list: if isAdmin() || canManagerReadOrAct(resource.data);
 
       allow create: if isAdmin() || (
         isValidSelfWrite(request.resource.data) &&

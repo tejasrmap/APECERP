@@ -377,9 +377,10 @@ export function buildEmployeeSessions(params: {
       return;
     }
 
-    if (docSess.adminCorrection && status === 'ADMIN_CORRECTED') {
+    if (docSess.adminCorrection && (status === 'ADMIN_CORRECTED' || status === 'COMPLETED')) {
       sessions.push({
         ...docSess,
+        requiresReview: false,
         checkInTimestamp: checkInIso,
         checkOutTimestamp: docSess.adminCorrection.correctedCheckoutTimestamp || checkOutIso,
       });

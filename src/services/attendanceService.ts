@@ -990,16 +990,25 @@ export async function applyAdminSessionCorrection(params: {
   }
 
   try {
+    // Safely probe whether `attendance_sessions/{sid}` exists using a list query so legacy
+    // sessions without a session doc don't fail `tx.get` on `resource == null`.
+    const sid = params.session.sessionId;
+    const existingListSnap = await withTimeout(
+      getDocs(query(collection(db, 'attendance_sessions'), where('sessionId', '==', sid), limit(1))),
+      8_000,
+      'probeAdminCorrectionSession'
+    ).catch(() => null);
+    const sessionDocAlreadyExists = Boolean(existingListSnap && !existingListSnap.empty);
+
     await withTimeout(
       runTransaction(db, async (tx) => {
-        const sid = params.session.sessionId;
         const sessRef = doc(db, 'attendance_sessions', sid);
         const lockRef = doc(db, 'attendance_active_locks', params.session.canonicalEmployeeKey);
 
-        const sessSnap = await tx.get(sessRef);
+        const sessSnap = sessionDocAlreadyExists ? await tx.get(sessRef) : null;
         const lockSnap = await tx.get(lockRef);
 
-        const existingData = sessSnap.exists() ? sessSnap.data() : {};
+        const existingData = sessSnap?.exists() ? sessSnap.data() : {};
         const originalSnapshot = {
           originalCheckInTimestamp:
             existingData.adminCorrection?.originalCheckInTimestamp ??
@@ -1016,23 +1025,39 @@ export async function applyAdminSessionCorrection(params: {
           correctedAt: nowIso,
         };
 
-        tx.set(
-          sessRef,
-          {
-            ...params.session,
-            ...existingData,
-            id: sid,
-            sessionId: sid,
-            status: params.correctedStatus,
-            checkOutTimestamp: outDate ? outDate.toISOString() : params.session.checkOutTimestamp,
-            durationMs,
-            requiresReview: false,
-            reviewReason: `Admin corrected: ${reason}`,
-            adminCorrection: originalSnapshot,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
+        if (sessSnap?.exists()) {
+          // Only update mutable review/checkout fields so immutable-key rules never reject existing docs
+          tx.set(
+            sessRef,
+            {
+              status: params.correctedStatus,
+              checkOutTimestamp: outDate ? outDate.toISOString() : params.session.checkOutTimestamp,
+              durationMs,
+              requiresReview: false,
+              reviewReason: `Admin corrected: ${reason}`,
+              adminCorrection: originalSnapshot,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        } else {
+          tx.set(
+            sessRef,
+            {
+              ...params.session,
+              id: sid,
+              sessionId: sid,
+              status: params.correctedStatus,
+              checkOutTimestamp: outDate ? outDate.toISOString() : params.session.checkOutTimestamp,
+              durationMs,
+              requiresReview: false,
+              reviewReason: `Admin corrected: ${reason}`,
+              adminCorrection: originalSnapshot,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        }
 
         // Release lock if this session is currently locking the employee
         if (lockSnap.exists() && lockSnap.data()?.activeSessionId === sid) {
