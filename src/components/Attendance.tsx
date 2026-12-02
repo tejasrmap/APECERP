@@ -17,9 +17,15 @@ import {
   Eye,
   Calendar,
   ChevronDown,
-  Trash2
+  Trash2,
+  AlertTriangle,
+  WifiOff,
+  Play,
+  FileEdit,
+  HelpCircle,
+  Ban
 } from 'lucide-react';
-import { collection, onSnapshot, addDoc, Timestamp, query, where, doc, deleteDoc, limit, orderBy } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, Timestamp, query, where, limit, orderBy } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
 import app, { db, auth } from '../firebase';
 import { supabase } from '../supabase';
@@ -32,6 +38,29 @@ import SearchBar from './common/SearchBar';
 import ErrorBoundary from './common/ErrorBoundary';
 import TrackingStatusBanner from './common/TrackingStatusBanner';
 import { closeTrackingInterruption } from '../utils/trackingIntegrityEngine';
+import {
+  AttendanceCorrectionRequest,
+  AttendanceLocationRecord,
+  AttendanceSessionRecord,
+  AttendanceUiState,
+  EmployeeAttendanceState,
+  LocationCaptureSource,
+  PendingAttendanceOperation
+} from '../types/attendance';
+import {
+  BUSINESS_TIMEZONE,
+  createOperationId,
+  deriveEmployeeAttendanceState,
+  validateAndBuildLocationRecord
+} from '../utils/attendanceSessionEngine';
+import {
+  createFirestoreAttendanceAdapter,
+  executeTransactionalPunch,
+  flushPendingAttendanceOperations,
+  loadPendingOperations,
+  softCancelAttendanceLog,
+  submitCorrectionRequest
+} from '../services/attendanceService';
 
 const safeToDate = (ts: any): Date => {
   if (!ts) return new Date();
@@ -135,7 +164,15 @@ const getLocalDateString = () => {
   return `${y}-${m}-${d}`;
 };
 
-const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selectedUser }: { logs: any[]; selectedUser: any }) {
+const WorkSessionWidget = React.memo(function WorkSessionWidget({
+  logs,
+  selectedUser,
+  attendanceState
+}: {
+  logs: any[];
+  selectedUser: any;
+  attendanceState: EmployeeAttendanceState;
+}) {
   const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {
@@ -143,49 +180,35 @@ const WorkSessionWidget = React.memo(function WorkSessionWidget({ logs, selected
     return () => clearInterval(timer);
   }, []);
 
-  // Recompute shift log timeline ONLY when logs or selectedUser change, not every second
+  // Recompute shift timeline strictly from authoritative completed sessions + current open session
   const workSessionBase = React.useMemo(() => {
     const fallback = { isWorking: false, completedMs: 0, currentSessionStartMs: null as number | null };
     try {
-      if (!selectedUser || !Array.isArray(logs)) return fallback;
-      const todayStr = new Date().toDateString();
-      const targetEmpId = selectedUser.employeeId || 'APEC-MEMBER';
+      if (!selectedUser) return fallback;
+      const todayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
+      const activeSess = attendanceState.currentActiveSession;
+      const isWorking = Boolean(activeSess && activeSess.checkInTimestamp && !activeSess.checkOutTimestamp);
+      const currentSessionStartMs =
+        isWorking && activeSess?.checkInTimestamp
+          ? safeToDate(activeSess.checkInTimestamp).getTime()
+          : null;
 
-      const todayLogs = logs.filter(l => {
-        if (!l || l.employeeId !== targetEmpId || !l.timestamp) return false;
-        const d = safeToDate(l.timestamp);
-        return !isNaN(d.getTime()) && d.toDateString() === todayStr;
-      }).sort((a, b) => {
-        const timeA = safeToDate(a.timestamp).getTime();
-        const timeB = safeToDate(b.timestamp).getTime();
-        return timeB - timeA;
-      });
+      // Completed duration today (excluding ongoing open session)
+      const totalElapsedToday = attendanceState.todayCompletedMs || 0;
+      const activeElapsedNow =
+        isWorking && currentSessionStartMs ? Math.max(0, Date.now() - currentSessionStartMs) : 0;
+      const completedMs = Math.max(0, totalElapsedToday - activeElapsedNow);
 
-      if (todayLogs.length === 0) return fallback;
-
-      const isWorking = todayLogs[0].type === 'punch_in';
-      let completedMs = 0;
-      let currentSessionStartMs: number | null = null;
-
-      const ascLogs = [...todayLogs].reverse();
-      for (let i = 0; i < ascLogs.length; i++) {
-        const itemDate = safeToDate(ascLogs[i].timestamp);
-        if (isNaN(itemDate.getTime())) continue;
-
-        if (ascLogs[i].type === 'punch_in') {
-          currentSessionStartMs = itemDate.getTime();
-        } else if (ascLogs[i].type === 'punch_out' && currentSessionStartMs) {
-          completedMs += (itemDate.getTime() - currentSessionStartMs);
-          currentSessionStartMs = null;
-        }
-      }
+      // Keep reference to today's logs if zero session docs existed yet
+      void logs;
+      void todayKey;
 
       return { isWorking, completedMs, currentSessionStartMs };
     } catch (err) {
       console.error('WorkSession calculation error:', err);
       return fallback;
     }
-  }, [logs, selectedUser]);
+  }, [logs, selectedUser, attendanceState]);
 
   const nowMs = currentTime.getTime();
   const totalMs =
@@ -287,30 +310,61 @@ export default function Attendance() {
   const bgWatcherIdRef = useRef<string | null>(null);
   const bgTimerRef = useRef<any>(null);
   const trackingRestoredForEmpRef = useRef<string | null>(null);
+  const isPunchSubmittingRef = useRef<boolean>(false);
+  const activeOperationIdRef = useRef<string | null>(null);
+  const captureGenRef = useRef<number>(0);
 
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
-  // Geolocation states
-  const [coords, setCoords] = useState<{ latitude: number; longitude: number; accuracy: number } | null>(null);
+  // Geolocation states (preserving raw coordinates + capture metadata)
+  const [coords, setCoords] = useState<{
+    latitude: number;
+    longitude: number;
+    accuracy: number;
+    gpsCapturedAtMs?: number;
+    locationSource?: LocationCaptureSource;
+    isMockLocation?: boolean;
+  } | null>(null);
   const [address, setAddress] = useState<string>('');
   const [isLocationLoading, setIsLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [isGeocoding, setIsGeocoding] = useState(false);
 
-  // Punch actions
+  // Punch actions & lifecycle states
   const [punchSuccess, setPunchSuccess] = useState<{ type: string; time: Date; duration?: string } | null>(null);
+  const [punchNotice, setPunchNotice] = useState<{
+    type: 'blocked' | 'pending_sync' | 'checkout_failed' | 'info' | 'warning';
+    title: string;
+    message: string;
+    existingSession?: AttendanceSessionRecord | null;
+  } | null>(null);
+  const [lastCheckoutFailed, setLastCheckoutFailed] = useState(false);
+  const [isSyncingPending, setIsSyncingPending] = useState(false);
+  const [pendingConsentType, setPendingConsentType] = useState<'punch_in' | 'punch_out'>('punch_in');
   const [teamList, setTeamList] = useState<any[]>([]);
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [isSimulatedTechDropdownOpen, setIsSimulatedTechDropdownOpen] = useState(false);
 
-  // History & Filters
+  // History, authoritative sessions, corrections & pending offline queue
   const [logs, setLogs] = useState<any[]>([]);
+  const [sessionDocs, setSessionDocs] = useState<AttendanceSessionRecord[]>([]);
+  const [correctionRequests, setCorrectionRequests] = useState<AttendanceCorrectionRequest[]>([]);
+  const [activeIntegrityEvents, setActiveIntegrityEvents] = useState<any[]>([]);
+  const [pendingOps, setPendingOps] = useState<PendingAttendanceOperation[]>(() => loadPendingOperations());
   const [isLogsLoading, setIsLogsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'punch_in' | 'punch_out'>('all');
   const [dateFilter, setDateFilter] = useState('');
+
+  // Checkout correction / assistance recovery modal
+  const [showCorrectionModal, setShowCorrectionModal] = useState(false);
+  const [correctionOutDate, setCorrectionOutDate] = useState('');
+  const [correctionOutTime, setCorrectionOutTime] = useState('');
+  const [correctionReason, setCorrectionReason] = useState('');
+  const [correctionMode, setCorrectionMode] = useState<'CHECKOUT_CORRECTION' | 'ADMIN_ASSISTANCE'>('CHECKOUT_CORRECTION');
+  const [isSubmittingCorrection, setIsSubmittingCorrection] = useState(false);
 
   // Photo viewer modal state
   const [viewerPhoto, setViewerPhoto] = useState<{ url: string; name: string } | null>(null);
@@ -389,18 +443,49 @@ export default function Attendance() {
     return { latitude: lat, longitude: lng };
   }, [activeProject]);
 
-  const isPunchedInToday = React.useMemo(() => {
-    if (!selectedUser || !Array.isArray(logs)) return false;
-    const todayStr = new Date().toDateString();
-    const targetEmpId = selectedUser.employeeId || 'APEC-MEMBER';
-    const userTodayLogs = logs.filter(l => {
-      if (!l || l.employeeId !== targetEmpId || !l.timestamp) return false;
-      const d = safeToDate(l.timestamp);
-      return !isNaN(d.getTime()) && d.toDateString() === todayStr;
-    }).sort((a, b) => safeToDate(b.timestamp).getTime() - safeToDate(a.timestamp).getTime());
+  const activeEmployeeHasInterruption = React.useMemo(() => {
+    if (!selectedUser || activeIntegrityEvents.length === 0) return false;
+    const empIdL = (selectedUser.employeeId || '').toLowerCase();
+    const emailL = (selectedUser.email || '').toLowerCase();
+    return activeIntegrityEvents.some((ev) => {
+      if (ev.status !== 'OPEN') return false;
+      const eId = (ev.employeeId || '').toLowerCase();
+      const eEmail = (ev.userEmail || '').toLowerCase();
+      return (empIdL && eId === empIdL) || (emailL && eEmail === emailL) || (selectedUser.id && ev.userId === selectedUser.id);
+    });
+  }, [selectedUser, activeIntegrityEvents]);
 
-    return userTodayLogs.length > 0 && userTodayLogs[0].type === 'punch_in';
-  }, [logs, selectedUser]);
+  // Single authoritative session lifecycle state for the active user
+  const attendanceState: EmployeeAttendanceState = React.useMemo(() => {
+    return deriveEmployeeAttendanceState({
+      employee: selectedUser || {
+        email: activeEmail,
+        name: userProfile?.name || 'Member',
+        employeeId: userProfile?.employeeId || 'APEC-MEMBER'
+      },
+      logs,
+      sessionDocs,
+      correctionRequests,
+      pendingOperations: pendingOps,
+      hasActiveInterruption: activeEmployeeHasInterruption,
+      lastCheckoutFailed,
+      timeZone: BUSINESS_TIMEZONE
+    });
+  }, [
+    selectedUser,
+    activeEmail,
+    userProfile,
+    logs,
+    sessionDocs,
+    correctionRequests,
+    pendingOps,
+    activeEmployeeHasInterruption,
+    lastCheckoutFailed
+  ]);
+
+  const isPunchedInToday = React.useMemo(() => {
+    return Boolean(attendanceState.currentActiveSession);
+  }, [attendanceState]);
 
   // Start video stream
   const startCamera = async () => {
@@ -453,6 +538,8 @@ export default function Attendance() {
   const captureInfo = () => {
     setCameraError(null);
     setLocationError(null);
+    setPunchNotice(null);
+    const captureGen = ++captureGenRef.current;
 
     // 1. Capture snapshot from video
     const video = videoRef.current;
@@ -476,11 +563,16 @@ export default function Attendance() {
       return;
     }
 
-    // 2. Fetch Geolocation coordinates
+    // 2. Fetch Geolocation coordinates with explicit loading state & fresh timestamp
     if (!navigator.geolocation) {
       setLocationError('Geolocation is not supported by your browser.');
       return;
     }
+
+    setIsLocationLoading(true);
+    let activeSource: LocationCaptureSource = Capacitor.isNativePlatform()
+      ? 'capacitor-native'
+      : 'gps-high-accuracy';
 
     const geoOptions = {
       enableHighAccuracy: true,
@@ -489,14 +581,36 @@ export default function Attendance() {
     };
 
     const handleGeoSuccess = async (position: GeolocationPosition) => {
+      if (captureGen !== captureGenRef.current) return; // Ignore stale callback after Reset
+
       const lat = position.coords.latitude;
       const lon = position.coords.longitude;
       const acc = position.coords.accuracy;
+      const gpsCapturedAtMs = position.timestamp || Date.now();
 
-      setCoords({ latitude: lat, longitude: lon, accuracy: acc });
+      let isMockLocation = false;
+      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+        try {
+          const st: any = await NativeTracking.getTrackingIntegrityStatus?.();
+          if (st?.isMockLocation) isMockLocation = true;
+        } catch {
+          // non-fatal
+        }
+      }
+
+      if (captureGen !== captureGenRef.current) return;
+
+      setCoords({
+        latitude: lat,
+        longitude: lon,
+        accuracy: acc,
+        gpsCapturedAtMs,
+        locationSource: activeSource,
+        isMockLocation
+      });
       setIsLocationLoading(false);
 
-      // Reverse geocode via Nominatim API (OpenStreetMap)
+      // Reverse geocode via Nominatim API (OpenStreetMap) without overwriting raw coords
       setIsGeocoding(true);
       try {
         const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`, {
@@ -504,6 +618,7 @@ export default function Attendance() {
             'User-Agent': 'APECERP-Attendance/1.0'
           }
         });
+        if (captureGen !== captureGenRef.current) return;
         if (res.ok) {
           const data = await res.json();
           if (data && data.display_name) {
@@ -516,19 +631,26 @@ export default function Attendance() {
         }
       } catch (geocodeErr) {
         console.error('Geocoding failed:', geocodeErr);
-        setAddress(`Coordinates: ${lat.toFixed(6)}, ${lon.toFixed(6)}`);
+        if (captureGen === captureGenRef.current) {
+          setAddress(`Coordinates: ${lat.toFixed(6)}, ${lon.toFixed(6)}`);
+        }
       } finally {
-        setIsGeocoding(false);
+        if (captureGen === captureGenRef.current) {
+          setIsGeocoding(false);
+        }
       }
     };
 
     const handleGeoError = (err: GeolocationPositionError) => {
+      if (captureGen !== captureGenRef.current) return;
       if (geoOptions.enableHighAccuracy) {
-        console.warn('High-accuracy GPS request failed/timed out. Retrying with coarse/cached location...', err);
+        console.warn('High-accuracy GPS request failed/timed out. Retrying with coarse/recent fix...', err);
+        activeSource = 'gps-coarse-fallback';
         geoOptions.enableHighAccuracy = false;
         geoOptions.timeout = 15000;
-        geoOptions.maximumAge = 60000; // Allow 1-minute cached location
+        geoOptions.maximumAge = 30000;
         navigator.geolocation.getCurrentPosition(handleGeoSuccess, (fallbackErr) => {
+          if (captureGen !== captureGenRef.current) return;
           console.error('Fallback location also failed:', fallbackErr);
           setIsLocationLoading(false);
           let errorMsg = 'Could not retrieve coordinates.';
@@ -561,66 +683,91 @@ export default function Attendance() {
 
   // Reset captured state
   const handleReset = () => {
+    captureGenRef.current++;
+    activeOperationIdRef.current = null;
     setCapturedPhoto(null);
     setCoords(null);
     setAddress('');
     setLocationError(null);
     setCameraError(null);
+    setIsLocationLoading(false);
+    setIsGeocoding(false);
     startCamera();
   };
 
-  // Admin delete attendance log handler
+  // Admin Non-Destructive Audit Void Handler (Preserves Original Historical Data)
   const handleDeleteAttendanceLog = async () => {
     if (!deletingLog || !isUserAdmin) return;
     setIsDeletingLog(true);
     try {
       if (db) {
-        await deleteDoc(doc(db, 'attendance', deletingLog.id));
-        await addDoc(collection(db, 'activities'), {
-          title: 'Attendance Record Deleted',
-          desc: `Attendance record for ${deletingLog.userName || 'Employee'} (${deletingLog.employeeId || 'ID'}) on ${new Date(deletingLog.timestamp).toLocaleDateString()} at ${new Date(deletingLog.timestamp).toLocaleTimeString()} was deleted by admin (${activeEmail}). Reason: ${deleteReason.trim() || 'Administrative correction'}`,
-          type: 'alert',
-          timestamp: Timestamp.fromDate(new Date())
+        const res = await softCancelAttendanceLog({
+          log: deletingLog,
+          adminId: userProfile?.id || activeEmail,
+          adminName: userProfile?.name || activeEmail,
+          reason: deleteReason.trim() || 'Administrative audit cancellation'
         });
+        if (!res.ok) {
+          alert(res.error || 'Failed to void attendance record.');
+          return;
+        }
       } else {
-        const remaining = logs.filter(l => l.id !== deletingLog.id);
-        setLogs(remaining);
-        localStorage.setItem('apec_attendance_logs', JSON.stringify(remaining));
+        const updated = logs.map((l) =>
+          l.id === deletingLog.id
+            ? {
+                ...l,
+                status: 'CANCELLED',
+                isCancelled: true,
+                cancelledAt: new Date().toISOString(),
+                cancelReason: deleteReason.trim() || 'Administrative audit cancellation'
+              }
+            : l
+        );
+        setLogs(updated);
+        localStorage.setItem('apec_attendance_logs', JSON.stringify(updated));
       }
       setDeletingLog(null);
       setDeleteReason('');
     } catch (err) {
-      console.error('Failed to delete attendance log:', err);
-      alert('Failed to delete attendance record. Please try again.');
+      console.error('Failed to void attendance log:', err);
+      alert('Failed to void attendance record. Please try again.');
     } finally {
       setIsDeletingLog(false);
     }
   };
 
-  // Upload Photo helper - uses Supabase Storage if active, else falls back to base64 string
+  // Upload Photo helper - skips network upload cleanly when offline and bounds timeout
   const uploadPhoto = async (base64Photo: string, empId: string): Promise<string> => {
-    if (supabase) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return base64Photo;
+    }
+    if (supabase && base64Photo.startsWith('data:')) {
       try {
         const response = await fetch(base64Photo);
         const blob = await response.blob();
         const file = new File([blob], `attendance-${empId}-${Date.now()}.jpg`, { type: 'image/jpeg' });
 
         const path = `attendance-photos/${empId}/${Date.now()}.jpg`;
-        const { error } = await supabase.storage
+        const uploadPromise = supabase.storage
           .from('APECERP')
           .upload(path, file, { cacheControl: '3600', upsert: true });
 
-        if (!error) {
+        const result: any = await Promise.race([
+          uploadPromise,
+          new Promise((_, rej) => setTimeout(() => rej(new Error('Photo upload timeout')), 8000))
+        ]);
+
+        if (!result?.error) {
           const { data } = supabase.storage.from('APECERP').getPublicUrl(path);
           return data.publicUrl;
         } else {
-          console.warn('Supabase storage upload failed, saving as base64 instead:', error);
+          console.warn('Supabase storage upload failed, retaining compressed payload:', result.error);
         }
       } catch (err) {
-        console.error('Error during photo upload process:', err);
+        console.warn('Photo upload skipped/timed out, retaining compressed image payload:', err);
       }
     }
-    return base64Photo; // Fallback
+    return base64Photo;
   };
 
   // Load list of registered team members
@@ -733,27 +880,31 @@ export default function Attendance() {
       setIsLogsLoading(false);
     }, 5000);
 
-    // Non-admin users should only query their own attendance logs to satisfy Firestore security rules
+    // Non-admin users query their own logs with higher ceiling so today's & prior open shifts are never missed
     const attendanceRef = collection(db, 'attendance');
     let q: any;
     try {
       q = (!isUserAdmin && activeEmail)
-        ? query(attendanceRef, where('userEmail', '==', activeEmail), limit(80))
-        : query(attendanceRef, orderBy('timestamp', 'desc'), limit(120));
+        ? query(attendanceRef, where('userEmail', '==', activeEmail), limit(250))
+        : query(attendanceRef, orderBy('timestamp', 'desc'), limit(200));
     } catch (qErr) {
       console.warn('Could not construct scoped attendance query, falling back to bounded collection:', qErr);
-      q = query(attendanceRef, limit(120));
+      q = query(attendanceRef, limit(200));
     }
 
     let unsub = () => { };
+    let unsubSessions = () => { };
+    let unsubCorrections = () => { };
+    let unsubIntegrity = () => { };
+
     try {
       unsub = onSnapshot(q, (snapshot) => {
         clearTimeout(fallbackTimer);
-        const list = snapshot.docs.map(doc => {
-          const data = doc.data() || {};
+        const list = snapshot.docs.map(docSnap => {
+          const data = docSnap.data() || {};
           const tsString = safeDateToISO(data.timestamp);
           return {
-            id: doc.id,
+            id: docSnap.id,
             ...data,
             timestamp: tsString
           };
@@ -775,6 +926,43 @@ export default function Attendance() {
         }
         setIsLogsLoading(false);
       });
+
+      // Authoritative session lifecycle documents (gracefully ignored if rules haven't added new collection yet)
+      const qSess = (!isUserAdmin && activeEmail)
+        ? query(collection(db, 'attendance_sessions'), where('userEmail', '==', activeEmail), limit(80))
+        : query(collection(db, 'attendance_sessions'), limit(120));
+      unsubSessions = onSnapshot(
+        qSess,
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as AttendanceSessionRecord));
+          setSessionDocs(list);
+        },
+        (err) => {
+          console.debug('attendance_sessions listener optional fallback:', err?.code || err?.message);
+        }
+      );
+
+      const qCorr = (!isUserAdmin && activeEmail)
+        ? query(collection(db, 'attendance_correction_requests'), where('employeeEmail', '==', activeEmail), limit(40))
+        : query(collection(db, 'attendance_correction_requests'), limit(80));
+      unsubCorrections = onSnapshot(
+        qCorr,
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as AttendanceCorrectionRequest));
+          setCorrectionRequests(list);
+        },
+        (err) => {
+          console.debug('attendance_correction_requests listener optional fallback:', err?.code || err?.message);
+        }
+      );
+
+      unsubIntegrity = onSnapshot(
+        query(collection(db, 'tracking_integrity_events'), where('status', '==', 'OPEN'), limit(50)),
+        (snap) => {
+          setActiveIntegrityEvents(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        },
+        () => {}
+      );
     } catch (listenerErr) {
       clearTimeout(fallbackTimer);
       console.error('Failed to attach attendance onSnapshot listener:', listenerErr);
@@ -785,8 +973,46 @@ export default function Attendance() {
     return () => {
       clearTimeout(fallbackTimer);
       unsub();
+      unsubSessions();
+      unsubCorrections();
+      unsubIntegrity();
     };
   }, [isUserAdmin, activeEmail]);
+
+  // Automatic offline/timeout queue sync listener
+  const handleSyncPendingOps = React.useCallback(async () => {
+    if (!db || isSyncingPending) return;
+    if (loadPendingOperations().length === 0) return;
+    setIsSyncingPending(true);
+    try {
+      const res = await flushPendingAttendanceOperations(uploadPhoto, createFirestoreAttendanceAdapter());
+      setPendingOps(loadPendingOperations());
+      if (res.syncedCount > 0) {
+        setLastCheckoutFailed(false);
+        setPunchNotice({
+          type: 'info',
+          title: 'Pending Attendance Synchronized',
+          message: `Successfully synchronized ${res.syncedCount} queued attendance record(s) with the backend.`
+        });
+      }
+    } finally {
+      setIsSyncingPending(false);
+    }
+  }, [isSyncingPending]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      handleSyncPendingOps();
+    };
+    window.addEventListener('online', onOnline);
+    // Attempt initial flush if returning online with queued records
+    if (navigator.onLine && loadPendingOperations().length > 0) {
+      handleSyncPendingOps();
+    }
+    return () => {
+      window.removeEventListener('online', onOnline);
+    };
+  }, [handleSyncPendingOps]);
 
   // Automatically restore watcher session once per employee without repeatedly tearing down LocationService
   const selectedEmpId = selectedUser?.employeeId || null;
@@ -1021,23 +1247,57 @@ export default function Attendance() {
     }
   };
 
-  // Submit attendance punch
+  // Submit attendance punch with duplicate prevention, idempotent operationId & atomic transaction
   const handlePunch = async (punchType: 'punch_in' | 'punch_out') => {
+    if (isPunchSubmittingRef.current || isDbActionLoading) {
+      return; // Strict double-tap lock before React re-renders
+    }
+
+    setPunchNotice(null);
+
     if (!selectedUser) {
-      alert('Could not identify your user profile. Please verify registry.');
+      setPunchNotice({
+        type: 'warning',
+        title: 'Profile Not Identified',
+        message: 'Could not identify your user profile. Please verify your registry before punching.'
+      });
       return;
     }
+
+    if (punchType === 'punch_in' && !attendanceState.canPunchIn) {
+      const blocking = attendanceState.currentActiveSession || attendanceState.unresolvedPreviousSession;
+      setPunchNotice({
+        type: 'blocked',
+        title: 'Duplicate Check-In Blocked',
+        message:
+          attendanceState.punchInBlockReason ||
+          'An open attendance session already exists. Please complete or resolve it before punching in again.',
+        existingSession: blocking
+      });
+      return;
+    }
+
+    if (punchType === 'punch_out' && !attendanceState.canPunchOut) {
+      setPunchNotice({
+        type: 'blocked',
+        title: 'No Open Session Found',
+        message: 'Punch-out requires an active or unclosed attendance check-in session.'
+      });
+      return;
+    }
+
     if (!capturedPhoto) {
-      alert('A photo must be captured to take attendance.');
+      setCameraError('A verified camera photo must be captured before submitting attendance.');
       return;
     }
     if (!coords) {
-      alert('Location coordinates are required. Allow GPS access.');
+      setLocationError('Location coordinates are required. Capture GPS before submitting.');
       return;
     }
 
     // Google Play Policy: Prominent disclosure must be displayed before background tracking starts
     if (punchType === 'punch_in' && !localStorage.getItem('apec_location_consent_granted')) {
+      setPendingConsentType(punchType);
       setShowProminentDisclosure(true);
       return;
     }
@@ -1046,29 +1306,155 @@ export default function Attendance() {
   };
 
   const handleConsentAccepted = async () => {
+    if (isPunchSubmittingRef.current || isDbActionLoading) return;
     localStorage.setItem('apec_location_consent_granted', 'true');
     setShowProminentDisclosure(false);
-    await executePunch('punch_in');
+    await executePunch(pendingConsentType);
   };
 
   const handleConsentDeclined = () => {
     setShowProminentDisclosure(false);
   };
 
-  const executePunch = async (punchType: 'punch_in' | 'punch_out') => {
-    setIsDbActionLoading(true);
+  const handleOpenCorrectionModal = (mode: 'CHECKOUT_CORRECTION' | 'ADMIN_ASSISTANCE') => {
+    const unresolved = attendanceState.unresolvedPreviousSession;
+    setCorrectionMode(mode);
+    setCorrectionOutDate(unresolved?.date || getLocalDateString());
+    setCorrectionOutTime('18:00');
+    setCorrectionReason('');
+    setShowCorrectionModal(true);
+  };
+
+  const handleSubmitCorrection = async () => {
+    const unresolved = attendanceState.unresolvedPreviousSession;
+    if (!unresolved || !selectedUser) return;
+    if (!correctionReason.trim()) {
+      alert('Please provide a clear explanation for this recovery request.');
+      return;
+    }
+
+    let requestedIso: string | null = null;
+    if (correctionMode === 'CHECKOUT_CORRECTION') {
+      if (!correctionOutDate || !correctionOutTime) {
+        alert('Please enter the actual checkout date and time.');
+        return;
+      }
+      // Interpret entered date/time strictly in configured business timezone (IST +05:30)
+      const parsedOut = new Date(`${correctionOutDate}T${correctionOutTime}:00+05:30`);
+      if (isNaN(parsedOut.getTime())) {
+        alert('Invalid checkout date/time entered.');
+        return;
+      }
+      const inMs = unresolved.checkInTimestamp ? safeToDate(unresolved.checkInTimestamp).getTime() : 0;
+      if (inMs > 0 && parsedOut.getTime() <= inMs) {
+        alert('Requested checkout time must be after the original check-in time.');
+        return;
+      }
+      requestedIso = parsedOut.toISOString();
+    }
+
+    setIsSubmittingCorrection(true);
     try {
-      // 1. Upload photo to storage
-      const finalPhotoUrl = await uploadPhoto(capturedPhoto, selectedUser.employeeId || selectedUser.id);
+      const res = await submitCorrectionRequest({
+        session: unresolved,
+        requestType: correctionMode,
+        requestedCheckoutTimestamp: requestedIso,
+        reason: correctionReason.trim(),
+        requestedBy: selectedUser.email || activeEmail
+      });
+      if (res.ok) {
+        setShowCorrectionModal(false);
+        setCorrectionReason('');
+        setPunchNotice({
+          type: 'info',
+          title:
+            correctionMode === 'CHECKOUT_CORRECTION'
+              ? 'Checkout Correction Request Submitted'
+              : 'Administrator Assistance Requested',
+          message:
+            'Your request has been logged for administrator review. Original check-in records remain preserved untouched.'
+        });
+      } else {
+        alert(res.error || 'Could not submit request. Please try again.');
+      }
+    } finally {
+      setIsSubmittingCorrection(false);
+    }
+  };
 
-      // 2. Prepare record payload
+  const handleResumeInterruptedSession = async () => {
+    if (!selectedUser) return;
+    await startBackgroundTracking(
+      selectedUser.employeeId || 'APEC-MEMBER',
+      selectedUser.name,
+      selectedUser.email
+    );
+    if (!Capacitor.isNativePlatform()) {
+      startPeriodicLocationTimer(
+        selectedUser.employeeId || 'APEC-MEMBER',
+        selectedUser.name,
+        selectedUser.email
+      );
+    }
+    if (selectedUser.employeeId) {
+      closeTrackingInterruption({
+        employeeId: selectedUser.employeeId,
+        recoveryStatus: 'RESTORED_BY_USER'
+      });
+    }
+    setPunchNotice({
+      type: 'info',
+      title: 'Session Resumed',
+      message: 'Tracking resumed on your existing open shift without creating a duplicate check-in.'
+    });
+  };
+
+  const executePunch = async (punchType: 'punch_in' | 'punch_out') => {
+    if (isPunchSubmittingRef.current) return;
+    isPunchSubmittingRef.current = true;
+    setIsDbActionLoading(true);
+    setPunchNotice(null);
+
+    try {
+      const capturedAt = new Date();
+      const locValidation = validateAndBuildLocationRecord({
+        latitude: coords!.latitude,
+        longitude: coords!.longitude,
+        accuracy: coords!.accuracy,
+        address:
+          address ||
+          `Coordinates: ${coords!.latitude.toFixed(6)}, ${coords!.longitude.toFixed(6)}`,
+        gpsCapturedAtMs: coords!.gpsCapturedAtMs || capturedAt.getTime(),
+        locationSource: coords!.locationSource || 'gps-high-accuracy',
+        isMockLocation: Boolean(coords!.isMockLocation),
+        capturedAtMs: capturedAt.getTime()
+      });
+
+      if (!locValidation.valid || !locValidation.location) {
+        setLocationError(locValidation.error || 'Invalid location coordinates.');
+        return;
+      }
+
+      // Preserve same operationId across retries of the same capture
+      if (!activeOperationIdRef.current) {
+        activeOperationIdRef.current = createOperationId(
+          punchType,
+          attendanceState.canonicalEmployeeKey,
+          capturedAt.getTime()
+        );
+      }
+      const operationId = activeOperationIdRef.current;
+
+      // 1. Upload photo to storage (skips cleanly if offline; bounded 8s timeout)
+      const finalPhotoUrl = await uploadPhoto(capturedPhoto!, selectedUser.employeeId || selectedUser.id);
+
+      // 2. Prepare geofence evaluation on punch_in
       let geofenceStatus: any = null;
-
       if (punchType === 'punch_in') {
         if (activeShift && resolvedCoordinates) {
           const dist = getHaversineDistance(
-            coords.latitude,
-            coords.longitude,
+            coords!.latitude,
+            coords!.longitude,
             resolvedCoordinates.latitude,
             resolvedCoordinates.longitude
           );
@@ -1088,94 +1474,143 @@ export default function Attendance() {
         }
       }
 
-      const payload: any = {
-        employeeId: selectedUser.employeeId || 'APEC-MEMBER',
-        userName: selectedUser.name,
-        userEmail: selectedUser.email,
-        type: punchType,
-        photoUrl: finalPhotoUrl,
-        location: {
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          accuracy: coords.accuracy,
-          address: address || `Latitude: ${coords.latitude.toFixed(6)}, Longitude: ${coords.longitude.toFixed(6)}`
-        }
-      };
+      const targetOpenSession =
+        punchType === 'punch_out'
+          ? attendanceState.currentActiveSession || attendanceState.unresolvedPreviousSession
+          : null;
 
-      if (geofenceStatus) {
-        payload.geofenceStatus = geofenceStatus;
-      }
-
-      const now = new Date();
+      let durationMsResult: number | null = null;
 
       if (db && !isFallbackMode) {
-        // Save to firestore
-        await addDoc(collection(db, 'attendance'), {
-          ...payload,
-          timestamp: Timestamp.fromDate(now)
-        });
+        const result = await executeTransactionalPunch(
+          {
+            operationId,
+            punchType,
+            employee: {
+              id: selectedUser.id,
+              userId: selectedUser.userId || selectedUser.id,
+              employeeId: selectedUser.employeeId || 'APEC-MEMBER',
+              name: selectedUser.name,
+              email: selectedUser.email,
+              department: selectedUser.department,
+              designation: selectedUser.designation,
+              role: selectedUser.role
+            },
+            photoUrl: finalPhotoUrl,
+            location: locValidation.location,
+            geofenceStatus,
+            targetSessionId: targetOpenSession?.sessionId || null,
+            capturedAtIso: capturedAt.toISOString(),
+            platform: Capacitor.getPlatform(),
+            recentLogs: logs
+          },
+          createFirestoreAttendanceAdapter()
+        );
 
-        // Mirror manual punches to telemetry collection for live tracking map route lines
-        await addDoc(collection(db, 'telemetry'), {
-          employeeId: payload.employeeId,
-          userName: payload.userName,
-          userEmail: payload.userEmail,
-          type: punchType, // 'punch_in' or 'punch_out'
-          photoUrl: payload.photoUrl,
-          location: payload.location,
-          timestamp: Timestamp.fromDate(now)
-        });
+        setPendingOps(loadPendingOperations());
 
-        // Add to recent activity log
-        let activityDesc = `Location: ${payload.location.address.slice(0, 50)}...`;
-        if (geofenceStatus) {
-          if (geofenceStatus.status === 'Verified') {
-            activityDesc = `📍 Verified On-Site (${geofenceStatus.assignedProjectName}) · ${activityDesc}`;
-          } else if (geofenceStatus.status === 'Off-Site') {
-            activityDesc = `⚠️ Off-Site (${(geofenceStatus.distanceMeters / 1000).toFixed(2)} km from ${geofenceStatus.assignedProjectName}) · ${activityDesc}`;
+        if (!result.ok) {
+          if (result.code === 'PENDING_SYNC') {
+            if (punchType === 'punch_out') setLastCheckoutFailed(false);
+            setPunchNotice({
+              type: 'pending_sync',
+              title: 'ATTENDANCE SYNC PENDING',
+              message: result.message
+            });
+            // Clear captured frame so queued payload isn't accidentally double-submitted manually
+            activeOperationIdRef.current = null;
+            setCapturedPhoto(null);
+            setCoords(null);
+            setAddress('');
+            return;
           }
+
+          if (result.code === 'DUPLICATE_OPEN_SESSION') {
+            activeOperationIdRef.current = null;
+            setPunchNotice({
+              type: 'blocked',
+              title: 'Open Session Already Active',
+              message: result.message,
+              existingSession: result.existingSession
+            });
+            return;
+          }
+
+          if (punchType === 'punch_out') {
+            setLastCheckoutFailed(true);
+            setPunchNotice({
+              type: 'checkout_failed',
+              title: 'CHECKOUT NOT CONFIRMED',
+              message: `${result.message} Your open session remains intact so you can retry.`
+            });
+            return;
+          }
+
+          setPunchNotice({
+            type: 'warning',
+            title: 'Attendance Not Recorded',
+            message: result.message
+          });
+          return;
         }
 
-        await addDoc(collection(db, 'activities'), {
-          title: `${selectedUser.name} Punched ${punchType === 'punch_in' ? 'In' : 'Out'}`,
-          desc: activityDesc,
-          type: 'task',
-          timestamp: Timestamp.fromDate(now)
-        });
+        durationMsResult = result.durationMs ?? null;
+        if (result.shortSessionReview) {
+          setPunchNotice({
+            type: 'warning',
+            title: 'Short Session Flagged for Review',
+            message:
+              'Your punch-out was confirmed, and because this session was brief it has been preserved and marked for policy review.'
+          });
+        }
       } else {
-        // Fallback local storage
+        // Explicit demo / unconfigured Firebase local-only fallback
         const currentLogs = JSON.parse(localStorage.getItem('apec_attendance_logs') || '[]');
+        if (punchType === 'punch_in' && !attendanceState.canPunchIn) {
+          setPunchNotice({
+            type: 'blocked',
+            title: 'Duplicate Check-In Blocked',
+            message: attendanceState.punchInBlockReason || 'An open session already exists.'
+          });
+          return;
+        }
         const localRecord = {
-          id: `local-${Date.now()}`,
-          ...payload,
-          timestamp: now.toISOString()
+          id: operationId,
+          operationId,
+          employeeId: selectedUser.employeeId || 'APEC-MEMBER',
+          canonicalEmployeeKey: attendanceState.canonicalEmployeeKey,
+          userName: selectedUser.name,
+          userEmail: selectedUser.email,
+          type: punchType,
+          sessionId: targetOpenSession?.sessionId || `local_sess_${capturedAt.getTime()}`,
+          date: capturedAt.toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE }),
+          photoUrl: finalPhotoUrl,
+          location: locValidation.location,
+          ...(geofenceStatus ? { geofenceStatus } : {}),
+          timestamp: capturedAt.toISOString()
         };
         currentLogs.unshift(localRecord);
         localStorage.setItem('apec_attendance_logs', JSON.stringify(currentLogs));
         setLogs(currentLogs);
-      }
-
-      // Find duration if punch out
-      let durationStr = '';
-      if (punchType === 'punch_out') {
-        const todayStr = new Date().toDateString();
-        const correspondingPunchIn = logs.find(l =>
-          l.employeeId === (selectedUser.employeeId || 'APEC-MEMBER') &&
-          l.type === 'punch_in' &&
-          new Date(l.timestamp).toDateString() === todayStr
-        );
-        if (correspondingPunchIn) {
-          const inTime = new Date(correspondingPunchIn.timestamp).getTime();
-          const diffMs = now.getTime() - inTime;
-          const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
-          const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-          durationStr = `${diffHrs}h ${diffMins}m`;
+        if (targetOpenSession?.checkInTimestamp) {
+          durationMsResult = capturedAt.getTime() - safeToDate(targetOpenSession.checkInTimestamp).getTime();
         }
       }
 
-      setPunchSuccess({ type: punchType, time: now, duration: durationStr });
+      // Confirmed by backend (or explicit local demo): clear operationId & failed-checkout flag and show confirmation
+      activeOperationIdRef.current = null;
+      setLastCheckoutFailed(false);
 
-      // Trigger celebratory confetti (single coordinated engine: festive popup during Christmas, standard otherwise)
+      let durationStr = '';
+      if (punchType === 'punch_out' && durationMsResult !== null && durationMsResult >= 0) {
+        const diffHrs = Math.floor(durationMsResult / (1000 * 60 * 60));
+        const diffMins = Math.floor((durationMsResult % (1000 * 60 * 60)) / (1000 * 60));
+        durationStr = `${diffHrs}h ${diffMins}m`;
+      }
+
+      setPunchSuccess({ type: punchType, time: capturedAt, duration: durationStr });
+
+      // Trigger celebratory confetti strictly AFTER confirmation
       try {
         if (isFestiveSeason) {
           triggerPunchCelebration(punchType);
@@ -1190,11 +1625,8 @@ export default function Attendance() {
         console.warn('Punch celebration trigger non-fatal error:', festiveErr);
       }
 
-      // Handle mobile background location tracking hooks
+      // Handle mobile background location tracking hooks AFTER confirmed persistence
       if (punchType === 'punch_in') {
-        // CRITICAL ORDER: Start foreground LocationService FIRST while MainActivity is strictly
-        // in the foreground. Launching BatteryOpt Settings Activity BEFORE startForegroundService()
-        // moves the app into the background and triggers ForegroundServiceStartNotAllowedException!
         await startBackgroundTracking(
           selectedUser.employeeId || 'APEC-MEMBER',
           selectedUser.name,
@@ -1215,7 +1647,6 @@ export default function Attendance() {
             console.warn('Battery opt check failed (non-fatal):', batteryErr);
           }
         }
-        // Only run web JS timer on non-native platforms to prevent GPS chip contention & CPU load
         if (!Capacitor.isNativePlatform()) {
           startPeriodicLocationTimer(
             selectedUser.employeeId || 'APEC-MEMBER',
@@ -1234,19 +1665,32 @@ export default function Attendance() {
           bgTimerRef.current = null;
         }
       }
+
       setCapturedPhoto(null);
       setCoords(null);
       setAddress('');
 
-      // Auto-clear success message after 5 seconds
       setTimeout(() => {
         setPunchSuccess(null);
       }, 5000);
-
-    } catch (err) {
+    } catch (err: any) {
       console.error('Attendance punch failed:', err);
-      alert('An error occurred while submitting your attendance. Please try again.');
+      if (punchType === 'punch_out') {
+        setLastCheckoutFailed(true);
+        setPunchNotice({
+          type: 'checkout_failed',
+          title: 'CHECKOUT NOT CONFIRMED',
+          message: err?.message || 'Checkout failed before backend confirmation. Please retry.'
+        });
+      } else {
+        setPunchNotice({
+          type: 'warning',
+          title: 'Submission Failed',
+          message: err?.message || 'An error occurred while submitting your attendance. Please try again.'
+        });
+      }
     } finally {
+      isPunchSubmittingRef.current = false;
       setIsDbActionLoading(false);
     }
   };
@@ -1378,15 +1822,192 @@ export default function Attendance() {
           <ErrorBoundary moduleName="Attendance Punch Interface">
             <div className="glass-card rounded-2xl border border-white/10 p-5 space-y-5 shadow-xl relative overflow-hidden h-full flex flex-col">
 
-              <div className="flex justify-between items-center border-b border-slate-800/80 pb-3">
+              <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800/80 pb-3">
                 <h3 className="text-sm font-extrabold uppercase tracking-widest text-slate-100 flex items-center gap-1.5">
                   <Camera className="w-4 h-4 text-cyan-400" />
                   Verified Attendance Punch
                 </h3>
-                <span className="text-[10px] text-slate-500 font-mono bg-slate-950 px-2 py-0.5 rounded border border-slate-900">
-                  SECURE SHA-256
-                </span>
+                {(() => {
+                  const badgeMap: Record<AttendanceUiState, { label: string; cls: string }> = {
+                    READY_TO_PUNCH_IN: {
+                      label: 'READY TO PUNCH IN',
+                      cls: 'bg-slate-900 text-slate-300 border-slate-700'
+                    },
+                    CURRENT_SESSION_ACTIVE: {
+                      label: 'CURRENT SESSION ACTIVE',
+                      cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                    },
+                    ATTENDANCE_SYNC_PENDING: {
+                      label: 'ATTENDANCE SYNC PENDING',
+                      cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                    },
+                    CHECKOUT_NOT_CONFIRMED: {
+                      label: 'CHECKOUT NOT CONFIRMED',
+                      cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                    },
+                    SESSION_REQUIRES_REVIEW: {
+                      label: 'SESSION REQUIRES REVIEW',
+                      cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                    },
+                    ATTENDANCE_COMPLETED: {
+                      label: 'ATTENDANCE COMPLETED',
+                      cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                    }
+                  };
+                  const cfg = badgeMap[attendanceState.uiState];
+                  return (
+                    <span className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-full border ${cfg.cls}`}>
+                      {cfg.label}
+                    </span>
+                  );
+                })()}
               </div>
+
+              {/* Sync Pending Recovery Banner */}
+              {attendanceState.pendingOperations.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-amber-950/30 border border-amber-500/40 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <WifiOff className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <h4 className="text-xs font-bold text-amber-200 uppercase tracking-wide">
+                          ATTENDANCE SYNC PENDING ({attendanceState.pendingOperations.length})
+                        </h4>
+                        <p className="text-[11px] text-amber-300/80 mt-0.5 leading-relaxed">
+                          Recorded locally while offline or timed out. It has not been confirmed by the backend yet.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSyncPendingOps}
+                      disabled={isSyncingPending}
+                      className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10.5px] font-bold uppercase tracking-wider shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      {isSyncingPending ? 'Syncing...' : 'Retry Sync'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Unresolved Prior / Interrupted Session Recovery Card */}
+              {attendanceState.unresolvedPreviousSession && (() => {
+                const u = attendanceState.unresolvedPreviousSession!;
+                const uInDate = u.checkInTimestamp ? safeToDate(u.checkInTimestamp) : null;
+                return (
+                  <div className="p-4 rounded-xl bg-rose-950/25 border border-rose-500/40 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0 flex-1">
+                        <h4 className="text-xs font-extrabold text-rose-200 uppercase tracking-wider">
+                          PREVIOUS ATTENDANCE SESSION REQUIRES ATTENTION
+                        </h4>
+                        <p className="text-[11px] text-rose-200/80 mt-1 leading-relaxed">
+                          {u.reviewReason || 'An unclosed check-in session exists without a confirmed punch-out.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10.5px] font-mono bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+                      <div>
+                        <span className="text-slate-500 block text-[9.5px] uppercase">Original Check-In</span>
+                        <span className="text-slate-100 font-semibold">
+                          {uInDate ? `${uInDate.toLocaleDateString('en-IN', { timeZone: BUSINESS_TIMEZONE })} • ${uInDate.toLocaleTimeString('en-US', { timeZone: BUSINESS_TIMEZONE, hour: '2-digit', minute: '2-digit', hour12: true })}` : u.date}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block text-[9.5px] uppercase">Session Status</span>
+                        <span className="text-amber-300 font-bold">{u.status}</span>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <span className="text-slate-500 block text-[9.5px] uppercase">Original Location</span>
+                        <span className="text-slate-300 break-words">
+                          {u.checkInLocation?.address || (u.checkInLocation ? `${u.checkInLocation.latitude.toFixed(6)}, ${u.checkInLocation.longitude.toFixed(6)}` : 'Not available')}
+                        </span>
+                      </div>
+                    </div>
+
+                    {attendanceState.pendingCorrectionForUnresolved ? (
+                      <div className="px-3 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-[11px] text-cyan-200">
+                        Recovery request submitted ({attendanceState.pendingCorrectionForUnresolved.requestType.replace(/_/g, ' ')}) — awaiting Administrator review.
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {u.status === 'INTERRUPTED' && (
+                          <button
+                            type="button"
+                            onClick={handleResumeInterruptedSession}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Play className="w-3 h-3" />
+                            Resume Active Session
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCorrectionModal('CHECKOUT_CORRECTION')}
+                          className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <FileEdit className="w-3 h-3" />
+                          Submit Checkout Correction
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCorrectionModal('ADMIN_ASSISTANCE')}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <HelpCircle className="w-3 h-3" />
+                          Request Admin Assistance
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Current Active Session Card */}
+              {attendanceState.currentActiveSession && (() => {
+                const cur = attendanceState.currentActiveSession!;
+                const curDate = cur.checkInTimestamp ? safeToDate(cur.checkInTimestamp) : null;
+                return (
+                  <div className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/30 flex items-start justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-extrabold text-emerald-300 uppercase tracking-wider block">
+                        Active Check-In Confirmed
+                      </span>
+                      <p className="text-[11px] text-slate-200 font-mono mt-0.5">
+                        Started {curDate ? curDate.toLocaleTimeString('en-US', { timeZone: BUSINESS_TIMEZONE, hour: '2-digit', minute: '2-digit', hour12: true }) : '-'}
+                        {cur.checkInLocation?.address ? ` • ${cur.checkInLocation.address.slice(0, 65)}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Inline Operation Feedback / Duplicate Block Notice */}
+              {punchNotice && (
+                <div
+                  className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${
+                    punchNotice.type === 'blocked' || punchNotice.type === 'checkout_failed'
+                      ? 'bg-rose-950/30 border-rose-500/40 text-rose-200'
+                      : punchNotice.type === 'pending_sync' || punchNotice.type === 'warning'
+                      ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
+                      : 'bg-cyan-950/30 border-cyan-500/40 text-cyan-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-bold uppercase tracking-wider text-[11px]">{punchNotice.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPunchNotice(null)}
+                      className="text-[10px] opacity-75 hover:opacity-100 underline cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  <p className="text-[11px] leading-relaxed opacity-90">{punchNotice.message}</p>
+                </div>
+              )}
 
               {/* Simulated Profiles Dropdown for Dev/Test fallbacks */}
               {isAdmin && teamList.length > 0 && (
@@ -1692,34 +2313,48 @@ export default function Attendance() {
               </div>
 
               {/* Punch in/out triggers */}
-              <div className="flex gap-3 pt-2 border-t border-slate-800/80">
-                <button
-                  type="button"
-                  onClick={() => handlePunch('punch_in')}
-                  disabled={!capturedPhoto || !coords || isDbActionLoading}
-                  className="flex-1 py-3.5 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-450 text-white rounded-xl text-xs font-bold uppercase tracking-wider shadow-[0_4px_14px_rgba(16,185,129,0.15)] hover:shadow-lg transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-30 disabled:cursor-not-allowed disabled:shadow-none"
-                >
-                  {isDbActionLoading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Clock className="w-4 h-4" />
-                  )}
-                  Punch In
-                </button>
+              <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handlePunch('punch_in')}
+                    disabled={!attendanceState.canPunchIn || !capturedPhoto || !coords || isDbActionLoading}
+                    title={attendanceState.punchInBlockReason || 'Punch In to start shift'}
+                    className="flex-1 py-3.5 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-450 text-white rounded-xl text-xs font-bold uppercase tracking-wider shadow-[0_4px_14px_rgba(16,185,129,0.15)] hover:shadow-lg transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-30 disabled:cursor-not-allowed disabled:shadow-none"
+                  >
+                    {isDbActionLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Clock className="w-4 h-4" />
+                    )}
+                    Punch In
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => handlePunch('punch_out')}
-                  disabled={!capturedPhoto || !coords || isDbActionLoading}
-                  className="flex-1 py-3.5 bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-450 text-white rounded-xl text-xs font-bold uppercase tracking-wider shadow-[0_4px_14px_rgba(244,63,94,0.15)] hover:shadow-lg transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-30 disabled:cursor-not-allowed disabled:shadow-none"
-                >
-                  {isDbActionLoading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Clock className="w-4 h-4" />
-                  )}
-                  Punch Out
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handlePunch('punch_out')}
+                    disabled={!attendanceState.canPunchOut || !capturedPhoto || !coords || isDbActionLoading}
+                    title={
+                      !attendanceState.canPunchOut
+                        ? 'Punch-out requires an active or unclosed check-in session'
+                        : 'Punch Out to close your active shift'
+                    }
+                    className="flex-1 py-3.5 bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-450 text-white rounded-xl text-xs font-bold uppercase tracking-wider shadow-[0_4px_14px_rgba(244,63,94,0.15)] hover:shadow-lg transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-30 disabled:cursor-not-allowed disabled:shadow-none"
+                  >
+                    {isDbActionLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Clock className="w-4 h-4" />
+                    )}
+                    Punch Out
+                  </button>
+                </div>
+
+                {!attendanceState.canPunchIn && attendanceState.punchInBlockReason && (
+                  <p className="text-[10.5px] text-amber-300/90 text-center leading-snug">
+                    {attendanceState.punchInBlockReason}
+                  </p>
+                )}
               </div>
 
               {/* EMPLOYEE TRACKING INTEGRITY STATUS */}
@@ -1727,7 +2362,7 @@ export default function Attendance() {
 
               {/* EMPLOYEE WORK SESSION */}
               <ErrorBoundary moduleName="Work Session Widget">
-                <WorkSessionWidget logs={logs} selectedUser={selectedUser} />
+                <WorkSessionWidget logs={logs} selectedUser={selectedUser} attendanceState={attendanceState} />
               </ErrorBoundary>
 
             </div>
@@ -1910,6 +2545,11 @@ export default function Attendance() {
                               </div>
                               {/* Punch Type Badge */}
                               <div className="flex flex-col items-end gap-1.5 shrink-0">
+                                {(log.isCancelled || log.status === 'CANCELLED') && (
+                                  <span className="px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none bg-slate-800/80 text-slate-400 border-slate-700">
+                                    Voided (Audited)
+                                  </span>
+                                )}
                                 <span className={`px-2 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border leading-none ${isPunchIn
                                   ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 shadow-[0_0_8px_rgba(16,185,129,0.05)]'
                                   : 'bg-rose-500/10 text-rose-455 border-rose-500/20 shadow-[0_0_8px_rgba(244,63,94,0.05)]'
@@ -1989,8 +2629,8 @@ export default function Attendance() {
                                   </a>
                                 )}
 
-                                {/* Admin Delete Action */}
-                                {isUserAdmin && (
+                                {/* Admin Non-Destructive Void Action */}
+                                {isUserAdmin && !log.isCancelled && log.status !== 'CANCELLED' && (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1998,10 +2638,10 @@ export default function Attendance() {
                                       setDeleteReason('');
                                     }}
                                     className="text-rose-400 hover:text-rose-300 flex items-center gap-1 hover:underline font-bold transition-colors cursor-pointer"
-                                    title="Delete attendance record (Admin only)"
+                                    title="Void attendance record non-destructively (Admin only)"
                                   >
-                                    <Trash2 className="w-3 h-3" />
-                                    Delete
+                                    <Ban className="w-3 h-3" />
+                                    Void
                                   </button>
                                 )}
                               </div>
@@ -2033,7 +2673,7 @@ export default function Attendance() {
 
       </div>
 
-      {/* Admin Delete Confirmation Modal */}
+      {/* Admin Non-Destructive Void Confirmation Modal */}
       <AnimatePresence>
         {deletingLog && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
@@ -2045,11 +2685,11 @@ export default function Attendance() {
             >
               <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
                 <div className="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
-                  <Trash2 className="w-5 h-5" />
+                  <Ban className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-100">Delete Attendance Record</h3>
-                  <p className="text-xs text-rose-400/80 font-mono">Administrative Correction</p>
+                  <h3 className="text-base font-bold text-slate-100">Void Attendance Record</h3>
+                  <p className="text-xs text-rose-400/80 font-mono">Non-Destructive Audited Correction</p>
                 </div>
               </div>
 
@@ -2078,7 +2718,7 @@ export default function Attendance() {
 
               <div className="space-y-1.5">
                 <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
-                  Reason for Deletion <span className="text-slate-500 font-normal">(Optional)</span>
+                  Audit Reason <span className="text-slate-500 font-normal">(Recorded in audit trail)</span>
                 </label>
                 <input
                   type="text"
@@ -2090,7 +2730,7 @@ export default function Attendance() {
               </div>
 
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                This action will permanently delete this punch record from the database and log an entry in the system audit activities.
+                Historical data protection: this action marks the record as <strong>CANCELLED / VOIDED</strong> and releases any active shift lock while preserving the original timestamp and GPS evidence for audit history.
               </p>
 
               <div className="flex items-center justify-end gap-3 pt-2">
@@ -2111,8 +2751,112 @@ export default function Attendance() {
                   disabled={isDeletingLog}
                   className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-lg shadow-rose-900/30 cursor-pointer"
                 >
-                  {isDeletingLog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                  Confirm Delete
+                  {isDeletingLog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
+                  Confirm Void
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Employee Missing Checkout Recovery / Assistance Modal */}
+      <AnimatePresence>
+        {showCorrectionModal && attendanceState.unresolvedPreviousSession && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
+                <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400">
+                  <FileEdit className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-100">
+                    {correctionMode === 'CHECKOUT_CORRECTION'
+                      ? 'Checkout Correction Request'
+                      : 'Request Administrator Assistance'}
+                  </h3>
+                  <p className="text-xs text-slate-400 font-mono">Auditable Recovery Workflow</p>
+                </div>
+              </div>
+
+              <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl text-xs font-mono space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Session Date:</span>
+                  <span className="text-slate-200">{attendanceState.unresolvedPreviousSession.date}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Original Check-In:</span>
+                  <span className="text-cyan-300">
+                    {attendanceState.unresolvedPreviousSession.checkInTimestamp
+                      ? safeToDate(attendanceState.unresolvedPreviousSession.checkInTimestamp).toLocaleTimeString('en-US', {
+                          timeZone: BUSINESS_TIMEZONE,
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: true
+                        })
+                      : '-'}
+                  </span>
+                </div>
+              </div>
+
+              {correctionMode === 'CHECKOUT_CORRECTION' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300 uppercase">Actual Checkout Date</label>
+                    <input
+                      type="date"
+                      value={correctionOutDate}
+                      onChange={(e) => setCorrectionOutDate(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300 uppercase">Actual Time (IST)</label>
+                    <input
+                      type="time"
+                      value={correctionOutTime}
+                      onChange={(e) => setCorrectionOutTime(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-300 uppercase">
+                  Explanation / Reason <span className="text-rose-400">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={correctionReason}
+                  onChange={(e) => setCorrectionReason(e.target.value)}
+                  placeholder="Describe why punch-out was missed (e.g., phone battery died at site at 18:05, app closed during network loss)..."
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCorrectionModal(false)}
+                  disabled={isSubmittingCorrection}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSubmitCorrection}
+                  disabled={isSubmittingCorrection}
+                  className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmittingCorrection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                  Submit Request
                 </button>
               </div>
             </motion.div>

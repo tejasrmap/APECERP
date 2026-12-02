@@ -71,10 +71,16 @@ export const AuditSection: React.FC<AuditSectionProps> = ({ data }) => {
             padding: 8,
           }}
         >
-          <Text style={reportStyles.kpiLabel}>Human Verified Findings</Text>
-          <Text style={{ fontFamily: PDF_FONTS.bold, fontSize: 11.5, color: PDF_COLORS.muted, marginTop: 4 }}>
-            Not Tracked in DB
-          </Text>
+          <Text style={reportStyles.kpiLabel}>Pending / Resolved Cases</Text>
+          {audit.hasHumanWorkflow ? (
+            <Text style={{ fontFamily: PDF_FONTS.bold, fontSize: 13.5, color: PDF_COLORS.navy, marginTop: 3 }}>
+              {audit.systemPendingCount} Pending / {audit.resolvedCasesCount} Resolved
+            </Text>
+          ) : (
+            <Text style={{ fontFamily: PDF_FONTS.bold, fontSize: 11.5, color: PDF_COLORS.muted, marginTop: 4 }}>
+              {audit.uniqueAuditCasesCount} Cases Pending
+            </Text>
+          )}
         </View>
         <View
           style={{

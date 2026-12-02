@@ -16,20 +16,25 @@ import {
   Building2,
   Activity,
   ExternalLink,
+  FileEdit,
+  X,
 } from 'lucide-react';
 import { db } from '../firebase';
 import SearchBar from './common/SearchBar';
 import {
+  AuditCase,
   buildAttendanceCsvContent,
   buildAttendanceReport,
   DEFAULT_REPORT_TIMEZONE,
   filterAttendanceLogs,
   toReportDateKey,
 } from '../utils/attendanceReportEngine';
+import { AttendanceCorrectionRequest, AttendanceSessionRecord } from '../types/attendance';
+import { applyAdminSessionCorrection } from '../services/attendanceService';
 import type { AttendanceReportExportMode } from '../reports/pdf/types/attendanceReport.types';
 
 export default function Reports() {
-  const { isAdmin, userPermissions } = useOutletContext<any>();
+  const { isAdmin, userPermissions, userProfile } = useOutletContext<any>();
 
   // Silently redirect non-authorized users to /dashboard
   if (!isAdmin && !userPermissions?.viewReports) {
@@ -48,11 +53,21 @@ export default function Reports() {
 
   // Firebase Collections States
   const [attendanceLogs, setAttendanceLogs] = useState<any[]>([]);
+  const [sessionDocs, setSessionDocs] = useState<AttendanceSessionRecord[]>([]);
+  const [correctionRequests, setCorrectionRequests] = useState<AttendanceCorrectionRequest[]>([]);
   const [teamList, setTeamList] = useState<any[]>([]);
   const [schedulesList, setSchedulesList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [pdfGeneratingMode, setPdfGeneratingMode] = useState<AttendanceReportExportMode | null>(null);
   const [pdfNotice, setPdfNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Admin Session Correction Modal States
+  const [reviewingCase, setReviewingCase] = useState<AuditCase | null>(null);
+  const [adminOutDate, setAdminOutDate] = useState('');
+  const [adminOutTime, setAdminOutTime] = useState('');
+  const [adminActionMode, setAdminActionMode] = useState<'ADMIN_CORRECTED' | 'COMPLETED' | 'CANCELLED'>('ADMIN_CORRECTED');
+  const [adminCorrectionReason, setAdminCorrectionReason] = useState('');
+  const [isApplyingCorrection, setIsApplyingCorrection] = useState(false);
 
   // Fetch collections
   useEffect(() => {
@@ -131,10 +146,34 @@ export default function Reports() {
       setLoading(false);
     });
 
+    const unsubSessions = onSnapshot(
+      collection(db, 'attendance_sessions'),
+      (snap) => {
+        setSessionDocs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as AttendanceSessionRecord)));
+      },
+      (err) => {
+        console.debug('attendance_sessions listener optional fallback in Reports:', err?.code || err?.message);
+      }
+    );
+
+    const unsubCorrections = onSnapshot(
+      collection(db, 'attendance_correction_requests'),
+      (snap) => {
+        setCorrectionRequests(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as AttendanceCorrectionRequest))
+        );
+      },
+      (err) => {
+        console.debug('attendance_correction_requests listener optional fallback in Reports:', err?.code || err?.message);
+      }
+    );
+
     return () => {
       unsubTeam();
       unsubSchedules();
       unsubAttendance();
+      unsubSessions();
+      unsubCorrections();
     };
   }, []);
 
@@ -179,12 +218,119 @@ export default function Reports() {
         filteredLogs: filteredAttendance,
         teamList,
         schedulesList,
+        sessionDocs,
+        correctionRequests,
         startDateStr,
         endDateStr,
         timeZone: DEFAULT_REPORT_TIMEZONE,
       }),
-    [filteredAttendance, teamList, schedulesList, startDateStr, endDateStr]
+    [filteredAttendance, teamList, schedulesList, sessionDocs, correctionRequests, startDateStr, endDateStr]
   );
+
+  const openAdminReviewModal = (auditCase: AuditCase) => {
+    setReviewingCase(auditCase);
+    const reqTs = auditCase.correctionRequest?.requestedCheckoutTimestamp;
+    const baseDate = reqTs
+      ? new Date(reqTs)
+      : auditCase.sessionRef.checkOutIso
+      ? new Date(auditCase.sessionRef.checkOutIso)
+      : auditCase.sessionRef.checkInIso
+      ? new Date(auditCase.sessionRef.checkInIso)
+      : new Date();
+    setAdminOutDate(baseDate.toLocaleDateString('en-CA', { timeZone: DEFAULT_REPORT_TIMEZONE }));
+    const hhmm = baseDate
+      .toLocaleTimeString('en-GB', {
+        timeZone: DEFAULT_REPORT_TIMEZONE,
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+      .slice(0, 5);
+    setAdminOutTime(auditCase.sessionRef.checkOutIso || reqTs ? hhmm : '18:00');
+    setAdminActionMode(auditCase.sessionRef.checkOutIso && !reqTs ? 'COMPLETED' : 'ADMIN_CORRECTED');
+    setAdminCorrectionReason(auditCase.correctionRequest?.reason || '');
+  };
+
+  const handleApplyAdminCorrection = async () => {
+    if (!reviewingCase) return;
+    if (!adminCorrectionReason.trim()) {
+      alert('Please enter an audit reason before saving the correction.');
+      return;
+    }
+
+    let correctedCheckoutIso: string | null = reviewingCase.sessionRef.checkOutIso || null;
+    if (adminActionMode === 'ADMIN_CORRECTED') {
+      if (!adminOutDate || !adminOutTime) {
+        alert('Please specify both checkout date and time.');
+        return;
+      }
+      const parsed = new Date(`${adminOutDate}T${adminOutTime}:00+05:30`);
+      if (isNaN(parsed.getTime())) {
+        alert('Invalid checkout date/time.');
+        return;
+      }
+      correctedCheckoutIso = parsed.toISOString();
+    }
+
+    setIsApplyingCorrection(true);
+    try {
+      const sRef = reviewingCase.sessionRef;
+      const sessionRecord: AttendanceSessionRecord = {
+        id: reviewingCase.sessionId,
+        sessionId: reviewingCase.sessionId,
+        canonicalEmployeeKey: reviewingCase.canonicalEmployeeKey,
+        employeeId: sRef.employeeId,
+        userName: sRef.employeeName,
+        userEmail: sRef.email,
+        date: sRef.checkInIso ? toReportDateKey(sRef.checkInIso, DEFAULT_REPORT_TIMEZONE) : startDateStr,
+        status: sRef.status === 'ACTIVE' ? 'CLOCKED_IN' : 'CHECKOUT_PENDING',
+        checkInLogId: sRef.checkIn?.id || null,
+        checkOutLogId: sRef.checkOut?.id || null,
+        checkInTimestamp: sRef.checkInIso,
+        checkOutTimestamp: sRef.checkOutIso,
+        checkInLocation: sRef.checkInLocation.latitude !== null && sRef.checkInLocation.longitude !== null
+          ? {
+              latitude: sRef.checkInLocation.latitude,
+              longitude: sRef.checkInLocation.longitude,
+              accuracy: 0,
+              address: sRef.checkInLocation.address || sRef.checkInLocation.coordinates || '',
+            }
+          : null,
+        checkOutLocation: sRef.checkOutLocation.latitude !== null && sRef.checkOutLocation.longitude !== null
+          ? {
+              latitude: sRef.checkOutLocation.latitude,
+              longitude: sRef.checkOutLocation.longitude,
+              accuracy: 0,
+              address: sRef.checkOutLocation.address || sRef.checkOutLocation.coordinates || '',
+            }
+          : null,
+        durationMs: sRef.durationMs,
+      };
+
+      const res = await applyAdminSessionCorrection({
+        session: sessionRecord,
+        correctedCheckoutIso,
+        correctedStatus: adminActionMode,
+        correctionReason: adminCorrectionReason.trim(),
+        adminId: userProfile?.id || userProfile?.email || 'admin',
+        adminName: userProfile?.name || 'Administrator',
+        correctionRequestId: reviewingCase.correctionRequest?.id || null,
+      });
+
+      if (res.ok) {
+        setReviewingCase(null);
+        setAdminCorrectionReason('');
+        setPdfNotice({
+          type: 'success',
+          message: `Audited correction applied for ${sRef.employeeName} (${reviewingCase.sessionId}). Original timestamps preserved.`,
+        });
+      } else {
+        alert(res.error || 'Failed to apply administrative correction.');
+      }
+    } finally {
+      setIsApplyingCorrection(false);
+    }
+  };
 
   const employeeFilterLabel = useMemo(() => {
     if (employeeFilter === 'All') return 'All Employees';
@@ -246,7 +392,7 @@ export default function Reports() {
     );
   }
 
-  const { summary, departmentBreakdown, siteBreakdown, auditItems, sessions } = report;
+  const { summary, departmentBreakdown, siteBreakdown, auditItems, auditCases, sessions } = report;
 
   return (
     <div className="space-y-6 pb-20 sm:pb-12">
@@ -504,29 +650,89 @@ export default function Reports() {
           </div>
         )}
 
-        {/* Audit Review Panel (When Flagged Sessions Exist) */}
-        {auditItems.length > 0 && (
-          <div className="p-4 rounded-xl bg-rose-950/15 border border-rose-500/25 space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-bold text-rose-300 uppercase tracking-wider">
-              <AlertTriangle className="w-4 h-4 text-rose-400" />
-              Session Audit Review ({auditItems.length} Flag{auditItems.length > 1 ? 's' : ''})
+        {/* Grouped Audit Case Review Panel (Distinguishes Cases vs Technical Findings + Admin Corrections) */}
+        {auditCases.length > 0 && (
+          <div className="p-4 rounded-xl bg-rose-950/15 border border-rose-500/25 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-rose-300 uppercase tracking-wider">
+                <AlertTriangle className="w-4 h-4 text-rose-400" />
+                Session Audit Cases ({auditCases.length} Unique Case{auditCases.length > 1 ? 's' : ''} • {auditItems.length} Technical Finding{auditItems.length > 1 ? 's' : ''})
+              </div>
+              <div className="flex items-center gap-2 text-[10px] font-mono">
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  {summary.pendingReviewCases} Pending
+                </span>
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  {summary.resolvedCases} Resolved
+                </span>
+              </div>
             </div>
-            <div className="space-y-2">
-              {auditItems.map((item) => (
+
+            <div className="space-y-2.5">
+              {auditCases.map((ac) => (
                 <div
-                  key={item.id}
-                  className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  key={ac.caseId}
+                  className="p-3 rounded-xl bg-slate-950/75 border border-slate-800 space-y-2 text-xs"
                 >
-                  <div className="min-w-0">
-                    <span className="font-semibold text-slate-100">{item.employeeName}</span>{' '}
-                    <span className="text-[11px] font-mono text-slate-400">({item.employeeId})</span>
-                    <span className="mx-1.5 text-slate-600">•</span>
-                    <span className="text-[11px] font-mono text-cyan-300">{item.timestamps}</span>
-                    <p className="text-[11px] text-slate-400 mt-0.5">{item.reason}</p>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-slate-100">{ac.employeeName}</span>
+                        <span className="text-[10.5px] font-mono text-slate-400">({ac.employeeId})</span>
+                        <span className="text-slate-600">•</span>
+                        <span className="text-[11px] font-mono text-cyan-300">{ac.timestamps}</span>
+                      </div>
+                      <p className="text-[11px] font-semibold text-rose-300 mt-0.5">{ac.primaryIssue}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                          ac.reviewStatus === 'Resolved (Admin Corrected)'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : ac.reviewStatus === 'Correction Requested'
+                            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        }`}
+                      >
+                        {ac.reviewStatus}
+                      </span>
+
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => openAdminReviewModal(ac)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-500/40 text-[10.5px] font-semibold text-cyan-300 flex items-center gap-1 cursor-pointer"
+                        >
+                          <FileEdit className="w-3 h-3" />
+                          Review / Correct
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0 w-fit">
-                    {item.reviewStatus}
-                  </span>
+
+                  {/* Individual Technical Findings Grouped Under This Session Case */}
+                  <ul className="space-y-1 pl-3 border-l-2 border-slate-800">
+                    {ac.findings.map((f, fIdx) => (
+                      <li key={fIdx} className="text-[11px] text-slate-400">
+                        <span className="font-mono text-[10px] text-slate-300 font-semibold">
+                          Finding {fIdx + 1} ({f.category.replace(/_/g, ' ')}):
+                        </span>{' '}
+                        {f.reason}
+                      </li>
+                    ))}
+                  </ul>
+
+                  {ac.correctionRequest && (
+                    <div className="p-2 rounded-lg bg-cyan-950/20 border border-cyan-500/25 text-[10.5px] text-cyan-200">
+                      Employee Correction Request ({ac.correctionRequest.status}): {ac.correctionRequest.reason}
+                      {ac.correctionRequest.requestedCheckoutTimestamp && (
+                        <span className="font-mono ml-2 text-cyan-300">
+                          [Requested Checkout: {new Date(ac.correctionRequest.requestedCheckoutTimestamp).toLocaleString('en-IN', { timeZone: DEFAULT_REPORT_TIMEZONE })}]
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -787,6 +993,121 @@ export default function Reports() {
           )}
         </div>
       </div>
+
+      {/* Auditable Administrator Attendance Review & Correction Modal */}
+      {reviewingCase && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-100">Admin Session Review &amp; Correction</h3>
+                <p className="text-xs text-slate-400 font-mono">
+                  {reviewingCase.employeeName} ({reviewingCase.employeeId}) • {reviewingCase.dateDisplay}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewingCase(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-xs space-y-1.5 font-mono">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Session ID:</span>
+                <span className="text-slate-300 truncate max-w-[260px]">{reviewingCase.sessionId}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Original Check-In:</span>
+                <span className="text-cyan-300">{reviewingCase.sessionRef.checkInTimeDisplay} ({reviewingCase.sessionRef.checkInDateDisplay})</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Original Check-Out:</span>
+                <span className="text-slate-200">
+                  {reviewingCase.sessionRef.checkOut ? `${reviewingCase.sessionRef.checkOutTimeDisplay} (${reviewingCase.sessionRef.checkOutDateDisplay})` : 'Missing Punch-Out'}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-[10px]">Check-In Location:</span>
+                <span className="text-slate-300 text-[10.5px]">
+                  {reviewingCase.sessionRef.checkInLocation.address || reviewingCase.sessionRef.checkInLocation.coordinates || 'Not available'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-300 uppercase">Administrative Action</label>
+              <select
+                value={adminActionMode}
+                onChange={(e) => setAdminActionMode(e.target.value as any)}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+              >
+                <option value="ADMIN_CORRECTED">Record Authorized Checkout Time (Admin Corrected)</option>
+                <option value="COMPLETED">Mark Existing Session Valid / Reviewed</option>
+                <option value="CANCELLED">Cancel Erroneous / Duplicate Session (Non-Destructive Void)</option>
+              </select>
+            </div>
+
+            {adminActionMode === 'ADMIN_CORRECTED' && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-300 uppercase">Checkout Date</label>
+                  <input
+                    type="date"
+                    value={adminOutDate}
+                    onChange={(e) => setAdminOutDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-300 uppercase">Checkout Time (IST)</label>
+                  <input
+                    type="time"
+                    value={adminOutTime}
+                    onChange={(e) => setAdminOutTime(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-300 uppercase">
+                Mandatory Audit Reason <span className="text-rose-400">*</span>
+              </label>
+              <textarea
+                rows={2}
+                value={adminCorrectionReason}
+                onChange={(e) => setAdminCorrectionReason(e.target.value)}
+                placeholder="State reason & evidence (original check-in/out values are permanently preserved)..."
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setReviewingCase(null)}
+                disabled={isApplyingCorrection}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyAdminCorrection}
+                disabled={isApplyingCorrection}
+                className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isApplyingCorrection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                Save Audited Correction
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

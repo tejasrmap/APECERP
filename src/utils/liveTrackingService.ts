@@ -322,10 +322,16 @@ export function aggregateLiveTrackingData(params: {
     });
   });
 
-  // 2. Index attendance records of today
+  // 2. Index attendance records of today (chronological event logs OR paired session docs)
   const attendanceByEmp: { [key: string]: any } = {};
+  const attendanceEventsByEmp: { [key: string]: any[] } = {};
   attendanceList.forEach(att => {
-    const attDate = att.date || (att.punchIn ? new Date(parseTimestamp(att.punchIn) || 0).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : '');
+    if (!att || att.isCancelled || att.status === 'CANCELLED') return;
+    const rawTs = att.timestamp || att.punchIn || att.checkInTimestamp;
+    const parsedTs = parseTimestamp(rawTs);
+    const attDate =
+      att.date ||
+      (parsedTs ? parsedTs.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : '');
     if (attDate === todayStr || !attDate) {
       const matchedProfile = resolveEmployeeIdentity(att, teamList);
       const keys: string[] = [];
@@ -338,6 +344,8 @@ export function aggregateLiveTrackingData(params: {
       const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
       uniqueKeys.forEach(k => {
         if (!attendanceByEmp[k]) attendanceByEmp[k] = att;
+        if (!attendanceEventsByEmp[k]) attendanceEventsByEmp[k] = [];
+        attendanceEventsByEmp[k].push(att);
       });
     }
   });
@@ -397,12 +405,22 @@ export function aggregateLiveTrackingData(params: {
     );
     const project = shift ? projectsList.find(p => p.id === shift.projectId) : null;
 
-    // Retrieve attendance
+    // Retrieve attendance (paired doc + raw punch event timeline)
     const attendance = attendanceByEmp[memberKey] || 
                        (empIdLower ? attendanceByEmp[empIdLower] : null) || 
                        (email ? attendanceByEmp[email] : null);
+    const empAttendanceEvents = (
+      attendanceEventsByEmp[memberKey] ||
+      (empIdLower ? attendanceEventsByEmp[empIdLower] : null) ||
+      (email ? attendanceEventsByEmp[email] : null) ||
+      []
+    )
+      .filter((e) => e.type === 'punch_in' || e.type === 'punch_out')
+      .sort((a, b) => (parseTimestamp(a.timestamp)?.getTime() || 0) - (parseTimestamp(b.timestamp)?.getTime() || 0));
+    const latestAttendancePunch =
+      empAttendanceEvents.length > 0 ? empAttendanceEvents[empAttendanceEvents.length - 1] : null;
 
-    // Determine shift & clock-in status
+    // Determine shift & clock-in status from authoritative attendance events first, then telemetry fallback
     const manualPunches = empTelemetry.filter(i => i.type === 'punch_in' || i.type === 'punch_out');
     const latestTelemetryPunch = manualPunches.length > 0 ? manualPunches[manualPunches.length - 1] : null;
 
@@ -412,6 +430,11 @@ export function aggregateLiveTrackingData(params: {
     if (attendance?.punchIn && !attendance.punchOut) {
       isClockedIn = true;
       clockInTime = parseTimestamp(attendance.punchIn);
+    } else if (latestAttendancePunch) {
+      if (latestAttendancePunch.type === 'punch_in') {
+        isClockedIn = true;
+        clockInTime = parseTimestamp(latestAttendancePunch.timestamp);
+      }
     } else if (latestTelemetryPunch && latestTelemetryPunch.type === 'punch_in') {
       isClockedIn = true;
       clockInTime = parseTimestamp(latestTelemetryPunch.timestamp);
