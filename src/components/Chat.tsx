@@ -20,6 +20,7 @@ import { supabase } from '../supabase';
 import PDFViewerModal from './PDFViewerModal';
 import ImageViewerModal from './ImageViewerModal';
 import SearchBar from './common/SearchBar';
+import { sendRemotePushNotification } from '../services/pushNotificationService';
 
 export default function Chat() {
   const { setFirestoreError, isAdmin } = useOutletContext<any>();
@@ -234,6 +235,20 @@ export default function Chat() {
         timestamp: Timestamp.now(),
         ...(selectedChat !== 'group' ? { recipientEmail: String(selectedChat.email || '').toLowerCase() } : {}),
         ...(fileUrl ? { fileUrl, fileName, fileType } : {})
+      });
+
+      void sendRemotePushNotification({
+        category: 'CHAT',
+        ...(selectedChat === 'group'
+          ? { audience: 'GROUP' as const, title: `Team Chat: ${currentUserName}` }
+          : {
+              recipientEmail: String(selectedChat.email || '').toLowerCase(),
+              recipientEmployeeId: selectedChat.employeeId || '',
+              recipientUid: selectedChat.authUid || selectedChat.userId || '',
+              title: `New Message from ${currentUserName}`,
+            }),
+        body: text.trim() || (fileName ? `Sent an attachment: ${fileName}` : 'Sent a message'),
+        deepLink: '/dashboard/workforce',
       });
     } catch (err: any) {
       console.error('Error sending message with attachment:', err);

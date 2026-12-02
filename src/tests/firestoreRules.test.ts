@@ -54,6 +54,7 @@ import {
   findActivePhoneConflict,
   normalizeEmployeePhoneStorage,
 } from '../services/teamSyncService';
+import { matchesPushTargetToken } from '../../api/notifications/push';
 
 function assert(cond: boolean, msg: string) {
   if (!cond) {
@@ -931,6 +932,21 @@ async function runSuite() {
         findActivePhoneConflict(mockRoster, '9876543210', 'emp1') === null &&
           findActivePhoneConflict(mockRoster, '9123456789') === null,
         'Phone conflict ignores self-edits and inactive records'
+      );
+      assert(
+        matchesPushTargetToken(
+          { authUid: 'uid_b', employeeId: 'APEC-2', userEmail: 'b@apec.com', profileEmail: 'b@apec.com', fcmToken: 'tok_b', enabled: true },
+          { callerUid: 'uid_a', recipientEmployeeId: 'APEC-2' }
+        ) &&
+          !matchesPushTargetToken(
+            { authUid: 'uid_a', employeeId: 'APEC-1', userEmail: 'a@apec.com', fcmToken: 'tok_a', enabled: true },
+            { callerUid: 'uid_a', audience: 'GROUP' }
+          ) &&
+          !matchesPushTargetToken(
+            { authUid: 'uid_b', employeeId: 'APEC-2', userEmail: 'b@apec.com', fcmToken: 'tok_b', enabled: false },
+            { callerUid: 'uid_a', recipientEmail: 'b@apec.com' }
+          ),
+        'FCM token matcher excludes sender/disabled tokens and routes by employeeId & email'
       );
 
       // Verify structured error classifier

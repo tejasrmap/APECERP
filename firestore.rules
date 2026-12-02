@@ -518,6 +518,11 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // FCM tokens are managed exclusively via verified server endpoints (`/api/notifications/push`).
+    match /employee_push_tokens/{deviceId} {
+      allow read, write: if isAdmin();
+    }
+
     match /messages/{id} {
       allow read: if isActiveUser() && (
         isAdmin() ||

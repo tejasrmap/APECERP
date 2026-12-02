@@ -32,6 +32,7 @@ import { collection, query, where, onSnapshot, getDocs, limit } from 'firebase/f
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { useAuth } from '../context/AuthContext';
+import { registerPushDevice } from '../services/pushNotificationService';
 import ErrorBoundary from './common/ErrorBoundary';
 import {
   SantaHat,
@@ -123,7 +124,7 @@ export default function Dashboard() {
     }
   };
 
-  // Request native/browser notification permissions
+  // Request native/browser notification permissions & register FCM device token once session is READY
   useEffect(() => {
     const requestNotificationPermission = async () => {
       if (Capacitor.isNativePlatform()) {
@@ -143,6 +144,31 @@ export default function Dashboard() {
     };
     requestNotificationPermission();
   }, []);
+
+  useEffect(() => {
+    if (status !== 'READY' || !user) return;
+    registerPushDevice({
+      user,
+      employeeId: userAccess?.employeeId || userProfile?.employeeId || '',
+      userEmail: userAccess?.employeeEmail || user.email || '',
+      profileEmail: userProfile?.email || user.email || '',
+      onNotificationTap: (deepLink) => {
+        if (deepLink && deepLink.startsWith('/')) {
+          navigate(deepLink);
+        }
+      },
+      onForegroundPush: ({ title, body, category }) => {
+        const isChatRoute = pathnameRef.current === '/dashboard/workforce';
+        if (category === 'CHAT' && isChatRoute && !document.hidden) return;
+        playChime();
+        const toastId = `push_${Date.now()}`;
+        setActiveToast({ id: toastId, title, desc: body, senderEmail: '' });
+        setTimeout(() => {
+          setActiveToast((curr) => (curr?.id === toastId ? null : curr));
+        }, 5000);
+      },
+    });
+  }, [status, user?.uid, userAccess?.employeeId, userAccess?.employeeEmail, userProfile?.email, userProfile?.employeeId]);
 
   // Listen to new direct messages globally
   useEffect(() => {
@@ -232,6 +258,10 @@ export default function Dashboard() {
       ]);
       return;
     }
+    if (!user || status !== 'READY') {
+      setNotifications([]);
+      return;
+    }
     const sortAndSet = (docsMap: globalThis.Map<string, any>) => {
       const list = Array.from(docsMap.values());
       list.sort((a: any, b: any) => {
@@ -240,6 +270,40 @@ export default function Dashboard() {
         return tB - tA;
       });
       setNotifications(list.slice(0, 8));
+    };
+
+    const listenerInitTime = Date.now();
+    const alertedIds = new Set<string>();
+    const handleNewNotificationDocs = (snapshot: any) => {
+      snapshot.docChanges().forEach((change: any) => {
+        if (change.type !== 'added' || alertedIds.has(change.doc.id)) return;
+        const data = change.doc.data() || {};
+        const tsMs = data.timestamp?.toDate ? data.timestamp.toDate().getTime() : 0;
+        if (tsMs > listenerInitTime - 5000) {
+          alertedIds.add(change.doc.id);
+          const titleText = String(data.title || 'New ERP Alert');
+          const bodyText = String(data.desc || '');
+          playChime();
+          if (Capacitor.isNativePlatform()) {
+            LocalNotifications.schedule({
+              notifications: [
+                {
+                  title: titleText,
+                  body: bodyText,
+                  id: Math.floor(Math.random() * 100000),
+                  schedule: { at: new Date(Date.now() + 50) },
+                },
+              ],
+            }).catch(() => {});
+          } else if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            new Notification(titleText, { body: bodyText, icon: '/logo.png' });
+          }
+          setActiveToast({ id: change.doc.id, title: titleText, desc: bodyText, senderEmail: '' });
+          setTimeout(() => {
+            setActiveToast((curr) => (curr?.id === change.doc.id ? null : curr));
+          }, 5000);
+        }
+      });
     };
 
     const activeEmail = (userAccess?.employeeEmail || userProfile?.email || user?.email || '').toLowerCase();
@@ -252,6 +316,7 @@ export default function Dashboard() {
           mergedMap.clear();
           snapshot.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
           sortAndSet(mergedMap);
+          handleNewNotificationDocs(snapshot);
         }, (err) => {
           console.error('Notifications listener error:', err?.code);
         })
@@ -261,6 +326,7 @@ export default function Dashboard() {
         onSnapshot(query(collection(db, 'notifications'), where('audience', '==', 'ALL'), limit(10)), (snapshot) => {
           snapshot.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
           sortAndSet(mergedMap);
+          handleNewNotificationDocs(snapshot);
         }, (err) => {
           console.warn('Global notifications listener error:', err?.code);
         })
@@ -270,15 +336,28 @@ export default function Dashboard() {
           onSnapshot(query(collection(db, 'notifications'), where('recipientEmail', '==', activeEmail), limit(10)), (snapshot) => {
             snapshot.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
             sortAndSet(mergedMap);
+            handleNewNotificationDocs(snapshot);
           }, (err) => {
             console.warn('Personal notifications listener error:', err?.code);
+          })
+        );
+      }
+      const empId = String(userAccess?.employeeId || userProfile?.employeeId || '').trim();
+      if (empId && empId !== 'APEC-MEMBER') {
+        unsubs.push(
+          onSnapshot(query(collection(db, 'notifications'), where('employeeId', '==', empId), limit(10)), (snapshot) => {
+            snapshot.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
+            sortAndSet(mergedMap);
+            handleNewNotificationDocs(snapshot);
+          }, (err) => {
+            console.warn('Employee notifications listener error:', err?.code);
           })
         );
       }
     }
 
     return () => unsubs.forEach(u => u());
-  }, [isAdmin, userAccess?.employeeEmail, userProfile?.email, user?.email]);
+  }, [status, isAdmin, user?.uid, userAccess?.employeeId, userAccess?.employeeEmail, userProfile?.email, userProfile?.employeeId]);
 
   // Redirect non-admins trying to access the main Dashboard (Overview)
   useEffect(() => {

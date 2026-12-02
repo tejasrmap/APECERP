@@ -24,6 +24,7 @@ import { auth, db } from '../firebase';
 import SearchBar from './common/SearchBar';
 import { isEmployeeActiveForScheduling } from '../utils/employeeFilter';
 import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
+import { sendRemotePushNotification } from '../services/pushNotificationService';
 
 
 interface Shift {
@@ -425,12 +426,27 @@ export default function Scheduling() {
           type: 'settings',
           timestamp: Timestamp.now()
         });
-        // Create custom notification in db
+        // Create targeted notification in db
+        const recipientEmail = String(tech?.email || '').trim().toLowerCase();
+        const notifDesc = `${tech?.name} assigned to ${proj?.name} for ${selectedDateStr} (${shiftTime})`;
         await addDoc(collection(db, 'notifications'), {
           title: 'New Dispatch Scheduled',
-          desc: `${tech?.name} assigned to ${proj?.name} for ${selectedDateStr}`,
+          desc: notifDesc,
           type: 'schedule',
+          ...(recipientEmail ? { recipientEmail, employeeEmail: recipientEmail } : {}),
+          ...(tech?.employeeId ? { employeeId: tech.employeeId } : {}),
+          ...(tech?.authUid ? { authUid: tech.authUid } : {}),
           timestamp: Timestamp.now()
+        });
+
+        void sendRemotePushNotification({
+          category: 'SCHEDULE',
+          recipientEmail,
+          recipientEmployeeId: tech?.employeeId || '',
+          recipientUid: tech?.authUid || tech?.userId || '',
+          title: 'New Dispatch Scheduled',
+          body: `You are scheduled at ${proj?.name || 'Site'} on ${selectedDateStr} (${shiftTime})`,
+          deepLink: '/dashboard/scheduling',
         });
       } else {
         setSchedules(prev => [...prev, { id: Math.random().toString(), ...shiftData }]);

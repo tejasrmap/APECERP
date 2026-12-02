@@ -1,29 +1,28 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { Capacitor } from '@capacitor/core';
-import { 
-  User, 
-  onAuthStateChanged, 
-  signInWithEmailAndPassword, 
+import {
+  User,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithCustomToken,
-  signOut, 
-  GoogleAuthProvider, 
-  signInWithPopup, 
+  signOut,
+  GoogleAuthProvider,
+  signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   sendPasswordResetEmail
 } from 'firebase/auth';
-import { 
-  collection, 
-  query, 
-  where, 
-  getDocs, 
+import {
+  collection,
+  query,
+  where,
+  getDocs,
   getDoc,
   limit,
-  onSnapshot, 
-  doc, 
-  updateDoc, 
-  Timestamp, 
-  addDoc 
+  onSnapshot,
+  doc,
+  updateDoc,
+  Timestamp,
+  addDoc
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import {
@@ -33,8 +32,10 @@ import {
   recordStructuredDiagnostic,
   UserAccessRecord,
 } from '../utils/firestoreQueryScope';
+import { resolvePortalApiEndpoint } from '../utils/portalApi';
+import { unregisterPushDevice } from '../services/pushNotificationService';
 
-export type AuthStatus = 
+export type AuthStatus =
   | 'INITIALIZING'
   | 'UNAUTHENTICATED'
   | 'AUTHENTICATING'
@@ -44,7 +45,7 @@ export type AuthStatus =
   | 'PROFILE_ERROR'
   | 'ERROR';
 
-export type ProfileErrorCode = 
+export type ProfileErrorCode =
   | 'NETWORK_TIMEOUT'
   | 'NETWORK_OFFLINE'
   | 'PROFILE_NOT_FOUND'
@@ -196,8 +197,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (userProfile?.accessRole && rolesList.length > 0) {
-      const matchedRole = rolesList.find(r => 
-        r.name?.toLowerCase() === userProfile.accessRole?.toLowerCase() || 
+      const matchedRole = rolesList.find(r =>
+        r.name?.toLowerCase() === userProfile.accessRole?.toLowerCase() ||
         r.id === userProfile.accessRole
       );
       if (matchedRole?.permissions) {
@@ -247,7 +248,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const emailLower = authUser.email ? authUser.email.toLowerCase() : '';
     const userPhone = authUser.phoneNumber || '';
-    
+
     let cleanPhone = '';
     const isVirtual = emailLower.endsWith('@apec-erp.local');
     if (isVirtual) {
@@ -412,7 +413,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // If an employee profile document was matched in Firestore
     if (matchedDoc) {
       const data = matchedDoc.data() || {};
-      
+
       const isRevoked = Boolean(data.accessRevoked || data.isAccessRevoked || data.terminated || data.isTerminated);
       if (isRevoked) {
         const revokedErr: any = new Error('ACCOUNT_REVOKED: Access denied. Your employee portal access has been revoked by administration.');
@@ -451,7 +452,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Asynchronously record lastActive timestamp using allowed self-update field
       updateDoc(doc(db, 'team', matchedDoc.id), {
         lastActive: Timestamp.now()
-      }).catch(() => {});
+      }).catch(() => { });
 
       return {
         profile: {
@@ -532,7 +533,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const currentResId = ++activeResId;
         profileResolutionCounterRef.current = currentResId;
         logAuthEvent('AUTH_USER_DETECTED', { uid: currentUser.uid, email: currentUser.email, resId: currentResId });
-        
+
         setUser(currentUser);
         setStatus('LOADING_PROFILE');
         setAuthError(null);
@@ -545,10 +546,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             logAuthEvent('PROFILE_TIMEOUT_SAFETY_TRIGGERED', { uid: currentUser.uid });
             const isOff = typeof navigator !== 'undefined' && navigator.onLine === false;
             const code: ProfileErrorCode = isOff ? 'NETWORK_OFFLINE' : 'NETWORK_TIMEOUT';
-            const msg = isOff 
-              ? 'Your device is currently offline. Please reconnect to the internet.' 
+            const msg = isOff
+              ? 'Your device is currently offline. Please reconnect to the internet.'
               : 'Profile resolution timed out. Network connection may be slow or unstable.';
-            
+
             setProfileErrorCode(code);
             setAuthError(msg);
             setDiagnosticInfo({
@@ -597,7 +598,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           logAuthEvent('PROFILE_RESOLUTION_ERROR', { code: profileErr.code });
-          
+
           const rawCode = profileErr?.code || '';
           let resolvedCode: ProfileErrorCode = 'UNKNOWN_ERROR';
           if (rawCode === 'NETWORK_TIMEOUT' || profileErr.message?.includes('TIMEOUT')) resolvedCode = 'NETWORK_TIMEOUT';
@@ -665,22 +666,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     checkRedirect();
   }, [logAuthEvent]);
 
-  const PORTAL_AUTH_ORIGIN = (import.meta as any).env?.VITE_PORTAL_API_BASE || 'https://erp.apecpowersolutions.com';
-
-  const resolvePortalAuthEndpoint = (path: string): string => {
-    if (typeof window === 'undefined') return path;
-    const origin = window.location?.origin || '';
-    if (
-      Capacitor.isNativePlatform() ||
-      origin === 'https://localhost' ||
-      origin === 'http://localhost' ||
-      origin.startsWith('capacitor://')
-    ) {
-      return `${PORTAL_AUTH_ORIGIN}${path}`;
-    }
-    return path;
-  };
-
   // Shared helper to finalize a backend custom-token login session without duplicating activity logging
   const completeCustomTokenSession = async (
     payload: { customToken: string; uid?: string; role?: string; isAdmin?: boolean },
@@ -696,7 +681,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         desc: `Authenticated user (${payload.uid}) logged into the operations terminal via ${portalLabel} portal`,
         type: 'settings',
         timestamp: Timestamp.now()
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     localStorage.removeItem('apec_isAdmin');
@@ -751,7 +736,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Trusted Backend Phone Authentication (/api/auth/phone-login) -> Custom Auth Token
       let response: Response;
       try {
-        response = await fetch(resolvePortalAuthEndpoint('/api/auth/phone-login'), {
+        response = await fetch(resolvePortalApiEndpoint('/api/auth/phone-login'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -831,7 +816,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // 1. Try trusted backend portal credential verification (/api/auth/email-login -> Custom Auth Token)
       let shouldFallbackToFirebasePassword = false;
       try {
-        const response = await fetch(resolvePortalAuthEndpoint('/api/auth/email-login'), {
+        const response = await fetch(resolvePortalApiEndpoint('/api/auth/email-login'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -970,7 +955,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // ── Complete & Immediate Logout ──
   const logout = async (): Promise<void> => {
     logAuthEvent('LOGOUT_INITIATED');
-    
+
+    // Disable device push token while auth credentials are still valid
+    await unregisterPushDevice().catch(() => { });
+
     // Invalidate any pending asynchronous resolutions
     profileResolutionCounterRef.current++;
     if (profileUnsubRef.current) {
@@ -1016,7 +1004,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (profileResolutionCounterRef.current === currentResId && statusRef.current === 'LOADING_PROFILE') {
         const isOff = typeof navigator !== 'undefined' && navigator.onLine === false;
         const code: ProfileErrorCode = isOff ? 'NETWORK_OFFLINE' : 'NETWORK_TIMEOUT';
-        const msg = isOff 
+        const msg = isOff
           ? 'Device is offline. Please check your network connection.'
           : 'Profile reload timed out. Please check your connection and try again.';
         setProfileErrorCode(code);
@@ -1027,7 +1015,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       const result = await resolveUserProfile(user);
-      
+
       if (retryTimer) {
         clearTimeout(retryTimer);
         retryTimer = null;
