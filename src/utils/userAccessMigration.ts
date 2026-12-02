@@ -221,9 +221,7 @@ export function planUserAccessMigration(input: {
     // Resolve role safely using bootstrap list + custom claims + existing user_access + team admin assignment
     const teamAccessRole = String(matchedTeam?.accessRole || matchedTeam?.roleType || '').trim();
     const teamRoleDef = teamAccessRole ? roleMap.get(teamAccessRole.toLowerCase()) : undefined;
-    const isExplicitTeamAdmin =
-      teamAccessRole.toLowerCase() === 'admin' ||
-      (matchedTeam?.email ? TRUSTED_ADMIN_EMAILS.has(matchedTeam.email.trim().toLowerCase()) : false);
+    const isExplicitTeamAdmin = teamAccessRole.toLowerCase() === 'admin';
     const isExplicitTeamManager =
       teamAccessRole.toLowerCase() === 'manager' ||
       teamRoleDef?.permissions?.viewLiveTracking === true &&

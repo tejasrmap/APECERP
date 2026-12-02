@@ -83,34 +83,237 @@ function constantTimeEquals(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-async function getFirebaseAdmin() {
-  const req = new Function('m', 'return import(m)');
-  const adminApp = await req('firebase-admin/app');
-  const adminAuth = await req('firebase-admin/auth');
-  const adminFirestore = await req('firebase-admin/firestore');
+const DELETE_SENTINEL = { __deleteField: true };
 
-  if (!adminApp.getApps().length) {
-    const rawSa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-    if (rawSa) {
-      const parsed = JSON.parse(rawSa);
-      adminApp.initializeApp({
-        credential: adminApp.credential.cert(parsed),
-        projectId: parsed.project_id || 'apec-erp',
-      });
-    } else {
-      adminApp.initializeApp({
-        credential: adminApp.applicationDefault(),
-        projectId: process.env.FIREBASE_PROJECT_ID || 'apec-erp',
-      });
-    }
+function base64Url(input: Buffer | string): string {
+  const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : input;
+  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeFsVal(v: any): any {
+  if (!v || typeof v !== 'object') return v;
+  if ('nullValue' in v) return null;
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('stringValue' in v) return String(v.stringValue);
+  if ('timestampValue' in v) return String(v.timestampValue);
+  if ('arrayValue' in v) return (v.arrayValue?.values || []).map(decodeFsVal);
+  if ('mapValue' in v) {
+    const out: Record<string, any> = {};
+    for (const [k, val] of Object.entries(v.mapValue?.fields || {})) out[k] = decodeFsVal(val);
+    return out;
   }
+  return v;
+}
 
-  const app = adminApp.getApp();
-  return {
-    adminAuth: adminAuth.getAuth(app),
-    adminDb: adminFirestore.getFirestore(app),
-    FieldValue: adminFirestore.FieldValue,
+function encodeFsVal(v: any): any {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === 'string') return { stringValue: v };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(encodeFsVal) } };
+  if (typeof v === 'object') {
+    const fields: Record<string, any> = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (val !== undefined && val !== DELETE_SENTINEL) fields[k] = encodeFsVal(val);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(v) };
+}
+
+async function createRestAdminBridge() {
+  const rawSa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!rawSa) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON environment variable is required when firebase-admin is unavailable.');
+  }
+  const sa = JSON.parse(rawSa);
+  const projectId: string = sa.project_id || process.env.FIREBASE_PROJECT_ID || 'apec-erp';
+  const nowSec = Math.floor(Date.now() / 1000);
+  const h = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const p = base64Url(JSON.stringify({
+    iss: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/firebase',
+    aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
+    iat: nowSec,
+    exp: nowSec + 3600,
+  }));
+  const sig = crypto.sign('RSA-SHA256', Buffer.from(`${h}.${p}`), sa.private_key);
+  const tokResp = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: `${h}.${p}.${base64Url(sig)}`,
+    }).toString(),
+  });
+  if (!tokResp.ok) throw new Error(`Service account OAuth2 failed (${tokResp.status})`);
+  const { access_token: token } = (await tokResp.json()) as { access_token: string };
+  const fsBase = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
+  const idpBase = `https://identitytoolkit.googleapis.com/v1/projects/${projectId}`;
+
+  const docHandle = (col: string, id: string) => ({
+    async get() {
+      const r = await fetch(`${fsBase}/${col}/${encodeURIComponent(id)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (r.status === 404) return { exists: false, id, data: () => undefined };
+      if (!r.ok) throw new Error(`Firestore GET failed (${r.status})`);
+      const json = (await r.json()) as any;
+      const out: Record<string, any> = {};
+      for (const [k, v] of Object.entries(json.fields || {})) out[k] = decodeFsVal(v);
+      return { exists: true, id, data: () => out };
+    },
+    async set(data: Record<string, any>, opts?: { merge?: boolean }) {
+      return this.patch(data, opts?.merge !== false);
+    },
+    async update(data: Record<string, any>) {
+      return this.patch(data, true);
+    },
+    async patch(data: Record<string, any>, merge = true) {
+      const fields: Record<string, any> = {};
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries(data)) {
+        if (merge) params.append('updateMask.fieldPaths', k);
+        if (v !== DELETE_SENTINEL && v !== undefined) fields[k] = encodeFsVal(v);
+      }
+      const qStr = params.toString();
+      const r = await fetch(`${fsBase}/${col}/${encodeURIComponent(id)}${qStr ? `?${qStr}` : ''}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields }),
+      });
+      if (!r.ok) throw new Error(`Firestore PATCH failed (${r.status})`);
+    },
+  });
+
+  const adminDb = {
+    collection(col: string) {
+      return {
+        doc: (id: string) => docHandle(col, id),
+        where(fieldPath: string, _op: string, values: string[]) {
+          return {
+            limit(lim: number) {
+              return {
+                async get() {
+                  const r = await fetch(`${fsBase}:runQuery`, {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      structuredQuery: {
+                        from: [{ collectionId: col }],
+                        where: {
+                          fieldFilter: {
+                            field: { fieldPath },
+                            op: 'IN',
+                            value: { arrayValue: { values: values.map((s) => ({ stringValue: s })) } },
+                          },
+                        },
+                        limit: lim,
+                      },
+                    }),
+                  });
+                  if (!r.ok) throw new Error(`Firestore runQuery failed (${r.status})`);
+                  const rows = (await r.json()) as any[];
+                  const docs = rows
+                    .filter((row) => row.document)
+                    .map((row) => {
+                      const docObj = row.document;
+                      const id = String(docObj.name).split('/').pop() || '';
+                      const out: Record<string, any> = {};
+                      for (const [k, v] of Object.entries(docObj.fields || {})) out[k] = decodeFsVal(v);
+                      return { id, data: () => out };
+                    });
+                  return { empty: docs.length === 0, size: docs.length, docs };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
   };
+
+  const adminAuth = {
+    async getUserByEmail(email: string) {
+      const r = await fetch(`${idpBase}/accounts:lookup`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: [email] }),
+      });
+      if (!r.ok) throw new Error('User lookup failed');
+      const json = (await r.json()) as any;
+      const u = json.users?.[0];
+      if (!u) throw new Error('User not found');
+      return { uid: u.localId, disabled: Boolean(u.disabled) };
+    },
+    async createUser(params: { email: string; displayName?: string; disabled?: boolean }) {
+      const r = await fetch(`${idpBase}/accounts`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: params.email,
+          displayName: params.displayName,
+          disabled: Boolean(params.disabled),
+        }),
+      });
+      if (!r.ok) throw new Error(`createUser failed (${r.status})`);
+      const json = (await r.json()) as any;
+      return { uid: json.localId };
+    },
+    async createCustomToken(uid: string, developerClaims?: Record<string, any>) {
+      const iat = Math.floor(Date.now() / 1000);
+      const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+      const payload = base64Url(JSON.stringify({
+        iss: sa.client_email,
+        sub: sa.client_email,
+        aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit',
+        iat,
+        exp: iat + 3600,
+        uid,
+        claims: developerClaims || {},
+      }));
+      const sigToken = crypto.sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), sa.private_key);
+      return `${header}.${payload}.${base64Url(sigToken)}`;
+    },
+  };
+
+  return { adminAuth, adminDb, FieldValue: { delete: () => DELETE_SENTINEL } };
+}
+
+async function getFirebaseAdmin() {
+  try {
+    const req = new Function('m', 'return import(m)');
+    const adminApp = await req('firebase-admin/app');
+    const adminAuth = await req('firebase-admin/auth');
+    const adminFirestore = await req('firebase-admin/firestore');
+
+    if (!adminApp.getApps().length) {
+      const rawSa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      if (rawSa) {
+        const parsed = JSON.parse(rawSa);
+        adminApp.initializeApp({
+          credential: adminApp.credential.cert(parsed),
+          projectId: parsed.project_id || 'apec-erp',
+        });
+      } else {
+        adminApp.initializeApp({
+          credential: adminApp.applicationDefault(),
+          projectId: process.env.FIREBASE_PROJECT_ID || 'apec-erp',
+        });
+      }
+    }
+
+    const app = adminApp.getApp();
+    return {
+      adminAuth: adminAuth.getAuth(app),
+      adminDb: adminFirestore.getFirestore(app),
+      FieldValue: adminFirestore.FieldValue,
+    };
+  } catch {
+    return createRestAdminBridge();
+  }
 }
 
 async function checkAndIncrementRateLimit(
@@ -199,11 +402,11 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       return;
     }
 
-    // Retrieve employee doc with backend Admin privileges
+    // Retrieve employee doc with backend Admin privileges (limit 2 to detect ambiguous duplicates)
     const teamSnap = await adminDb
       .collection('team')
       .where('phone', 'in', candidates)
-      .limit(1)
+      .limit(2)
       .get();
 
     if (teamSnap.empty) {
@@ -211,6 +414,14 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       res.status(401).json({
         code: 'INVALID_CREDENTIALS',
         error: 'Invalid mobile number or portal password.',
+      });
+      return;
+    }
+
+    if (teamSnap.docs.length > 1) {
+      res.status(403).json({
+        code: 'IDENTITY_CONFLICT',
+        error: 'Multiple employee records share this phone number. Contact administration for identity resolution.',
       });
       return;
     }
@@ -308,7 +519,6 @@ export default async function handler(req: HttpReq, res: HttpRes) {
     const empEmail = realEmail || virtualEmail;
     const isAdminFlag =
       accessData?.role === 'ADMIN' ||
-      TRUSTED_ADMIN_EMAILS.has(realEmail) ||
       String(empData.accessRole || empData.roleType || '').toLowerCase() === 'admin';
     const roleTier = isAdminFlag
       ? 'ADMIN'

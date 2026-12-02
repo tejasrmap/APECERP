@@ -207,6 +207,29 @@ async function main() {
     }
   }
 
+  // Also ensure every active/inactive team record has non-sensitive directory & public pass projections
+  const { buildTeamDirectoryProjection, buildPublicEmployeePassProjection } = await import(
+    '../src/utils/firestoreQueryScope'
+  );
+  for (const td of teamDocs) {
+    batch.set(
+      adminDb.collection('team_directory').doc(td.id),
+      buildTeamDirectoryProjection(td, td.id),
+      { merge: true }
+    );
+    ops++;
+    const pass = buildPublicEmployeePassProjection(td, td.id);
+    if (pass.employeeId) {
+      batch.set(adminDb.collection('public_employee_passes').doc(pass.employeeId), pass, { merge: true });
+      ops++;
+    }
+    if (ops >= 400) {
+      await batch.commit();
+      batch = adminDb.batch();
+      ops = 0;
+    }
+  }
+
   if (ops > 0) {
     await batch.commit();
   }
