@@ -664,6 +664,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     checkRedirect();
   }, [logAuthEvent]);
 
+  // Shared helper to finalize a backend custom-token login session without duplicating activity logging
+  const completeCustomTokenSession = async (
+    payload: { customToken: string; uid?: string; role?: string; isAdmin?: boolean },
+    portalLabel: 'phone' | 'email'
+  ): Promise<{ success: boolean; isAdmin: boolean }> => {
+    if (!auth) throw new Error('Firebase authentication is not configured in this environment.');
+    await signInWithCustomToken(auth, payload.customToken);
+    const resolvedIsAdmin = Boolean(payload.isAdmin || payload.role === 'ADMIN');
+
+    if (db) {
+      addDoc(collection(db, 'activities'), {
+        title: 'User logged in',
+        desc: `Authenticated user (${payload.uid}) logged into the operations terminal via ${portalLabel} portal`,
+        type: 'settings',
+        timestamp: Timestamp.now()
+      }).catch(() => {});
+    }
+
+    localStorage.removeItem('apec_isAdmin');
+    setIsAdmin(resolvedIsAdmin);
+
+    return { success: true, isAdmin: resolvedIsAdmin };
+  };
+
   // ── Login with Phone Number & Password ──
   const loginWithPhone = async (phone: string, portalPass: string): Promise<{ success: boolean; isAdmin: boolean }> => {
     if (isAuthenticatingRef.current) {
@@ -740,23 +764,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw authFail;
       }
 
-      await signInWithCustomToken(auth, payload.customToken);
-      const resolvedIsAdmin = Boolean(payload.isAdmin || payload.role === 'ADMIN');
-
-      // Record audit activity after authenticated custom-token session is established
-      if (db) {
-        addDoc(collection(db, 'activities'), {
-          title: 'User logged in',
-          desc: `Authenticated user (${payload.uid}) logged into the operations terminal via phone portal`,
-          type: 'settings',
-          timestamp: Timestamp.now()
-        }).catch(() => {});
-      }
-
-      localStorage.removeItem('apec_isAdmin');
-      setIsAdmin(resolvedIsAdmin);
-
-      return { success: true, isAdmin: resolvedIsAdmin };
+      return completeCustomTokenSession(payload, 'phone');
     } catch (err: any) {
       logAuthEvent('LOGIN_PHONE_ERROR', { code: err.code });
       let friendlyMsg = err.message || 'Login failed. Please check your credentials.';
@@ -798,12 +806,67 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error('Please enter a valid corporate email address.');
       }
 
-      if (!portalPass || !portalPass.trim()) {
+      const trimmedPass = portalPass ? portalPass.trim() : '';
+      if (!trimmedPass) {
         throw new Error('Please enter your portal login password.');
       }
 
-      // Sign in with Firebase Auth directly; authoritative admin status is resolved via user_access/{uid}
-      await signInWithEmailAndPassword(auth, cleanEmail, portalPass.trim());
+      // 1. Try trusted backend portal credential verification (/api/auth/email-login -> Custom Auth Token)
+      let shouldFallbackToFirebasePassword = false;
+      try {
+        const response = await fetch('/api/auth/email-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: cleanEmail,
+            password: trimmedPass,
+          }),
+        });
+
+        const contentType = response.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const payload = await response.json().catch(() => ({}));
+          if (response.ok && payload?.customToken) {
+            return completeCustomTokenSession(payload, 'email');
+          }
+
+          // Never bypass explicit account deactivation, rate limits, or identity conflicts
+          if (response.status === 403 || response.status === 429) {
+            const blockedErr: any = new Error(payload?.error || 'Account access denied.');
+            blockedErr.code = payload?.code || 'ACCOUNT_BLOCKED';
+            throw blockedErr;
+          }
+
+          if (response.status === 404 || payload?.canFallbackFirebaseAuth) {
+            shouldFallbackToFirebasePassword = true;
+          } else {
+            const authFail: any = new Error(payload?.error || 'Email or password is incorrect.');
+            authFail.code = payload?.code || 'INVALID_CREDENTIALS';
+            throw authFail;
+          }
+        } else {
+          shouldFallbackToFirebasePassword = true;
+        }
+      } catch (backendErr: any) {
+        if (
+          backendErr?.code === 'ACCOUNT_REVOKED' ||
+          backendErr?.code === 'ACCOUNT_INACTIVE' ||
+          backendErr?.code === 'RATE_LIMITED' ||
+          backendErr?.code === 'IDENTITY_CONFLICT' ||
+          backendErr?.code === 'ACCOUNT_BLOCKED'
+        ) {
+          throw backendErr;
+        }
+        // Network / host-without-API fallback allows Firebase Email+Password accounts to proceed
+        shouldFallbackToFirebasePassword = true;
+      }
+
+      if (!shouldFallbackToFirebasePassword) {
+        throw new Error('Email or password is incorrect.');
+      }
+
+      // 2. Fallback to Firebase Auth Email/Password (covers Forgot-Password resets and Auth-only admins)
+      await signInWithEmailAndPassword(auth, cleanEmail, trimmedPass);
       localStorage.removeItem('apec_isAdmin');
 
       return { success: true, isAdmin: ADMIN_EMAILS.includes(cleanEmail) };

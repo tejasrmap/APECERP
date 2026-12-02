@@ -9,6 +9,10 @@
       "destination": "/privacy.html"
     },
     {
+      "source": "/api/auth/email-login",
+      "destination": "/api/auth/phone-login"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

@@ -356,8 +356,8 @@ export default function TeamControl() {
     const willBeActive = !(newAccessRevoked || newTerminated || newStatus === 'Inactive');
     const normalizedNewPhone = normalizeEmployeePhoneStorage(newPhone);
     const phoneDigits = normalizedNewPhone.replace(/\D/g, '');
-    if (willBeActive && newPassword.trim() && phoneDigits.length < 10) {
-      alert('A valid 10-digit mobile number is required for active employees to sign in.');
+    if (newPhone.trim() && normalizedNewPhone !== 'N/A' && phoneDigits.length < 10) {
+      alert('Please enter a valid 10-digit mobile number or leave it blank.');
       return;
     }
     if (willBeActive && phoneDigits.length >= 10) {

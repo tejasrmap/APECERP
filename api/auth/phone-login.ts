@@ -384,6 +384,25 @@ async function checkAndIncrementRateLimit(
   return { blocked: false, retryAfterSec: 0 };
 }
 
+function verifyStoredCredential(empData: Record<string, any>, password: string): {
+  matches: boolean;
+  needsMigration: boolean;
+} {
+  if (typeof empData.password === 'string' && empData.password.trim()) {
+    return {
+      matches: constantTimeEquals(password, empData.password.trim()),
+      needsMigration: true,
+    };
+  }
+  if (typeof empData.passwordHash === 'string' && empData.passwordHash.startsWith('scrypt$')) {
+    return {
+      matches: verifyPasswordScrypt(password, empData.passwordHash),
+      needsMigration: false,
+    };
+  }
+  return { matches: false, needsMigration: false };
+}
+
 export default async function handler(req: HttpReq, res: HttpRes) {
   res.setHeader('Cache-Control', 'no-store');
 
@@ -393,11 +412,22 @@ export default async function handler(req: HttpReq, res: HttpRes) {
   }
 
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
-  const rawPhone = String(body.phone || '');
+  const rawPhone = String(body.phone || '').trim();
+  const rawInputEmail = String(body.email || '').trim();
+  const cleanInputEmail = rawInputEmail.toLowerCase();
   const password = String(body.password || '').trim();
+  const isEmailMode = Boolean(cleanInputEmail && !rawPhone);
 
   const { cleanUserPhone, candidates } = normalizeIndianPhoneCandidates(rawPhone);
-  if (cleanUserPhone.length < 10 || !password) {
+  if (isEmailMode) {
+    if (!cleanInputEmail.includes('@') || !password) {
+      res.status(400).json({
+        code: 'INVALID_INPUT',
+        error: 'A valid corporate email address and password are required.',
+      });
+      return;
+    }
+  } else if (cleanUserPhone.length < 10 || !password) {
     res.status(400).json({
       code: 'INVALID_INPUT',
       error: 'A valid 10-digit mobile number and password are required.',
@@ -409,9 +439,10 @@ export default async function handler(req: HttpReq, res: HttpRes) {
   const clientIp = Array.isArray(forwarded)
     ? forwarded[0]
     : String(forwarded || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+  const rateLimitIdentity = isEmailMode ? `email:${cleanInputEmail}` : cleanUserPhone;
   const rateLimitKey = crypto
     .createHash('sha256')
-    .update(`${cleanUserPhone}:${clientIp}`)
+    .update(`${rateLimitIdentity}:${clientIp}`)
     .digest('hex')
     .slice(0, 32);
 
@@ -428,19 +459,25 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       return;
     }
 
-    // Retrieve employee doc with backend Admin privileges; partition active vs inactive so old inactive docs don't trigger conflicts
-    const teamSnap = await adminDb
-      .collection('team')
-      .where('phone', 'in', candidates)
-      .limit(10)
-      .get();
+    const emailQueryVariants = Array.from(new Set([cleanInputEmail, rawInputEmail]));
+    const teamSnap = isEmailMode
+      ? await adminDb.collection('team').where('email', 'in', emailQueryVariants).limit(10).get()
+      : await adminDb.collection('team').where('phone', 'in', candidates).limit(10).get();
 
     if (teamSnap.empty) {
       await checkAndIncrementRateLimit(adminDb, rateLimitKey, true);
-      res.status(401).json({
-        code: 'INVALID_CREDENTIALS',
-        error: 'Invalid mobile number or portal password.',
-      });
+      if (isEmailMode) {
+        res.status(404).json({
+          code: 'TEAM_NOT_FOUND',
+          canFallbackFirebaseAuth: true,
+          error: 'No team profile found for this email.',
+        });
+      } else {
+        res.status(401).json({
+          code: 'INVALID_CREDENTIALS',
+          error: 'Invalid mobile number or portal password.',
+        });
+      }
       return;
     }
 
@@ -454,74 +491,107 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       );
 
     const activeDocs = teamSnap.docs.filter((docSnap: any) => !isRevokedOrInactive(docSnap.data() || {}));
-    if (activeDocs.length > 1) {
-      res.status(403).json({
-        code: 'IDENTITY_CONFLICT',
-        error: 'Multiple active employee records share this phone number. Contact administration for identity resolution.',
-      });
-      return;
-    }
 
-    const teamDoc = activeDocs[0] || teamSnap.docs[0];
-    const empData = teamDoc.data() || {};
-
-    if (
-      empData.accessRevoked ||
-      empData.isAccessRevoked ||
-      empData.terminated ||
-      empData.isTerminated
-    ) {
-      res.status(403).json({
-        code: 'ACCOUNT_REVOKED',
-        error: 'Portal access has been revoked by administration.',
-      });
-      return;
-    }
-
-    if (String(empData.status || '').toLowerCase() === 'inactive') {
-      res.status(403).json({
-        code: 'ACCOUNT_INACTIVE',
-        error: 'Your employee account is currently inactive.',
-      });
-      return;
-    }
-
-    // Check explicit/pending `password` first (handles new hires & admin resets cleanly), then salted `passwordHash`.
-    let passwordMatches = false;
-    let credentialRotationRecommended = false;
-
-    if (typeof empData.password === 'string' && empData.password.trim()) {
-      passwordMatches = constantTimeEquals(password, empData.password.trim());
-      if (passwordMatches) {
-        // Migrate verified credential into salted scrypt hash and remove plaintext password
-        credentialRotationRecommended = true;
-        await adminDb.collection('team').doc(teamDoc.id).update({
-          passwordHash: hashPasswordScrypt(password),
-          password: FieldValue.delete(),
-          passwordMigratedAt: new Date().toISOString(),
+    if (activeDocs.length === 0) {
+      const blockedData = teamSnap.docs[0].data() || {};
+      if (
+        blockedData.accessRevoked ||
+        blockedData.isAccessRevoked ||
+        blockedData.terminated ||
+        blockedData.isTerminated
+      ) {
+        res.status(403).json({
+          code: 'ACCOUNT_REVOKED',
+          error: 'Portal access has been revoked by administration.',
+        });
+      } else {
+        res.status(403).json({
+          code: 'ACCOUNT_INACTIVE',
+          error: 'Your employee account is currently inactive.',
         });
       }
-    } else if (typeof empData.passwordHash === 'string' && empData.passwordHash.startsWith('scrypt$')) {
-      passwordMatches = verifyPasswordScrypt(password, empData.passwordHash);
+      return;
     }
 
-    if (!passwordMatches) {
-      await checkAndIncrementRateLimit(adminDb, rateLimitKey, true);
-      res.status(401).json({
-        code: 'INVALID_CREDENTIALS',
-        error: 'Invalid mobile number or portal password.',
+    let teamDoc: any;
+    let empData: Record<string, any>;
+    let credentialRotationRecommended = false;
+
+    if (!isEmailMode) {
+      if (activeDocs.length > 1) {
+        res.status(403).json({
+          code: 'IDENTITY_CONFLICT',
+          error: 'Multiple active employee records share this phone number. Contact administration for identity resolution.',
+        });
+        return;
+      }
+      teamDoc = activeDocs[0];
+      empData = teamDoc.data() || {};
+      const check = verifyStoredCredential(empData, password);
+      if (!check.matches) {
+        await checkAndIncrementRateLimit(adminDb, rateLimitKey, true);
+        res.status(401).json({
+          code: 'INVALID_CREDENTIALS',
+          error: 'Invalid mobile number or portal password.',
+        });
+        return;
+      }
+      credentialRotationRecommended = check.needsMigration;
+    } else {
+      const verifiedMatches = activeDocs
+        .map((docSnap: any) => ({
+          docSnap,
+          data: docSnap.data() || {},
+          check: verifyStoredCredential(docSnap.data() || {}, password),
+        }))
+        .filter((entry: any) => entry.check.matches);
+
+      if (verifiedMatches.length === 0) {
+        await checkAndIncrementRateLimit(adminDb, rateLimitKey, true);
+        res.status(401).json({
+          code: 'INVALID_CREDENTIALS',
+          canFallbackFirebaseAuth: true,
+          error: 'Email or password is incorrect. Please verify your credentials.',
+        });
+        return;
+      }
+
+      if (verifiedMatches.length > 1) {
+        res.status(403).json({
+          code: 'IDENTITY_CONFLICT',
+          error: 'Multiple active accounts share this email and password. Please sign in using your unique Mobile Number.',
+        });
+        return;
+      }
+
+      teamDoc = verifiedMatches[0].docSnap;
+      empData = verifiedMatches[0].data;
+      credentialRotationRecommended = verifiedMatches[0].check.needsMigration;
+    }
+
+    if (credentialRotationRecommended) {
+      await adminDb.collection('team').doc(teamDoc.id).update({
+        passwordHash: hashPasswordScrypt(password),
+        password: FieldValue.delete(),
+        passwordMigratedAt: new Date().toISOString(),
       });
-      return;
     }
 
     // Resolve or provision authoritative, per-employee Firebase Auth UID (prevent shared-email UID hijacking)
-    const virtualEmail = `${cleanUserPhone}@apec-erp.local`;
-    const rawEmail = typeof empData.email === 'string' ? empData.email.trim() : '';
-    const realEmail = rawEmail.toLowerCase();
+    const docPhoneDigits = String(empData.phone || '').replace(/\D/g, '').slice(-10);
+    const virtualIdentity =
+      cleanUserPhone.length >= 10
+        ? cleanUserPhone
+        : docPhoneDigits.length >= 10
+        ? `91${docPhoneDigits}`
+        : teamDoc.id.toLowerCase();
+    const virtualEmail = `${virtualIdentity}@apec-erp.local`;
+    const rawEmpEmail = typeof empData.email === 'string' ? empData.email.trim() : '';
+    const realEmail = rawEmpEmail.toLowerCase();
     let isRealEmailExclusive = false;
     if (realEmail && realEmail.includes('@') && !realEmail.endsWith('@apec-erp.local')) {
       try {
-        const emailVariants = Array.from(new Set([realEmail, rawEmail]));
+        const emailVariants = Array.from(new Set([realEmail, rawEmpEmail]));
         const emailTeamSnap = await adminDb
           .collection('team')
           .where('email', 'in', emailVariants)
@@ -563,12 +633,22 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       } catch {}
     }
     if (!uid) {
-      const created = await adminAuth.createUser({
-        email: virtualEmail,
-        displayName: String(empData.name || empData.fullName || 'APEC Employee'),
-        disabled: false,
-      });
-      uid = created.uid;
+      const targetCreateEmail = isRealEmailExclusive && realEmail && isEmailMode ? realEmail : virtualEmail;
+      try {
+        const created = await adminAuth.createUser({
+          email: targetCreateEmail,
+          displayName: String(empData.name || empData.fullName || 'APEC Employee'),
+          disabled: false,
+        });
+        uid = created.uid;
+      } catch {
+        const createdFallback = await adminAuth.createUser({
+          email: virtualEmail,
+          displayName: String(empData.name || empData.fullName || 'APEC Employee'),
+          disabled: false,
+        });
+        uid = createdFallback.uid;
+      }
     }
 
     // Verify authoritative user_access record
@@ -625,7 +705,8 @@ export default async function handler(req: HttpReq, res: HttpRes) {
     const customToken = await adminAuth.createCustomToken(uid, {
       role: roleTier,
       admin: roleTier === 'ADMIN',
-      phoneAuth: true,
+      phoneAuth: !isEmailMode,
+      emailAuth: isEmailMode,
     });
 
     res.status(200).json({
@@ -638,7 +719,7 @@ export default async function handler(req: HttpReq, res: HttpRes) {
   } catch (err: any) {
     res.status(500).json({
       code: 'BACKEND_AUTH_FAILED',
-      error: err?.message || 'Phone authentication backend error.',
+      error: err?.message || 'Portal authentication backend error.',
     });
   }
 }
