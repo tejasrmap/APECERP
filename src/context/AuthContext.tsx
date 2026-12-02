@@ -172,6 +172,16 @@ function readCachedSession(uid: string): { profile: any; access: UserAccessRecor
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CachedUiSession;
     if (!parsed || parsed.uid !== uid || !parsed.profile) return null;
+    // Heal any previously-cached synthesized fallback so real team records load cleanly
+    if (
+      parsed.profile.isSynthesizedFallback ||
+      (parsed.profile.id === uid &&
+        !parsed.profile.employeeId &&
+        parsed.profile.role === 'Managing Director / Administrator')
+    ) {
+      localStorage.removeItem(CACHED_SESSION_KEY);
+      return null;
+    }
     return {
       profile: parsed.profile,
       access: parsed.access || null,
@@ -187,6 +197,7 @@ function writeCachedSession(
   result: { profile: any; access: UserAccessRecord | null; isAdm: boolean }
 ): void {
   if (!uid || typeof localStorage === 'undefined') return;
+  if (result.profile?.isSynthesizedFallback) return;
   try {
     const payload: CachedUiSession = {
       uid,
@@ -364,10 +375,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Step 1: Read authoritative `user_access/{uid}` document
     let resolvedAccess: UserAccessRecord | null = null;
+    let accessLookupTimedOut = false;
     try {
       const accessSnap = await withTimeout(
         getDoc(doc(db, 'user_access', authUser.uid)),
-        2500,
+        4500,
         'User access lookup'
       );
       if (accessSnap.exists()) {
@@ -392,6 +404,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (accessErr: any) {
       if (accessErr?.code === 'ACCOUNT_REVOKED') throw accessErr;
+      if (accessErr?.code === 'NETWORK_TIMEOUT') accessLookupTimedOut = true;
       if (accessErr?.code === 'permission-denied') {
         recordStructuredDiagnostic(classifyErpError(accessErr, 'AuthContext', 'read-user-access'));
       }
@@ -402,63 +415,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? resolvedAccess.employeeEmail
         : (!isVirtual ? emailLower : '');
 
-    // Prepare candidate lookups in parallel
+    // Fast O(1) path first when authoritative `teamDocId` is present; parallel fallback only if needed
     let matchedDoc: any = null;
     let sawPermissionDenied = false;
+    let profileLookupTimedOut = false;
 
     try {
-      const queries: Promise<any>[] = [];
-
-      // Query 0: Direct doc lookup by authoritative `teamDocId` from `user_access`
       if (resolvedAccess?.teamDocId) {
-        queries.push(
-          getDoc(doc(db, 'team', resolvedAccess.teamDocId))
-            .then(s => s.exists() ? s : null)
-            .catch((e) => {
-              if (e?.code === 'permission-denied') sawPermissionDenied = true;
-              return null;
-            })
-        );
+        try {
+          const directSnap = await withTimeout(
+            getDoc(doc(db, 'team', resolvedAccess.teamDocId)),
+            4500,
+            'Direct team profile lookup'
+          );
+          if (directSnap.exists()) {
+            matchedDoc = directSnap;
+          }
+        } catch (directErr: any) {
+          if (directErr?.code === 'permission-denied') sawPermissionDenied = true;
+          if (directErr?.code === 'NETWORK_TIMEOUT') profileLookupTimedOut = true;
+        }
       }
 
-      // Query 1: Direct doc lookup by UID
-      if (authUser.uid && authUser.uid !== resolvedAccess?.teamDocId) {
-        queries.push(
-          getDoc(doc(db, 'team', authUser.uid))
-            .then(s => s.exists() ? s : null)
-            .catch((e) => {
-              if (e?.code === 'permission-denied') sawPermissionDenied = true;
-              return null;
-            })
-        );
-      }
+      if (!matchedDoc) {
+        const queries: Promise<any>[] = [];
 
-      // Query 2: Email query (corporate email from Auth or `user_access.employeeEmail`)
-      if (effectiveLookupEmail) {
-        queries.push(
-          getDocs(query(collection(db, 'team'), where('email', '==', effectiveLookupEmail), limit(1)))
-            .then(s => !s.empty ? s.docs[0] : null)
-            .catch((e) => {
-              if (e?.code === 'permission-denied') sawPermissionDenied = true;
-              return null;
-            })
-        );
-      }
-
-      // Query 3: Phone candidates batched query (single roundtrip)
-      if (cleanPhone && (!resolvedAccess || resolvedAccess.role === 'ADMIN' || !resolvedAccess.teamDocId)) {
-        const last10 = cleanPhone.slice(-10);
-        const candidates = Array.from(new Set([
-          cleanPhone,
-          '+' + cleanPhone,
-          last10,
-          '+91' + last10,
-          '91' + last10
-        ])).filter(p => p.length >= 10);
-
-        if (candidates.length > 0) {
+        // Query 1: Direct doc lookup by UID
+        if (authUser.uid && authUser.uid !== resolvedAccess?.teamDocId) {
           queries.push(
-            getDocs(query(collection(db, 'team'), where('phone', 'in', candidates), limit(1)))
+            getDoc(doc(db, 'team', authUser.uid))
+              .then(s => s.exists() ? s : null)
+              .catch((e) => {
+                if (e?.code === 'permission-denied') sawPermissionDenied = true;
+                return null;
+              })
+          );
+        }
+
+        // Query 2: Email query (corporate email from Auth or `user_access.employeeEmail`)
+        if (effectiveLookupEmail) {
+          queries.push(
+            getDocs(query(collection(db, 'team'), where('email', '==', effectiveLookupEmail), limit(1)))
               .then(s => !s.empty ? s.docs[0] : null)
               .catch((e) => {
                 if (e?.code === 'permission-denied') sawPermissionDenied = true;
@@ -466,18 +463,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               })
           );
         }
-      }
 
-      // Execute all lookups simultaneously with a 3500ms ceiling
-      const results = await withTimeout(Promise.all(queries), 3500, 'Employee profile lookups');
-      for (const res of results) {
-        if (res) {
-          matchedDoc = res;
-          break;
+        // Query 3: Phone candidates batched query (single roundtrip)
+        if (cleanPhone && (!resolvedAccess || resolvedAccess.role === 'ADMIN' || !resolvedAccess.teamDocId)) {
+          const last10 = cleanPhone.slice(-10);
+          const candidates = Array.from(new Set([
+            cleanPhone,
+            '+' + cleanPhone,
+            last10,
+            '+91' + last10,
+            '91' + last10
+          ])).filter(p => p.length >= 10);
+
+          if (candidates.length > 0) {
+            queries.push(
+              getDocs(query(collection(db, 'team'), where('phone', 'in', candidates), limit(1)))
+                .then(s => !s.empty ? s.docs[0] : null)
+                .catch((e) => {
+                  if (e?.code === 'permission-denied') sawPermissionDenied = true;
+                  return null;
+                })
+            );
+          }
+        }
+
+        if (queries.length > 0) {
+          const settled = await withTimeout(Promise.allSettled(queries), 4500, 'Employee profile lookups');
+          for (const res of settled) {
+            if (res.status === 'fulfilled' && res.value) {
+              matchedDoc = res.value;
+              break;
+            }
+          }
         }
       }
     } catch (err: any) {
-      if (err?.code === 'permission-denied') {
+      if (err?.code === 'NETWORK_TIMEOUT') {
+        profileLookupTimedOut = true;
+      } else if (err?.code === 'permission-denied') {
         const diag = classifyErpError(err, 'AuthContext', 'profile-lookup');
         recordStructuredDiagnostic(diag);
         const permErr: any = new Error('PERMISSION_DENIED: Access to employee directory denied by security rules.');
@@ -543,11 +566,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    // Fallback for designated system administrators without an explicit team record
-    if (isAdminEmail || isAdminPhone || claimsIsAdmin || resolvedAccess?.role === 'ADMIN') {
+    // If lookups timed out before completing, surface timeout rather than fabricating a partial admin fallback
+    if (profileLookupTimedOut || accessLookupTimedOut) {
+      const timeoutErr: any = new Error('NETWORK_TIMEOUT: Profile lookup timed out. Retrying will load your full employee record.');
+      timeoutErr.code = 'NETWORK_TIMEOUT';
+      throw timeoutErr;
+    }
+
+    // Fallback ONLY for designated system administrators without an explicit team record
+    if ((isAdminEmail || isAdminPhone || claimsIsAdmin || resolvedAccess?.role === 'ADMIN') && !resolvedAccess?.teamDocId) {
       return {
         profile: {
           id: authUser.uid,
+          isSynthesizedFallback: true,
           name: authUser.displayName || 'System Administrator',
           email: resolvedAccess?.employeeEmail || authUser.email || (isAdminPhone ? '+91 84999 03275' : 'admin@apecpowersolutions.com'),
           role: 'Managing Director / Administrator',

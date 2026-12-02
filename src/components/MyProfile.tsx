@@ -32,16 +32,24 @@ export default function MyProfile() {
   const [loading, setLoading] = useState(!ctxProfile);
   const [error, setError] = useState<string | null>(null);
 
-  // Fetch own profile directly from Firestore when context profile is unavailable
+  // Hydrate immediately from context if available, and fetch full team HR details whenever
+  // the context profile is partial (cached session or synthesized fallback).
   useEffect(() => {
+    const hasFullHrDetails = Boolean(
+      ctxProfile &&
+        !ctxProfile.isSynthesizedFallback &&
+        ('pan' in ctxProfile || 'aadharNumber' in ctxProfile || 'fatherName' in ctxProfile)
+    );
     if (ctxProfile) {
       setProfile(ctxProfile);
       setLoading(false);
+    }
+    if (hasFullHrDetails) {
       return;
     }
 
     const fetchOwnProfile = async () => {
-      setLoading(true);
+      if (!ctxProfile) setLoading(true);
       setError(null);
 
       if (!db || !auth?.currentUser) {
