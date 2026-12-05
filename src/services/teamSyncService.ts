@@ -3,7 +3,9 @@ import {
   deleteField,
   doc,
   getDocs,
+  query,
   Timestamp,
+  where,
   writeBatch,
   Firestore,
 } from 'firebase/firestore';
@@ -11,9 +13,11 @@ import {
   buildPublicEmployeePassProjection,
   buildTeamDirectoryProjection,
   ErpRoleTier,
+  isEmployeeBlockedRecord,
   normalizeCanonicalEmployeeKey,
 } from '../utils/firestoreQueryScope';
 import { TRUSTED_ADMIN_EMAILS } from '../utils/userAccessMigration';
+import { resolvePortalApiEndpoint } from '../utils/portalApi';
 
 /**
  * Normalizes a portal phone number for consistent Firestore lookup & storage.
@@ -46,14 +50,7 @@ export function findActivePhoneConflict(
   return (
     teamMembers.find((member) => {
       if (!member || (excludeTeamDocId && member.id === excludeTeamDocId)) return false;
-      const isInactiveOrRevoked = Boolean(
-        member.accessRevoked ||
-          member.isAccessRevoked ||
-          member.terminated ||
-          member.isTerminated ||
-          String(member.status || '').toLowerCase() === 'inactive'
-      );
-      if (isInactiveOrRevoked) return false;
+      if (isEmployeeBlockedRecord(member)) return false;
       const memberDigits = String(member.phone || '').replace(/\D/g, '');
       return memberDigits.length >= 10 && memberDigits.slice(-10) === targetLast10;
     }) || null
@@ -137,17 +134,26 @@ export async function syncEmployeeAcrossSecurityCollections(
     );
   }
 
-  // Update `user_access/{uid}` atomically whenever the employee's Firebase Auth UID is linked
-  const linkedUid = String(sanitizedTeamWrite.authUid || sanitizedTeamWrite.userId || '').trim();
+  // Update `user_access/{uid}` atomically for explicit UID AND any UIDs linked via `teamDocId`
+  const explicitUid = String(sanitizedTeamWrite.authUid || sanitizedTeamWrite.userId || '').trim();
+  const linkedUids = new Set<string>(explicitUid ? [explicitUid] : []);
+  if (!explicitUid) {
+    try {
+      const uaSnap = await getDocs(
+        query(collection(db, 'user_access'), where('teamDocId', '==', teamDocId))
+      );
+      uaSnap.docs.forEach((d) => linkedUids.add(d.id));
+      if (uaSnap.docs.length > 0 && !sanitizedTeamWrite.authUid) {
+        batch.set(teamRef, { authUid: uaSnap.docs[0].id }, { merge: true });
+      }
+    } catch {
+      // Non-fatal if `user_access` list isn't readable in non-admin context
+    }
+  }
+
   let userAccessSynced = false;
-  if (linkedUid) {
-    const isActive = !(
-      sanitizedTeamWrite.accessRevoked ||
-      sanitizedTeamWrite.isAccessRevoked ||
-      sanitizedTeamWrite.terminated ||
-      sanitizedTeamWrite.isTerminated ||
-      String(sanitizedTeamWrite.status || '').toLowerCase() === 'inactive'
-    );
+  const isActive = !isEmployeeBlockedRecord(sanitizedTeamWrite);
+  if (linkedUids.size > 0) {
     const roleTier = resolveTierFromAccessRole(
       sanitizedTeamWrite.accessRole || sanitizedTeamWrite.roleType,
       sanitizedTeamWrite.email
@@ -160,26 +166,28 @@ export async function syncEmployeeAcrossSecurityCollections(
       ? sanitizedTeamWrite.managedDepartments
       : [];
 
-    batch.set(
-      doc(db, 'user_access', linkedUid),
-      {
-        uid: linkedUid,
-        role: roleTier,
-        active: isActive,
-        employeeId: empId,
-        canonicalEmployeeKey: normalizeCanonicalEmployeeKey(empId || sanitizedTeamWrite.email || teamDocId),
-        employeeEmail: String(sanitizedTeamWrite.email || '').trim().toLowerCase(),
-        teamDocId,
-        managedEmployeeIds,
-        managedEmployeeKeys: managedEmployeeIds
-          .map((id) => normalizeCanonicalEmployeeKey(id))
-          .filter(Boolean),
-        managedDepartments,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
-    userAccessSynced = true;
+    for (const linkedUid of linkedUids) {
+      batch.set(
+        doc(db, 'user_access', linkedUid),
+        {
+          uid: linkedUid,
+          role: roleTier,
+          active: isActive,
+          employeeId: empId,
+          canonicalEmployeeKey: normalizeCanonicalEmployeeKey(empId || sanitizedTeamWrite.email || teamDocId),
+          employeeEmail: String(sanitizedTeamWrite.email || '').trim().toLowerCase(),
+          teamDocId,
+          managedEmployeeIds,
+          managedEmployeeKeys: managedEmployeeIds
+            .map((id) => normalizeCanonicalEmployeeKey(id))
+            .filter(Boolean),
+          managedDepartments,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      userAccessSynced = true;
+    }
   }
 
   // Record audit trail
@@ -252,13 +260,7 @@ export async function reconcileAllTeamProjections(db: Firestore): Promise<{
 
     const linkedUid = String(data.authUid || data.userId || '').trim();
     if (linkedUid) {
-      const isActive = !(
-        data.accessRevoked ||
-        data.isAccessRevoked ||
-        data.terminated ||
-        data.isTerminated ||
-        String(data.status || '').toLowerCase() === 'inactive'
-      );
+      const isActive = !isEmployeeBlockedRecord(data);
       batch.set(
         doc(db, 'user_access', linkedUid),
         {
@@ -292,4 +294,37 @@ export async function reconcileAllTeamProjections(db: Firestore): Promise<{
     teamCount: teamSnap.size,
     userAccessSyncedCount,
   };
+}
+
+/**
+ * Best-effort call to `/api/auth/sync-access` so Firebase Auth `disabled` + refresh token
+ * revocation stay synchronized with `team` and `user_access` when an Admin blocks or restores a user.
+ */
+export async function syncAuthAccessState(params: {
+  idToken?: string | null;
+  teamDocId: string;
+  authUid?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  active: boolean;
+}): Promise<void> {
+  if (!params.idToken || !params.teamDocId) return;
+  try {
+    await fetch(resolvePortalApiEndpoint('/api/auth/sync-access'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.idToken}`,
+      },
+      body: JSON.stringify({
+        teamDocId: params.teamDocId,
+        authUid: params.authUid || '',
+        email: params.email || '',
+        phone: params.phone || '',
+        active: params.active,
+      }),
+    });
+  } catch {
+    // Non-fatal in offline/local environments; Firestore `user_access` + rules remain authoritative
+  }
 }

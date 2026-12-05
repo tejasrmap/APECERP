@@ -11,6 +11,59 @@ import {
 
 export type ErpRoleTier = 'ADMIN' | 'MANAGER' | 'EMPLOYEE';
 
+const BLOCKED_EMPLOYEE_STATUSES = new Set([
+  'inactive',
+  'terminated',
+  'removed',
+  'blocked',
+  'suspended',
+]);
+
+/**
+ * Single authoritative check determining whether an employee/team/access record is blocked
+ * (revoked, terminated, blocked, suspended, or marked inactive).
+ */
+export function isEmployeeBlockedRecord(record: Record<string, any> | null | undefined): boolean {
+  if (!record) return false;
+  if (
+    record.active === false ||
+    record.accessRevoked === true ||
+    record.isAccessRevoked === true ||
+    record.terminated === true ||
+    record.isTerminated === true ||
+    record.blocked === true ||
+    record.isBlocked === true
+  ) {
+    return true;
+  }
+  const st = String(record.status || '').trim().toLowerCase();
+  return BLOCKED_EMPLOYEE_STATUSES.has(st);
+}
+
+/**
+ * Resolves the canonical error code (`ACCOUNT_REVOKED` vs `ACCOUNT_INACTIVE`) for a blocked employee record.
+ */
+export function getEmployeeBlockedCode(
+  record: Record<string, any> | null | undefined
+): 'ACCOUNT_REVOKED' | 'ACCOUNT_INACTIVE' {
+  if (!record) return 'ACCOUNT_INACTIVE';
+  if (
+    record.accessRevoked === true ||
+    record.isAccessRevoked === true ||
+    record.terminated === true ||
+    record.isTerminated === true ||
+    record.blocked === true ||
+    record.isBlocked === true
+  ) {
+    return 'ACCOUNT_REVOKED';
+  }
+  const st = String(record.status || '').trim().toLowerCase();
+  if (st === 'terminated' || st === 'removed' || st === 'blocked' || st === 'suspended') {
+    return 'ACCOUNT_REVOKED';
+  }
+  return 'ACCOUNT_INACTIVE';
+}
+
 export interface UserAccessRecord {
   uid: string;
   role: ErpRoleTier;
@@ -282,9 +335,9 @@ export function buildTeamDirectoryProjection(member: Record<string, any>, id: st
     accessRole: String(member.accessRole || 'User').trim(),
     department: String(member.department || member.branch || 'Operations').trim(),
     branch: String(member.branch || member.department || 'Vijayawada').trim(),
-    status: (member.accessRevoked || member.terminated) ? 'Inactive' : String(member.status || 'Active'),
+    status: isEmployeeBlockedRecord(member) ? 'Inactive' : String(member.status || 'Active'),
     terminated: Boolean(member.terminated || member.isTerminated),
-    accessRevoked: Boolean(member.accessRevoked || member.isAccessRevoked),
+    accessRevoked: Boolean(member.accessRevoked || member.isAccessRevoked || member.blocked || member.isBlocked),
     avatar: member.avatar || 'cyan',
     photoUrl: member.photoUrl || '',
     joinedDate: member.joinedDate || '',
@@ -304,9 +357,9 @@ export function buildPublicEmployeePassProjection(member: Record<string, any>, i
     role: String(member.role || 'Staff Member').trim(),
     department: String(member.department || member.branch || 'Operations').trim(),
     branch: String(member.branch || 'Vijayawada').trim(),
-    status: (member.accessRevoked || member.terminated) ? 'Inactive' : String(member.status || 'Active'),
+    status: isEmployeeBlockedRecord(member) ? 'Inactive' : String(member.status || 'Active'),
     terminated: Boolean(member.terminated || member.isTerminated),
-    accessRevoked: Boolean(member.accessRevoked || member.isAccessRevoked),
+    accessRevoked: Boolean(member.accessRevoked || member.isAccessRevoked || member.blocked || member.isBlocked),
     avatar: member.avatar || 'cyan',
     photoUrl: member.photoUrl || '',
     joinedDate: member.joinedDate || '',

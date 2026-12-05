@@ -593,73 +593,22 @@ export function buildAttendanceReport({
     const checkInLocation = formatLocationInfo(checkIn?.location);
     const checkOutLocation = formatLocationInfo(effectiveCheckOut?.location);
 
-    const flags: AuditFlag[] = [...extraFlags];
+    const flags: AuditFlag[] = sessionDoc?.adminCorrection ? [] : [...extraFlags];
     let durationMs: number | null = null;
     let status: SessionStatus;
     let statusLabel: string;
     let statusSubLabel = '';
-
-    // Flag anomalous out-of-region or OS-flagged mock coordinates for neutral review (never accuse fraud)
-    if (
-      (checkInLocation.latitude !== null &&
-        checkInLocation.longitude !== null &&
-        (!isOperationalIndiaCoordinate(checkInLocation.latitude, checkInLocation.longitude) ||
-          Boolean(checkIn?.location?.isMockLocation))) ||
-      (checkOutLocation.latitude !== null &&
-        checkOutLocation.longitude !== null &&
-        (!isOperationalIndiaCoordinate(checkOutLocation.latitude, checkOutLocation.longitude) ||
-          Boolean(effectiveCheckOut?.location?.isMockLocation)))
-    ) {
-      flags.push({
-        category: 'LOCATION_INCONSISTENCY',
-        reason:
-          'Recorded coordinates fall outside operational region or reported by test/mock provider (preserved for location review).',
-      });
-    }
 
     if (checkIn && effectiveCheckOut && inDate && outDate) {
       durationMs = outDate.getTime() - inDate.getTime();
       if (durationMs < 0) {
         status = 'COMPLETED';
         statusLabel = 'Completed (Time Check)';
-        flags.push({
-          category: 'INCOMPLETE_SESSION',
-          reason: 'Check-out timestamp precedes check-in timestamp.',
-        });
       } else {
         status = 'COMPLETED';
         statusLabel = sessionDoc?.adminCorrection ? 'Completed (Admin Corrected)' : 'Completed';
         if (sessionDoc?.adminCorrection?.correctionReason) {
           statusSubLabel = `Corrected by ${sessionDoc.adminCorrection.correctedByName}: ${sessionDoc.adminCorrection.correctionReason}`;
-        }
-        if (durationMs < SHORT_SESSION_THRESHOLD_MS) {
-          flags.push({
-            category: 'UNUSUALLY_SHORT_SESSION',
-            reason: `Short session duration (${formatReportDuration(durationMs)}) below ${Math.round(SHORT_SESSION_THRESHOLD_MS / 60_000)}m policy threshold.`,
-          });
-        }
-      }
-
-      // Check location displacement only when both coordinates exist & within short travel window
-      if (
-        checkInLocation.latitude !== null &&
-        checkInLocation.longitude !== null &&
-        checkOutLocation.latitude !== null &&
-        checkOutLocation.longitude !== null &&
-        durationMs >= 0 &&
-        durationMs <= LOCATION_DISPLACEMENT_WINDOW_MS
-      ) {
-        const distMeters = calculateHaversineDistanceMeters(
-          checkInLocation.latitude,
-          checkInLocation.longitude,
-          checkOutLocation.latitude,
-          checkOutLocation.longitude
-        );
-        if (distMeters > LOCATION_DISPLACEMENT_METERS) {
-          flags.push({
-            category: 'LOCATION_INCONSISTENCY',
-            reason: `Check-in and check-out differ by ${(distMeters / 1000).toFixed(1)} km within ${Math.max(1, Math.round(durationMs / 60_000))} mins (requires review).`,
-          });
         }
       }
     } else if (checkIn && inDate) {
@@ -667,7 +616,7 @@ export function buildAttendanceReport({
       const isCurrentDayOpen =
         refDateKey === todayDateKey && elapsed >= 0 && elapsed < MISSING_PUNCHOUT_AGE_MS;
 
-      if (isCurrentDayOpen && extraFlags.length === 0) {
+      if (isCurrentDayOpen && flags.length === 0) {
         status = 'ACTIVE';
         statusLabel = 'ACTIVE SESSION';
         statusSubLabel = 'Punch Out Pending';
@@ -678,19 +627,11 @@ export function buildAttendanceReport({
           refDateKey !== todayDateKey
             ? 'Prior shift open without check-out'
             : 'Open > 16h or superseded by next check-in';
-        flags.push({
-          category: 'INCOMPLETE_SESSION',
-          reason: statusSubLabel,
-        });
       }
     } else {
       status = 'MISSING_CHECK_IN';
       statusLabel = 'Missing Check-In';
       statusSubLabel = 'Check-out recorded without prior check-in';
-      flags.push({
-        category: 'INCOMPLETE_SESSION',
-        reason: statusSubLabel,
-      });
     }
 
     const sessionId = explicitSid || rawFallbackSid;
@@ -752,24 +693,13 @@ export function buildAttendanceReport({
             reason: 'Repeated check-in submitted within 5 minutes of previous check-in.',
           });
         }
-        if (lastCompletedOutMs !== null && logMs < lastCompletedOutMs) {
-          flagsForNext.push({
-            category: 'OVERLAPPING_SESSION',
-            reason: 'Check-in timestamp overlaps prior completed session.',
-          });
-        }
         if (activeIn) {
           const prevFlags: AuditFlag[] = [];
           const prevInMs = parseTimestamp(activeIn.timestamp)?.getTime() || 0;
           if (Math.abs(logMs - prevInMs) <= DUPLICATE_THRESHOLD_MS) {
             prevFlags.push({
               category: 'POTENTIAL_DUPLICATE',
-              reason: 'Followed immediately by another check-in within 5 minutes.',
-            });
-          } else {
-            prevFlags.push({
-              category: 'INCOMPLETE_SESSION',
-              reason: 'New check-in started before closing previous check-in.',
+              reason: 'Double punch-in detected: followed by another check-in within 5 minutes.',
             });
           }
           empSessions.push(makeSessionObject(canonicalKey, emp, activeIn, null, prevFlags));
@@ -789,14 +719,7 @@ export function buildAttendanceReport({
           lastPunchOutMs = logMs;
           activeIn = null;
         } else {
-          const extra: AuditFlag[] = [];
-          if (lastPunchOutMs !== null && Math.abs(logMs - lastPunchOutMs) <= DUPLICATE_THRESHOLD_MS) {
-            extra.push({
-              category: 'POTENTIAL_DUPLICATE',
-              reason: 'Repeated check-out submitted within 5 minutes without check-in.',
-            });
-          }
-          empSessions.push(makeSessionObject(canonicalKey, emp, null, log, extra));
+          empSessions.push(makeSessionObject(canonicalKey, emp, null, log, []));
           lastPunchOutMs = logMs;
         }
       }
@@ -817,6 +740,8 @@ export function buildAttendanceReport({
 
     empSessions.forEach((sess) => {
       sessions.push(sess);
+      const matchedSessDoc = sessionDocById.get(sess.id);
+      if (matchedSessDoc?.adminCorrection) return;
       if (sess.auditFlags.length === 0) return;
 
       const tsSummary =
@@ -826,13 +751,9 @@ export function buildAttendanceReport({
           ? `In: ${sess.checkInDateDisplay} ${sess.checkInTimeDisplay}`
           : `Out: ${sess.checkOutDateDisplay} ${sess.checkOutTimeDisplay}`;
 
-      const matchedSessDoc = sessionDocById.get(sess.id);
       const matchedCorr = corrBySessionId.get(sess.id) || null;
-      const reviewStatus: AuditReviewStatusLabel = matchedSessDoc?.adminCorrection
-        ? 'Resolved (Admin Corrected)'
-        : matchedCorr?.status === 'PENDING_ADMIN_REVIEW'
-        ? 'Correction Requested'
-        : 'Pending Review';
+      const reviewStatus: AuditReviewStatusLabel =
+        matchedCorr?.status === 'PENDING_ADMIN_REVIEW' ? 'Correction Requested' : 'Pending Review';
 
       const primaryCategory = sess.auditFlags[0].category;
       const primaryIssueMap: Record<AuditFlagCategory, string> = {

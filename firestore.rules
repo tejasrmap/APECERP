@@ -41,7 +41,8 @@ service cloud.firestore {
     }
 
     function isActiveFromAccess(acc) {
-      return acc == null || acc.get('active', true) != false;
+      return (acc != null && acc.get('active', true) != false) ||
+        (acc == null && isBootstrapAdmin());
     }
 
     function isActiveUser() {

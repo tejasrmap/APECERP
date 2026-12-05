@@ -236,6 +236,17 @@ export function doesRecordBelongToEmployee(
   if (targetCanonical && targetCanonical !== 'unknown' && recCanonical && recCanonical === targetCanonical) {
     return true;
   }
+  if (
+    targetEmpId &&
+    recEmpId &&
+    targetEmpId !== 'apec-member' &&
+    recEmpId !== 'apec-member' &&
+    targetEmpId !== 'n/a' &&
+    recEmpId !== 'n/a' &&
+    recEmpId !== targetEmpId
+  ) {
+    return false;
+  }
   if (targetEmpId && targetEmpId !== 'apec-member' && recEmpId && recEmpId === targetEmpId) {
     return true;
   }
@@ -391,33 +402,24 @@ export function buildEmployeeSessions(params: {
       const inMs = parseTimestamp(checkInIso)?.getTime() || 0;
       const outMs = parseTimestamp(checkOutIso)?.getTime() || 0;
       durationMs = outMs - inMs;
-      const shortCheck = classifyShortSession(durationMs, policy);
-      if (shortCheck.requiresReview) {
+      if (durationMs < 0) {
         status = 'REQUIRES_REVIEW';
-        shortCat = shortCheck.category;
         requiresReview = true;
-        reviewReason = shortCheck.reason;
+        reviewReason = 'Checkout timestamp precedes check-in timestamp.';
       } else if (status !== 'ADMIN_CORRECTED') {
         status = 'COMPLETED';
+        shortCat = null;
+        requiresReview = false;
+        reviewReason = null;
       }
     } else if (checkInIso && !checkOutIso) {
       const inMs = parseTimestamp(checkInIso)?.getTime() || 0;
       const refDateKey = toBusinessDateKey(inMs, timeZone);
       const elapsed = nowMs - inMs;
-      const corr = corrBySession.get(sid);
-      if (corr && corr.status === 'PENDING_ADMIN_REVIEW') {
-        status = 'REQUIRES_REVIEW';
-        requiresReview = true;
-        reviewReason = `Correction requested: ${corr.reason}`;
-      } else if (refDateKey !== todayDateKey || elapsed >= staleLimitMs) {
+      if (refDateKey !== todayDateKey || elapsed >= staleLimitMs) {
         status = 'CHECKOUT_PENDING';
-        requiresReview = true;
-        reviewReason =
-          refDateKey !== todayDateKey
-            ? `Prior shift (${refDateKey}) missing punch-out.`
-            : 'Session exceeded 16h window without punch-out.';
-      } else if (hasActiveInterruption) {
-        status = 'INTERRUPTED';
+        requiresReview = false;
+        reviewReason = null;
       } else {
         status = 'CLOCKED_IN';
       }
@@ -463,41 +465,29 @@ export function buildEmployeeSessions(params: {
 
     if (inDate && outDate) {
       durationMs = outDate.getTime() - inDate.getTime();
-      const shortCheck = classifyShortSession(durationMs, policy);
-      if (shortCheck.requiresReview) {
+      if (durationMs < 0) {
         status = 'REQUIRES_REVIEW';
-        shortCat = shortCheck.category;
         requiresReview = true;
-        reviewReason = shortCheck.reason;
+        reviewReason = 'Checkout timestamp precedes check-in timestamp.';
       } else {
         status = 'COMPLETED';
+        shortCat = null;
+        requiresReview = false;
+        reviewReason = null;
       }
     } else if (inDate && !outDate) {
       const elapsed = nowMs - inDate.getTime();
-      const corr = corrBySession.get(sid);
-      if (corr && corr.status === 'PENDING_ADMIN_REVIEW') {
-        status = 'REQUIRES_REVIEW';
-        requiresReview = true;
-        reviewReason = `Correction requested: ${corr.reason}`;
-      } else if (forcedReason) {
+      if (forcedReason || dateKey !== todayDateKey || elapsed >= staleLimitMs) {
         status = 'CHECKOUT_PENDING';
-        requiresReview = true;
-      } else if (dateKey !== todayDateKey || elapsed >= staleLimitMs) {
-        status = 'CHECKOUT_PENDING';
-        requiresReview = true;
-        reviewReason =
-          dateKey !== todayDateKey
-            ? `Prior shift (${dateKey}) open without punch-out.`
-            : 'Shift exceeded 16 hours without punch-out.';
-      } else if (hasActiveInterruption) {
-        status = 'INTERRUPTED';
+        requiresReview = false;
+        reviewReason = null;
       } else {
         status = 'CLOCKED_IN';
       }
     } else if (!inDate && outDate) {
-      status = 'REQUIRES_REVIEW';
-      requiresReview = true;
-      reviewReason = 'Punch-out recorded without a matching check-in.';
+      status = 'COMPLETED';
+      requiresReview = false;
+      reviewReason = null;
     }
 
     sessions.push({
@@ -587,7 +577,7 @@ export function deriveEmployeeAttendanceState(input: DeriveAttendanceStateInput)
       (op.canonicalEmployeeKey === canonicalKey || doesRecordBelongToEmployee(op, input.employee))
   );
 
-  // Determine active today session vs unresolved prior/stale session
+  // Determine active today session — ONLY an active open session today prevents a duplicate punch-in.
   const currentActiveSession =
     sessions.find(
       (s) =>
@@ -596,14 +586,7 @@ export function deriveEmployeeAttendanceState(input: DeriveAttendanceStateInput)
         !s.checkOutTimestamp
     ) || null;
 
-  const unresolvedPreviousSession =
-    sessions.find(
-      (s) =>
-        !s.checkOutTimestamp &&
-        (s.status === 'CHECKOUT_PENDING' ||
-          (s.status === 'REQUIRES_REVIEW' && Boolean(s.checkInTimestamp) && !s.checkOutTimestamp) ||
-          ((s.status === 'CLOCKED_IN' || s.status === 'INTERRUPTED') && s.date !== todayDateKey))
-    ) || null;
+  const unresolvedPreviousSession: AttendanceSessionRecord | null = null;
 
   const latestCompletedSession =
     sessions.find(
@@ -629,12 +612,7 @@ export function deriveEmployeeAttendanceState(input: DeriveAttendanceStateInput)
       ? Math.max(0, nowMs - (parseTimestamp(currentActiveSession.checkInTimestamp)?.getTime() || nowMs))
       : 0;
 
-  const unresolvedCorrection =
-    unresolvedPreviousSession && input.correctionRequests
-      ? input.correctionRequests.find(
-          (c) => c.sessionId === unresolvedPreviousSession.sessionId && c.status === 'PENDING_ADMIN_REVIEW'
-        ) || null
-      : null;
+  const unresolvedCorrection = null;
 
   const hasPendingIn = pendingOps.some((op) => op.punchType === 'punch_in');
   const hasPendingOut = pendingOps.some((op) => op.punchType === 'punch_out');
@@ -644,16 +622,13 @@ export function deriveEmployeeAttendanceState(input: DeriveAttendanceStateInput)
 
   if (input.lastCheckoutFailed) {
     uiState = 'CHECKOUT_NOT_CONFIRMED';
-    lifecycleStatus = currentActiveSession?.status || unresolvedPreviousSession?.status || 'CHECKOUT_PENDING';
+    lifecycleStatus = currentActiveSession?.status || 'CHECKOUT_PENDING';
   } else if (hasPendingIn || hasPendingOut) {
     uiState = 'ATTENDANCE_SYNC_PENDING';
     lifecycleStatus = 'PENDING_SYNC';
-  } else if (unresolvedPreviousSession) {
-    uiState = 'SESSION_REQUIRES_REVIEW';
-    lifecycleStatus = unresolvedPreviousSession.status;
   } else if (currentActiveSession) {
-    uiState = currentActiveSession.status === 'INTERRUPTED' ? 'SESSION_REQUIRES_REVIEW' : 'CURRENT_SESSION_ACTIVE';
-    lifecycleStatus = currentActiveSession.status;
+    uiState = 'CURRENT_SESSION_ACTIVE';
+    lifecycleStatus = 'CLOCKED_IN';
   } else if (latestCompletedSession) {
     uiState = 'ATTENDANCE_COMPLETED';
     lifecycleStatus = 'COMPLETED';
@@ -675,13 +650,10 @@ export function deriveEmployeeAttendanceState(input: DeriveAttendanceStateInput)
           hour12: true,
         })
       : '';
-    punchInBlockReason = `You already have an active open attendance session started at ${inTimeStr}. Please Punch Out to close it before starting a new session.`;
-  } else if (unresolvedPreviousSession) {
-    canPunchIn = false;
-    punchInBlockReason = `Previous session on ${unresolvedPreviousSession.date || 'a prior date'} is still unclosed (${unresolvedPreviousSession.status}). Resolve or submit a checkout correction before punching in.`;
+    punchInBlockReason = `You already checked in at ${inTimeStr}. Please Punch Out before punching in again.`;
   }
 
-  const canPunchOut = Boolean((currentActiveSession || unresolvedPreviousSession) && !hasPendingOut);
+  const canPunchOut = Boolean(currentActiveSession && !hasPendingOut);
 
   return {
     canonicalEmployeeKey: canonicalKey,

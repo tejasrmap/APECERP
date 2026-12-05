@@ -782,15 +782,31 @@ async function runSuite() {
       const revokedDb = testEnv.authenticatedContext(uidRevoked, { email: 'revoked@apecpowersolutions.com' }).firestore();
       const adminDb = testEnv.authenticatedContext(uidAdmin, { email: 'admin@apecpowersolutions.com', admin: true }).firestore();
 
-      // Revoked account cannot access protected ERP collections
+      // Revoked account cannot access or mutate any protected ERP collection
       await assertFails(getDocs(collection(revokedDb, 'projects')));
       await assertFails(getDocs(collection(revokedDb, 'team_directory')));
       await assertFails(getDoc(doc(revokedDb, 'team', 'team_doc_revoked')));
+      await assertFails(getDocs(collection(revokedDb, 'attendance')));
+      await assertFails(getDocs(collection(revokedDb, 'schedules')));
       await assertFails(
         setDoc(doc(revokedDb, 'telemetry', 'revoked_tel_1'), {
           employeeId: 'APEC-9999',
           userEmail: 'revoked@apecpowersolutions.com',
           authUid: uidRevoked,
+          timestamp: serverTimestamp(),
+        })
+      );
+
+      // Unprovisioned non-bootstrap Auth user (missing `user_access/{uid}`) must fail closed
+      const unprovisionedDb = testEnv.authenticatedContext('uid_rogue_unlinked', { email: 'rogue@attack.com' }).firestore();
+      await assertFails(getDocs(collection(unprovisionedDb, 'projects')));
+      await assertFails(getDocs(collection(unprovisionedDb, 'team_directory')));
+      await assertFails(getDoc(doc(unprovisionedDb, 'team', 'team_doc_alice')));
+      await assertFails(
+        setDoc(doc(unprovisionedDb, 'telemetry', 'rogue_tel_1'), {
+          employeeId: 'ROGUE-1',
+          userEmail: 'rogue@attack.com',
+          authUid: 'uid_rogue_unlinked',
           timestamp: serverTimestamp(),
         })
       );

@@ -319,8 +319,8 @@ async function runTests() {
     assert(env.sessions.size === 1, 'Only 1 open session created across both devices');
   }
 
-  // TEST E: Missing Checkout Recovery (Prior-Day Open Session)
-  console.log('\n[Test E: Missing Checkout Identification & Recovery State]');
+  // TEST E: Prior-Day Missing Checkout Does NOT Block Today's Check-In (Double Punch-In Only Policy)
+  console.log('\n[Test E: Prior-Day Open Session Non-Blocking Check]');
   {
     const emp = mkEmp('APEC-E01', 'Prakash Raj', 'prakash@apec.test');
     const priorLogs = [
@@ -337,10 +337,9 @@ async function runTests() {
     const nowMs = new Date('2026-12-02T04:00:00.000Z').getTime();
     const state = deriveEmployeeAttendanceState({ employee: emp, logs: priorLogs, nowMs });
 
-    assert(state.uiState === 'SESSION_REQUIRES_REVIEW', 'Prior unclosed session triggers SESSION_REQUIRES_REVIEW');
-    assert(Boolean(state.unresolvedPreviousSession), 'Unresolved session object surfaced for recovery panel');
-    assert(state.canPunchIn === false, 'New punch-in blocked until previous session is resolved');
-    assert(state.canPunchOut === true, 'Checkout recovery remains enabled');
+    assert(state.uiState === 'READY_TO_PUNCH_IN', 'Prior unclosed session does not trap user in SESSION_REQUIRES_REVIEW');
+    assert(state.unresolvedPreviousSession === null, 'No prior-day blocking overlay surfaced');
+    assert(state.canPunchIn === true, 'New punch-in allowed on new day (only same-day double punch-in blocked)');
   }
 
   // TEST F: Network Interruption & Idempotent Retry
@@ -466,8 +465,8 @@ async function runTests() {
       },
       env.adapter
     );
-    assert(shortOut.ok && shortOut.shortSessionReview === true, '90s session persisted cleanly with review flag');
-    assert(env.sessions.get(shortOut.sessionId!)?.status === 'REQUIRES_REVIEW', 'Session status explicitly REQUIRES_REVIEW');
+    assert(shortOut.ok && shortOut.code === 'CONFIRMED', '90s session persisted cleanly without review block');
+    assert(env.sessions.get(shortOut.sessionId!)?.status === 'COMPLETED', 'Short completed session closes cleanly as COMPLETED');
   }
 
   // TEST I: GPS Validation & Mountain View Out-of-Region Flagging
@@ -560,8 +559,8 @@ async function runTests() {
     });
 
     assert(reportBefore.summary.totalRecords === 2, 'Historical records form 2 distinct sessions');
-    assert(reportBefore.summary.uniqueAuditCases === 2, 'Grouped into 2 unique audit cases');
-    assert(reportBefore.summary.totalTechnicalFindings > 2, 'Multiple findings per session are tracked separately without duplicating cases');
+    assert(reportBefore.summary.uniqueAuditCases === 2, 'Double punch-in flags 2 duplicate check-in cases');
+    assert(reportBefore.summary.totalTechnicalFindings === 2, 'Only double punch-in findings emitted');
 
     // Apply Admin Correction on Session 1 (Mountain View incomplete log)
     const firstCase = reportBefore.auditCases.find((c) => c.sessionId === 'log-k-1')!;
@@ -602,7 +601,7 @@ async function runTests() {
       endDateStr: '2026-12-02',
       nowMs: new Date('2026-12-02T10:00:00.000Z').getTime(),
     });
-    assert(reportAfter.summary.resolvedCases >= 1, 'Admin corrected case transitions to Resolved in audit metrics');
+    assert(reportAfter.summary.uniqueAuditCases === reportBefore.summary.uniqueAuditCases - 1, 'Admin corrected case is cleared from active audit cases');
     assert(
       reportAfter.sessions.some((s) => s.statusLabel === 'Completed (Admin Corrected)'),
       'Session register marks admin-corrected record transparently'

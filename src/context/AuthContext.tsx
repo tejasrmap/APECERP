@@ -28,6 +28,8 @@ import { auth, db } from '../firebase';
 import {
   classifyErpError,
   ErpRoleTier,
+  getEmployeeBlockedCode,
+  isEmployeeBlockedRecord,
   normalizeCanonicalEmployeeKey,
   recordStructuredDiagnostic,
   UserAccessRecord,
@@ -514,17 +516,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (matchedDoc) {
       const data = matchedDoc.data() || {};
 
-      const isRevoked = Boolean(data.accessRevoked || data.isAccessRevoked || data.terminated || data.isTerminated);
-      if (isRevoked) {
-        const revokedErr: any = new Error('ACCOUNT_REVOKED: Access denied. Your employee portal access has been revoked by administration.');
-        revokedErr.code = 'ACCOUNT_REVOKED';
-        throw revokedErr;
-      }
-
-      if (data.status === 'Inactive') {
-        const inactiveErr: any = new Error('ACCOUNT_INACTIVE: Access denied. Your employee account is currently inactive. Please contact administration.');
-        inactiveErr.code = 'ACCOUNT_INACTIVE';
-        throw inactiveErr;
+      if (isEmployeeBlockedRecord(data)) {
+        const blockCode = getEmployeeBlockedCode(data);
+        const blockErr: any = new Error(
+          blockCode === 'ACCOUNT_REVOKED'
+            ? 'ACCOUNT_REVOKED: Access denied. Your employee portal access has been revoked or terminated by administration.'
+            : 'ACCOUNT_INACTIVE: Access denied. Your employee account is currently inactive. Please contact administration.'
+        );
+        blockErr.code = blockCode;
+        throw blockErr;
       }
 
       const docEmail = data.email ? data.email.toLowerCase() : '';
@@ -612,6 +612,81 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const notFoundErr: any = new Error('PROFILE_NOT_FOUND: Authenticated successfully, but no matching employee profile was found in the workforce directory. Please contact your administrator.');
     notFoundErr.code = 'PROFILE_NOT_FOUND';
     throw notFoundErr;
+  }, [logAuthEvent]);
+
+  // Real-time revocation watcher: kicks out active web/Android sessions the instant Admin blocks/deactivates them
+  const attachAccessRevocationWatchers = useCallback((uid: string, teamDocId?: string | null) => {
+    if (profileUnsubRef.current) {
+      profileUnsubRef.current();
+      profileUnsubRef.current = null;
+    }
+    if (!db || !uid) return;
+
+    const triggerLiveBlock = (code: 'ACCOUNT_REVOKED' | 'ACCOUNT_INACTIVE', msg: string) => {
+      if (profileUnsubRef.current) {
+        profileUnsubRef.current();
+        profileUnsubRef.current = null;
+      }
+      clearCachedSession();
+      unregisterPushDevice().catch(() => { });
+      setUserProfile(null);
+      setUserAccess(null);
+      setIsAdmin(false);
+      setProfileErrorCode(code);
+      setAuthError(msg);
+      setStatus('PROFILE_ERROR');
+      logAuthEvent('LIVE_ACCESS_REVOKED', { uid, code });
+    };
+
+    const unsubs: Array<() => void> = [];
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'user_access', uid),
+        (snap) => {
+          if (snap.exists() && snap.data()?.active === false) {
+            triggerLiveBlock(
+              'ACCOUNT_REVOKED',
+              'Your portal access was revoked or deactivated by administration.'
+            );
+          }
+        },
+        () => { /* non-fatal */ }
+      )
+    );
+
+    if (teamDocId && teamDocId !== uid) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'team', teamDocId),
+          (snap) => {
+            if (!snap.exists()) {
+              triggerLiveBlock(
+                'ACCOUNT_REVOKED',
+                'Your employee access profile was removed by administration.'
+              );
+              return;
+            }
+            const tData = snap.data() || {};
+            if (isEmployeeBlockedRecord(tData)) {
+              const code = getEmployeeBlockedCode(tData);
+              triggerLiveBlock(
+                code,
+                code === 'ACCOUNT_REVOKED'
+                  ? 'Your employee portal access has been revoked or terminated by administration.'
+                  : 'Your employee account is currently inactive. Please contact administration.'
+              );
+            }
+          },
+          () => { /* non-fatal */ }
+        )
+      );
+    }
+
+    profileUnsubRef.current = () => {
+      unsubs.forEach((u) => {
+        try { u(); } catch {}
+      });
+    };
   }, [logAuthEvent]);
 
   // Single Authoritative onAuthStateChanged Listener
@@ -710,6 +785,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setAuthError(null);
           setProfileErrorCode(null);
           setDiagnosticInfo(null);
+          attachAccessRevocationWatchers(
+            currentUser.uid,
+            result.profile?.isSynthesizedFallback ? null : result.profile?.id
+          );
           logAuthEvent('SESSION_READY', { role: result.profile?.role, isAdmin: result.isAdm });
         } catch (profileErr: any) {
           if (activeResId !== currentResId) return;
@@ -779,11 +858,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => {
       unsubscribe();
+      if (profileUnsubRef.current) {
+        profileUnsubRef.current();
+        profileUnsubRef.current = null;
+      }
       if (safetyTimer) {
         clearTimeout(safetyTimer);
       }
     };
-  }, [resolveUserProfile, logAuthEvent]);
+  }, [resolveUserProfile, attachAccessRevocationWatchers, logAuthEvent]);
 
   // Handle Google redirect login on mobile browsers
   useEffect(() => {
@@ -1011,7 +1094,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       logAuthEvent('LOGIN_EMAIL_ERROR', { error: err.message, code: err.code });
       let friendlyMsg = 'Email or password is incorrect.';
-      if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
+      if (
+        err.code === 'ACCOUNT_REVOKED' ||
+        err.code === 'ACCOUNT_INACTIVE' ||
+        err.code === 'ACCOUNT_BLOCKED' ||
+        err.code === 'IDENTITY_CONFLICT' ||
+        err.code === 'RATE_LIMITED'
+      ) {
+        friendlyMsg = String(err.message || 'Your employee account has been disabled or revoked.').replace(/^[A-Z_]+:\s*/, '');
+      } else if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
         friendlyMsg = 'Email or password is incorrect. Please verify your credentials.';
       } else if (err.code === 'auth/network-request-failed') {
         friendlyMsg = 'Network connection failed. Please check your internet connectivity.';
@@ -1169,6 +1260,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthError(null);
       setProfileErrorCode(null);
       setDiagnosticInfo(null);
+      attachAccessRevocationWatchers(
+        user.uid,
+        result.profile?.isSynthesizedFallback ? null : result.profile?.id
+      );
     } catch (err: any) {
       if (retryTimer) {
         clearTimeout(retryTimer);

@@ -9,7 +9,11 @@ import { SantaHat, ChristmasSnowOverlay, ChristmasHeaderGarland, ChristmasTreeWi
 
 export default function Login() {
   const navigate = useNavigate();
-  const { loginWithPhone, loginWithEmail, loginWithGoogle, sendPasswordReset, status, isAdmin } = useAuth();
+  const { loginWithPhone, loginWithEmail, loginWithGoogle, sendPasswordReset, logout, status, isAdmin, authError, profileErrorCode } = useAuth();
+  const blockedPortalNotice =
+    status === 'PROFILE_ERROR' && (profileErrorCode === 'ACCOUNT_INACTIVE' || profileErrorCode === 'ACCOUNT_REVOKED')
+      ? authError || 'Your employee account has been disabled or revoked by administration.'
+      : '';
 
   const [loginMethod, setLoginMethod] = useState<'phone' | 'email'>('phone');
   const [phone, setPhone] = useState('');
@@ -183,6 +187,22 @@ export default function Login() {
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">Enterprise Operations &amp; Workforce Management</p>
                 </div>
+
+                {blockedPortalNotice && (
+                  <div className="mb-4 text-rose-300 text-xs font-semibold bg-rose-950/35 py-2.5 px-3 rounded-xl border border-rose-500/35 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-left">
+                      <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                      <span>{blockedPortalNotice}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => logout()}
+                      className="text-[10.5px] font-bold uppercase tracking-wider px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 shrink-0 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
 
                 {/* Login Method Selector */}
                 <div className="flex bg-slate-900/80 p-1 rounded-xl border border-slate-800 mb-5">

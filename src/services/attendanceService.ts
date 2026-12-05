@@ -34,6 +34,7 @@ import {
 } from '../types/attendance';
 import {
   buildEmployeeSessions,
+  BUSINESS_TIMEZONE,
   classifyShortSession,
   createOperationId,
   DEFAULT_ATTENDANCE_POLICY,
@@ -268,7 +269,9 @@ export async function executeTransactionalPunch(
         nowMs: capturedDate.getTime(),
       });
       const openDerivedSession =
-        derivedLegacySessions.find((s) => Boolean(s.checkInTimestamp) && !s.checkOutTimestamp) || null;
+        derivedLegacySessions.find(
+          (s) => s.date === businessDate && Boolean(s.checkInTimestamp) && !s.checkOutTimestamp
+        ) || null;
 
       const txResult = await adapter.runAtomicPunch(async (tx) => {
         // 1. Strict Backend Idempotency Check
@@ -311,8 +314,13 @@ export async function executeTransactionalPunch(
         }
 
         if (params.punchType === 'punch_in') {
-          const blockingSession: AttendanceSessionRecord | null = lockedSessionDoc
-            ? (lockedSessionDoc as AttendanceSessionRecord)
+          const lockedDate = lockedSessionDoc?.checkInTimestamp
+            ? toBusinessDateKey(lockedSessionDoc.checkInTimestamp, BUSINESS_TIMEZONE)
+            : lockedSessionDoc?.date || '';
+          const sameDayLockedSession = lockedSessionDoc && lockedDate === businessDate ? lockedSessionDoc : null;
+
+          const blockingSession: AttendanceSessionRecord | null = sameDayLockedSession
+            ? (sameDayLockedSession as AttendanceSessionRecord)
             : openDerivedSession;
 
           if (blockingSession) {
@@ -320,7 +328,7 @@ export async function executeTransactionalPunch(
               ok: false,
               code: 'DUPLICATE_OPEN_SESSION' as const,
               message:
-                'An open attendance session already exists. Complete or recover the existing session before punching in again.',
+                'You already have an active check-in session today. Please Punch Out before checking in again.',
               operationId,
               existingSession: blockingSession,
             };
@@ -467,9 +475,7 @@ export async function executeTransactionalPunch(
         }
 
         const shortCheck = classifyShortSession(durationMs, DEFAULT_ATTENDANCE_POLICY);
-        const nextStatus: AttendanceSessionLifecycle = shortCheck.requiresReview
-          ? 'REQUIRES_REVIEW'
-          : 'COMPLETED';
+        const nextStatus: AttendanceSessionLifecycle = 'COMPLETED';
         const punchOutLogId = operationId;
         const targetSid = targetSession.sessionId || targetSession.id;
 
@@ -486,7 +492,7 @@ export async function executeTransactionalPunch(
           operationId,
           date: businessDate,
           durationMs,
-          shortSessionReview: shortCheck.requiresReview,
+          shortSessionReview: false,
           photoUrl: params.photoUrl,
           location: params.location,
           deviceId,
@@ -510,8 +516,8 @@ export async function executeTransactionalPunch(
             checkOutLocation: params.location,
             durationMs,
             shortSessionCategory: shortCheck.category,
-            requiresReview: shortCheck.requiresReview,
-            reviewReason: shortCheck.reason ?? null,
+            requiresReview: false,
+            reviewReason: null,
             operationIdOut: operationId,
           },
           true

@@ -24,7 +24,7 @@ import {
   Activity,
   Check
 } from 'lucide-react';
-import { collection, onSnapshot, doc, deleteDoc, addDoc, updateDoc, Timestamp, writeBatch } from 'firebase/firestore';
+import { collection, onSnapshot, doc, deleteDoc, addDoc, updateDoc, getDocs, query, where, Timestamp, writeBatch } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
 import { auth, db } from '../firebase';
 import { supabase } from '../supabase';
@@ -32,6 +32,7 @@ import { AVATAR_THEMES, getAvatarTheme } from './colorUtils';
 import SearchBar from './common/SearchBar';
 import {
   syncEmployeeAcrossSecurityCollections,
+  syncAuthAccessState,
   reconcileAllTeamProjections,
   normalizeEmployeePhoneStorage,
   findActivePhoneConflict,
@@ -304,6 +305,16 @@ export default function TeamControl() {
         activityType: 'settings',
       });
 
+      const adminToken = await auth?.currentUser?.getIdToken().catch(() => null);
+      await syncAuthAccessState({
+        idToken: adminToken,
+        teamDocId: selectedProfile.id,
+        authUid: selectedProfile.authUid || selectedProfile.userId || null,
+        email: fullMergedPayload.email,
+        phone: fullMergedPayload.phone,
+        active: willBeActive,
+      });
+
       // Update local state to reflect changes
       setSelectedProfile((prev: any) => ({
         ...prev,
@@ -540,6 +551,7 @@ export default function TeamControl() {
     if (!db) return;
     setIsDbActionLoading(true);
     const nextStatus = currentStatus === 'Inactive' ? 'Active' : 'Inactive';
+    const nextBlocked = nextStatus === 'Inactive';
     const targetMember = teamList.find(m => m.id === id) || { id };
     try {
       await syncEmployeeAcrossSecurityCollections({
@@ -548,11 +560,22 @@ export default function TeamControl() {
         teamPayload: {
           ...targetMember,
           status: nextStatus,
+          accessRevoked: nextBlocked,
+          isAccessRevoked: nextBlocked,
         },
         isCreate: false,
-        activityTitle: 'User status updated',
+        activityTitle: nextBlocked ? 'Portal Access Blocked (Inactive)' : 'Portal Access Restored (Active)',
         activityDesc: `"${userName}" status was changed to ${nextStatus}`,
         activityType: 'settings',
+      });
+      const adminToken = await auth?.currentUser?.getIdToken().catch(() => null);
+      await syncAuthAccessState({
+        idToken: adminToken,
+        teamDocId: id,
+        authUid: targetMember.authUid || targetMember.userId || null,
+        email: targetMember.email || null,
+        phone: targetMember.phone || null,
+        active: !nextBlocked,
       });
     } catch (err) {
       console.error('Error updating user status:', err);
@@ -581,6 +604,16 @@ export default function TeamControl() {
         activityTitle: nextRevoked ? 'Portal Access Revoked' : 'Portal Access Restored',
         activityDesc: `Access for "${userName}" was ${nextRevoked ? 'revoked' : 'restored'} by admin`,
         activityType: 'settings',
+      });
+
+      const adminToken = await auth?.currentUser?.getIdToken().catch(() => null);
+      await syncAuthAccessState({
+        idToken: adminToken,
+        teamDocId: id,
+        authUid: targetMember.authUid || targetMember.userId || null,
+        email: targetMember.email || null,
+        phone: targetMember.phone || null,
+        active: !nextRevoked,
       });
 
       setSelectedProfile((prev: any) => {
@@ -653,10 +686,16 @@ export default function TeamControl() {
           { merge: true }
         );
       }
-      const linkedUid = String(targetMember.authUid || targetMember.userId || '').trim();
-      if (linkedUid) {
+      const linkedUids = new Set<string>();
+      const directUid = String(targetMember.authUid || targetMember.userId || '').trim();
+      if (directUid) linkedUids.add(directUid);
+      try {
+        const uaSnap = await getDocs(query(collection(db, 'user_access'), where('teamDocId', '==', id)));
+        uaSnap.docs.forEach((d) => linkedUids.add(d.id));
+      } catch {}
+      for (const uid of linkedUids) {
         batch.set(
-          doc(db, 'user_access', linkedUid),
+          doc(db, 'user_access', uid),
           { active: false, updatedAt: new Date().toISOString() },
           { merge: true }
         );
@@ -668,6 +707,16 @@ export default function TeamControl() {
         timestamp: Timestamp.now()
       });
       await batch.commit();
+
+      const adminToken = await auth?.currentUser?.getIdToken().catch(() => null);
+      await syncAuthAccessState({
+        idToken: adminToken,
+        teamDocId: id,
+        authUid: directUid || Array.from(linkedUids)[0] || null,
+        email: targetMember.email || null,
+        phone: targetMember.phone || null,
+        active: false,
+      });
     } catch (err) {
       console.error('Error deleting user:', err);
       alert('Failed to revoke user cleanly across security collections.');

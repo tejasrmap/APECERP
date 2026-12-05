@@ -965,7 +965,7 @@ export default function Attendance() {
       // Authoritative session lifecycle documents (gracefully ignored if rules haven't added new collection yet)
       const qSess = (!isUserAdmin && activeEmail)
         ? query(collection(db, 'attendance_sessions'), where('userEmail', '==', activeEmail), limit(80))
-        : query(collection(db, 'attendance_sessions'), limit(120));
+        : query(collection(db, 'attendance_sessions'), limit(500));
       unsubSessions = onSnapshot(
         qSess,
         (snap) => {

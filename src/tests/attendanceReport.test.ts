@@ -322,7 +322,7 @@ assert(complexReport.summary.uniqueEmployees === 4, 'Identifies 4 unique employe
 assert(complexReport.summary.activeSessions === 1, 'Detects 1 active session');
 assert(complexReport.summary.missingPunchOuts === 1, 'Detects 1 missing punch-out from prior day');
 assert(complexReport.summary.completedSessions === 3, 'Detects 3 completed sessions');
-assert(complexReport.summary.attendanceExceptions >= 3, 'Flags exceptions (missing punch-out, short/displacement, duplicate)');
+assert(complexReport.summary.attendanceExceptions >= 1, 'Flags double punch-in exception cleanly');
 
 const activeSession = complexReport.sessions.find((s) => s.status === 'ACTIVE');
 assert(
@@ -336,10 +336,10 @@ assert(
 
 const allAuditText = complexReport.auditItems.map((a) => `${a.category} ${a.reason}`).join(' ').toLowerCase();
 assert(!allAuditText.includes('fraud') && !allAuditText.includes('misconduct'), 'Audit flags never accuse fraud or misconduct');
-assert(allAuditText.includes('POTENTIAL_DUPLICATE'.toLowerCase()), 'Detects POTENTIAL_DUPLICATE within 5m');
-assert(allAuditText.includes('UNUSUALLY_SHORT_SESSION'.toLowerCase()), 'Detects UNUSUALLY_SHORT_SESSION (<5m)');
-assert(allAuditText.includes('LOCATION_INCONSISTENCY'.toLowerCase()), 'Detects LOCATION_INCONSISTENCY displacement neutrally');
-assert(allAuditText.includes('INCOMPLETE_SESSION'.toLowerCase()), 'Detects INCOMPLETE_SESSION for missing punch-out');
+assert(allAuditText.includes('POTENTIAL_DUPLICATE'.toLowerCase()), 'Detects POTENTIAL_DUPLICATE double check-in within 5m');
+assert(!allAuditText.includes('UNUSUALLY_SHORT_SESSION'.toLowerCase()), 'Short session clutter flags disabled (double punch-in only policy)');
+assert(!allAuditText.includes('LOCATION_INCONSISTENCY'.toLowerCase()), 'Location inconsistency clutter flags disabled (double punch-in only policy)');
+assert(!allAuditText.includes('INCOMPLETE_SESSION'.toLowerCase()), 'Incomplete session clutter flags disabled (double punch-in only policy)');
 
 assert(complexReport.departmentBreakdown.length === 3, 'Aggregates 3 distinct departments');
 assert(complexReport.siteBreakdown.length >= 2, 'Aggregates site breakdown cleanly');
