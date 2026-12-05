@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { collection, query, where, onSnapshot, doc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, getDoc, getDocs, limit } from 'firebase/firestore';
 import { motion } from 'motion/react';
 import {
   Phone,
@@ -17,18 +17,26 @@ import {
   MapPin,
   HeartPulse,
   User,
-  BadgeCheck
+  BadgeCheck,
+  Lock,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { db } from '../firebase';
+import { useAuth } from '../context/AuthContext';
+import { maskSensitiveValue } from '../utils/firestoreQueryScope';
 import ImageViewerModal from './ImageViewerModal';
 
 export default function ProfileView() {
   const { id } = useParams<{ id: string }>();
+  const { user, userProfile } = useAuth();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'pass' | 'contact' | 'medical'>('pass');
   const [isImageModalOpen, setIsImageModalOpen] = useState(false);
+  const [showSecureRegistration, setShowSecureRegistration] = useState(false);
+  const [showBankAccount, setShowBankAccount] = useState(false);
 
   useEffect(() => {
     if (!id) { setLoading(false); return; }
@@ -97,48 +105,112 @@ export default function ProfileView() {
     }
 
     setError(null);
+    setShowSecureRegistration(false);
+    setShowBankAccount(false);
+    let cancelled = false;
     let unsubDoc: (() => void) | null = null;
+
+    let passData: Record<string, any> | null = null;
+    let dirData: Record<string, any> | null = null;
+    let teamData: Record<string, any> | null = null;
+
+    // Seed immediately if the signed-in user is viewing their own profile
+    if (
+      userProfile &&
+      !userProfile.isSynthesizedFallback &&
+      (String(userProfile.employeeId || '').trim().toLowerCase() === cleanedId.toLowerCase() ||
+        String(userProfile.id || '').trim() === cleanedId)
+    ) {
+      teamData = { ...userProfile };
+      setProfile({ ...userProfile });
+      setLoading(false);
+    }
+
+    const publishMerged = (markLoaded = true) => {
+      if (cancelled) return;
+      if (!passData && !dirData && !teamData) {
+        setProfile(null);
+        if (markLoaded) setLoading(false);
+        return;
+      }
+      setProfile({
+        ...(passData || {}),
+        ...(dirData || {}),
+        ...(teamData || {}),
+      });
+      if (markLoaded) setLoading(false);
+    };
+
+    // Hydrate authorized details from `team_directory` and `team` whenever viewer is authenticated
+    if (user?.uid) {
+      (async () => {
+        try {
+          const dirQ = await getDocs(
+            query(collection(db, 'team_directory'), where('employeeId', '==', cleanedId), limit(1))
+          );
+          if (!dirQ.empty) {
+            dirData = { id: dirQ.docs[0].id, ...dirQ.docs[0].data() };
+          } else {
+            const dirDirect = await getDoc(doc(db, 'team_directory', cleanedId));
+            if (dirDirect.exists()) dirData = { id: dirDirect.id, ...dirDirect.data() };
+          }
+          publishMerged(false);
+        } catch { /* non-fatal */ }
+
+        try {
+          const teamQ = await getDocs(
+            query(collection(db, 'team'), where('employeeId', '==', cleanedId), limit(1))
+          );
+          if (!teamQ.empty) {
+            teamData = { id: teamQ.docs[0].id, ...teamQ.docs[0].data() };
+          } else {
+            const teamDirect = await getDoc(doc(db, 'team', cleanedId));
+            if (teamDirect.exists()) teamData = { id: teamDirect.id, ...teamDirect.data() };
+          }
+          publishMerged(true);
+        } catch {
+          // Non-admin/non-owner viewers cleanly use team_directory + public_employee_passes
+        }
+      })();
+    }
 
     // Fetch public non-sensitive employee pass via employeeId first (`public_employee_passes`)
     const qPass = query(collection(db, 'public_employee_passes'), where('employeeId', '==', cleanedId));
     const unsubQuery = onSnapshot(qPass, (snapshot) => {
       if (!snapshot.empty) {
-        setProfile({ id: snapshot.docs[0].id, ...snapshot.docs[0].data() });
-        setLoading(false);
+        passData = { id: snapshot.docs[0].id, ...snapshot.docs[0].data() };
+        publishMerged(true);
       } else {
         // Fallback to direct doc ID lookup on public_employee_passes
         try {
           const docRef = doc(db, 'public_employee_passes', cleanedId);
           unsubDoc = onSnapshot(docRef, (docSnapshot) => {
-            if (docSnapshot.exists()) {
-              setProfile({ id: docSnapshot.id, ...docSnapshot.data() });
-            } else {
-              setProfile(null);
-            }
-            setLoading(false);
+            passData = docSnapshot.exists() ? { id: docSnapshot.id, ...docSnapshot.data() } : null;
+            publishMerged(true);
           }, (docErr) => {
             console.error("Direct pass lookup error:", docErr?.code || docErr);
-            setProfile(null);
-            setLoading(false);
+            publishMerged(true);
           });
         } catch (err) {
           console.error("Direct pass lookup catch error:", err);
-          setProfile(null);
-          setLoading(false);
+          publishMerged(true);
         }
       }
     }, (queryErr) => {
       console.error("Public employee pass query failed:", queryErr?.code || queryErr);
-      setError(`Verification Error: ${queryErr.code || queryErr.message || 'Unable to verify pass'}`);
-      setProfile(null);
+      if (!teamData && !dirData) {
+        setError(`Verification Error: ${queryErr.code || queryErr.message || 'Unable to verify pass'}`);
+        setProfile(null);
+      }
       setLoading(false);
     });
 
     return () => {
+      cancelled = true;
       unsubQuery();
       if (unsubDoc) unsubDoc();
     };
-  }, [id]);
+  }, [id, user?.uid, userProfile]);
 
   const isAdmin = profile?.accessRole === 'Admin' || profile?.roleType === 'Admin' || [
     'admin@apecpowersolutions.com',
@@ -162,6 +234,36 @@ export default function ProfileView() {
     }
     return String(dateVal);
   };
+
+  const hasPersonalDetails = Boolean(
+    profile?.fatherName ||
+    profile?.gender ||
+    profile?.dob ||
+    profile?.maritalStatus ||
+    profile?.qualification ||
+    profile?.presentAddress ||
+    profile?.permanentAddress
+  );
+  const hasEmergencyDetails = Boolean(
+    profile?.emergencyName ||
+    profile?.emergencyPhone ||
+    profile?.bloodGroup ||
+    profile?.medicalConditions
+  );
+  const hasSecureRegistration = Boolean(
+    profile?.pan || profile?.aadharNumber || profile?.esiNumber || profile?.pfNumber
+  );
+  const hasBankAccountDetails = Boolean(
+    profile?.bankAccountName || profile?.bankAccountNumber || profile?.bankIfsc
+  );
+
+  const lastActiveDisplay = (() => {
+    const rawTs = profile?.lastActive || profile?.updatedAt;
+    if (!rawTs) return profile?.status === 'Active' ? 'Verified Active Pass' : 'Not recorded';
+    if (typeof rawTs === 'object' && rawTs?.toDate) return rawTs.toDate().toLocaleString();
+    const d = new Date(rawTs);
+    return isNaN(d.getTime()) ? String(rawTs) : d.toLocaleString();
+  })();
 
   const avatarGradients: Record<string, string> = {
     cyan: 'from-cyan-500 to-cyan-700',
@@ -375,9 +477,7 @@ export default function ProfileView() {
                   <div className="mt-4 space-y-1 w-full text-left font-mono">
                     <span className="text-[10px] text-slate-500 uppercase tracking-wider font-bold block">Last Active</span>
                     <span className="text-xs font-bold text-slate-300 bg-slate-950/80 border border-slate-800 px-2.5 py-1.5 rounded-lg block text-center truncate">
-                      {profile.lastActive ? (
-                        profile.lastActive.toDate ? profile.lastActive.toDate().toLocaleString() : new Date(profile.lastActive).toLocaleString()
-                      ) : 'Never'}
+                      {lastActiveDisplay}
                     </span>
                   </div>
 
@@ -413,11 +513,11 @@ export default function ProfileView() {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.35, delay: 0.05 }}
-                className={`grid grid-cols-2 gap-4 ${activeTab === 'contact' ? 'grid' : 'hidden md:grid'}`}
+                className={`${activeTab === 'contact' ? 'grid grid-cols-1 sm:grid-cols-2' : 'hidden md:grid md:grid-cols-2'} gap-4`}
               >
                 {[
-                  { icon: Phone, label: 'Contact Phone', value: profile.phone || 'N/A' },
-                  { icon: Mail, label: 'Official Email', value: profile.email || 'N/A', truncate: true },
+                  { icon: Phone, label: 'Contact Phone', value: profile.phone || (user ? 'N/A' : 'Sign in to view') },
+                  { icon: Mail, label: 'Official Email', value: profile.email || (user ? 'N/A' : 'Sign in to view'), truncate: true },
                   { icon: Briefcase, label: 'Branch', value: profile.branch || profile.department || 'Vijayawada' },
                   { icon: Calendar, label: 'Joined Date', value: profile.joinedDate ? new Date(profile.joinedDate).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : 'N/A' },
                 ].map(({ icon: Icon, label, value, truncate }: any) => (
@@ -434,49 +534,141 @@ export default function ProfileView() {
               </motion.div>
 
               {/* PERSONAL & ADDRESS DETAILS */}
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.35, delay: 0.08 }}
-                className={`bg-[#1E293B] border border-slate-800 rounded-xl p-6 space-y-4 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'contact' ? 'block' : 'hidden md:block'}`}
-              >
-                <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
-                  <User className="w-4 h-4 text-cyan-400" />
-                  <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Personal & Address Details</span>
+              {hasPersonalDetails ? (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: 0.08 }}
+                  className={`bg-[#1E293B] border border-slate-800 rounded-xl p-6 space-y-4 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'contact' ? 'block' : 'hidden md:block'}`}
+                >
+                  <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                    <User className="w-4 h-4 text-cyan-400" />
+                    <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Personal &amp; Address Details</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4 text-xs font-mono">
+                    <div>
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Father&apos;s Name</span>
+                      <span className="text-slate-200 font-bold block mt-0.5">{profile.fatherName || 'N/A'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Gender</span>
+                      <span className="text-slate-200 font-bold block mt-0.5">{profile.gender || 'N/A'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Date of Birth</span>
+                      <span className="text-slate-200 font-bold block mt-0.5">{profile.dob || 'N/A'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Marital Status</span>
+                      <span className="text-slate-200 font-bold block mt-0.5">{profile.maritalStatus || 'N/A'}</span>
+                    </div>
+                    <div className="col-span-2">
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Qualification</span>
+                      <span className="text-slate-200 font-bold block mt-0.5">{profile.qualification || 'N/A'}</span>
+                    </div>
+                    <div className="col-span-2 border-t border-slate-800 pt-2 mt-1">
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Present Address</span>
+                      <span className="text-slate-300 block text-xs leading-normal select-all mt-0.5">{profile.presentAddress || 'N/A'}</span>
+                    </div>
+                    <div className="col-span-2 border-t border-slate-800 pt-2 mt-1">
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Permanent Address</span>
+                      <span className="text-slate-300 block text-xs leading-normal select-all mt-0.5">{profile.permanentAddress || 'N/A'}</span>
+                    </div>
+                  </div>
+                </motion.div>
+              ) : (
+                <div className={`bg-[#1E293B]/60 border border-slate-800 rounded-xl p-5 flex items-center gap-3 text-xs text-slate-400 ${activeTab === 'contact' ? 'flex' : 'hidden md:flex'}`}>
+                  <Lock className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>
+                    Personal, address, and HR identity records are protected. Sign in to the APEC ERP portal with authorized credentials to view full details.
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 gap-4 text-xs font-mono">
-                  <div>
-                    <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Father's Name</span>
-                    <span className="text-slate-200 font-bold block mt-0.5">{profile.fatherName || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Gender</span>
-                    <span className="text-slate-200 font-bold block mt-0.5">{profile.gender || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Date of Birth</span>
-                    <span className="text-slate-200 font-bold block mt-0.5">{profile.dob || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Marital Status</span>
-                    <span className="text-slate-200 font-bold block mt-0.5">{profile.maritalStatus || 'N/A'}</span>
-                  </div>
-                  <div className="col-span-2">
-                    <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Qualification</span>
-                    <span className="text-slate-200 font-bold block mt-0.5">{profile.qualification || 'N/A'}</span>
-                  </div>
-                  <div className="col-span-2 border-t border-slate-800 pt-2 mt-1">
-                    <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Present Address</span>
-                    <span className="text-slate-300 block text-xs leading-normal select-all mt-0.5">{profile.presentAddress || 'N/A'}</span>
-                  </div>
-                  <div className="col-span-2 border-t border-slate-800 pt-2 mt-1">
-                    <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Permanent Address</span>
-                    <span className="text-slate-300 block text-xs leading-normal select-all mt-0.5">{profile.permanentAddress || 'N/A'}</span>
-                  </div>
-                </div>
-              </motion.div>
+              )}
 
+              {/* SECURE REGISTRATION & IDENTITY RECORDS (Authorized Full Profile Only) */}
+              {hasSecureRegistration && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: 0.09 }}
+                  className={`bg-[#1E293B] border border-slate-800 rounded-xl p-6 space-y-4 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'contact' ? 'block' : 'hidden md:block'}`}
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-cyan-400" />
+                      <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Secure Registration &amp; Identity Records</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowSecureRegistration((v) => !v)}
+                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-cyan-400 transition-colors cursor-pointer shrink-0"
+                    >
+                      {showSecureRegistration ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      <span>{showSecureRegistration ? 'Hide' : 'Show'}</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
+                    {[
+                      { label: 'PAN Card', value: profile.pan },
+                      { label: 'Aadhar Number', value: profile.aadharNumber },
+                      { label: 'ESI Number', value: profile.esiNumber },
+                      { label: 'PF Number', value: profile.pfNumber },
+                    ].map(({ label, value }) => (
+                      <div key={label} className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl">
+                        <span className="text-slate-500 block uppercase tracking-wider text-[9.5px] font-bold">{label}</span>
+                        <span className={`text-slate-200 font-bold block mt-0.5 ${showSecureRegistration ? 'select-all' : 'select-none tracking-widest'}`}>
+                          {showSecureRegistration ? (value || 'N/A') : maskSensitiveValue(value)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </motion.div>
+              )}
 
+              {/* BANK ACCOUNT DETAILS (Authorized Full Profile Only) */}
+              {hasBankAccountDetails && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: 0.095 }}
+                  className={`bg-[#1E293B] border border-slate-800 rounded-xl p-6 space-y-4 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'contact' ? 'block' : 'hidden md:block'}`}
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <Award className="w-4 h-4 text-cyan-400" />
+                      <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Bank Account Details</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowBankAccount((v) => !v)}
+                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-cyan-400 transition-colors cursor-pointer shrink-0"
+                    >
+                      {showBankAccount ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      <span>{showBankAccount ? 'Hide' : 'Show'}</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs font-mono">
+                    <div className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl">
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9.5px] font-bold">Account Holder Name</span>
+                      <span className={`text-slate-200 font-bold block mt-0.5 ${showBankAccount ? 'select-all' : 'select-none tracking-widest'}`}>
+                        {showBankAccount ? (profile.bankAccountName || 'N/A') : maskSensitiveValue(profile.bankAccountName)}
+                      </span>
+                    </div>
+                    <div className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl">
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9.5px] font-bold">Account Number</span>
+                      <span className={`text-slate-200 font-bold block mt-0.5 ${showBankAccount ? 'select-all' : 'select-none tracking-widest'}`}>
+                        {showBankAccount ? (profile.bankAccountNumber || 'N/A') : maskSensitiveValue(profile.bankAccountNumber)}
+                      </span>
+                    </div>
+                    <div className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl">
+                      <span className="text-slate-500 block uppercase tracking-wider text-[9.5px] font-bold">Bank IFSC Code</span>
+                      <span className={`text-cyan-400 font-bold block mt-0.5 ${showBankAccount ? 'select-all' : 'select-none tracking-widest'}`}>
+                        {showBankAccount ? (profile.bankIfsc || 'N/A') : maskSensitiveValue(profile.bankIfsc)}
+                      </span>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
 
               {/* SKILLS */}
               {profile.skills && profile.skills.length > 0 && (
@@ -484,11 +676,11 @@ export default function ProfileView() {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.35, delay: 0.1 }}
-                  className={`bg-[#1E293B] border border-slate-800 rounded-xl p-6 space-y-4 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'contact' ? 'block' : 'hidden md:block'}`}
+                  className={`bg-[#1E293B] border border-slate-800 rounded-xl p-6 space-y-4 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'medical' ? 'block' : 'hidden md:block'}`}
                 >
                   <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
                     <Award className="w-4 h-4 text-[#DC2626]" />
-                    <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Skills & Certifications</span>
+                    <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Skills &amp; Certifications</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {profile.skills.map((skill: string, idx: number) => (
@@ -502,36 +694,38 @@ export default function ProfileView() {
               )}
 
               {/* EMERGENCY & MEDICAL INFORMATION */}
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.35, delay: 0.15 }}
-                className={`bg-[#1E293B] rounded-xl overflow-hidden border border-red-950/40 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'medical' ? 'block' : 'hidden md:block'}`}
-              >
-                {/* Header */}
-                <div className="flex items-center gap-2 px-5 py-3.5 bg-red-950/20 border-b border-red-950/40">
-                  <HeartPulse className="w-4 h-4 text-[#DC2626]" />
-                  <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">Emergency & Medical Information</span>
-                </div>
-                <div className="p-6 grid grid-cols-2 gap-6">
-                  <div className="space-y-0.5">
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block">Emergency Contact</span>
-                    <span className="text-xs font-bold text-slate-200">{profile.emergencyName || 'N/A'}</span>
+              {hasEmergencyDetails && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: 0.15 }}
+                  className={`bg-[#1E293B] rounded-xl overflow-hidden border border-red-950/40 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'medical' ? 'block' : 'hidden md:block'}`}
+                >
+                  {/* Header */}
+                  <div className="flex items-center gap-2 px-5 py-3.5 bg-red-950/20 border-b border-red-950/40">
+                    <HeartPulse className="w-4 h-4 text-[#DC2626]" />
+                    <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">Emergency &amp; Medical Information</span>
                   </div>
-                  <div className="space-y-0.5">
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block">Emergency Phone</span>
-                    <span className="text-xs font-bold text-slate-200">{profile.emergencyPhone || 'N/A'}</span>
+                  <div className="p-6 grid grid-cols-2 gap-6">
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block">Emergency Contact</span>
+                      <span className="text-xs font-bold text-slate-200">{profile.emergencyName || 'N/A'}</span>
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block">Emergency Phone</span>
+                      <span className="text-xs font-bold text-slate-200">{profile.emergencyPhone || 'N/A'}</span>
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block">Blood Group</span>
+                      <span className="text-xs font-extrabold text-[#DC2626] flex items-center gap-1">🩸 {profile.bloodGroup || 'N/A'}</span>
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block">Medical Notes</span>
+                      <span className="text-xs font-medium text-slate-300 leading-snug">{profile.medicalConditions || 'None'}</span>
+                    </div>
                   </div>
-                  <div className="space-y-0.5">
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block">Blood Group</span>
-                    <span className="text-xs font-extrabold text-[#DC2626] flex items-center gap-1">🩸 {profile.bloodGroup || 'N/A'}</span>
-                  </div>
-                  <div className="space-y-0.5">
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block">Medical Notes</span>
-                    <span className="text-xs font-medium text-slate-300 leading-snug">{profile.medicalConditions || 'None'}</span>
-                  </div>
-                </div>
-              </motion.div>
+                </motion.div>
+              )}
 
               {/* EMERGENCY ACTIONS & VERIFICATION BADGE */}
               <div className={`space-y-4 ${activeTab === 'medical' ? 'block' : 'hidden md:block'}`}>

@@ -22,7 +22,8 @@ import {
   Camera,
   Upload,
   Activity,
-  Check
+  Check,
+  EyeOff
 } from 'lucide-react';
 import { collection, onSnapshot, doc, deleteDoc, addDoc, updateDoc, getDocs, query, where, Timestamp, writeBatch } from 'firebase/firestore';
 import { useOutletContext } from 'react-router-dom';
@@ -30,6 +31,7 @@ import { auth, db } from '../firebase';
 import { supabase } from '../supabase';
 import { AVATAR_THEMES, getAvatarTheme } from './colorUtils';
 import SearchBar from './common/SearchBar';
+import { maskSensitiveValue } from '../utils/firestoreQueryScope';
 import {
   syncEmployeeAcrossSecurityCollections,
   syncAuthAccessState,
@@ -48,6 +50,7 @@ export default function TeamControl() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [displayLimit, setDisplayLimit] = useState(30);
+  const [showSensitiveProfileFields, setShowSensitiveProfileFields] = useState(false);
 
   useEffect(() => {
     setDisplayLimit(30);
@@ -212,6 +215,10 @@ export default function TeamControl() {
   const [isAddingUser, setIsAddingUser] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState<any | null>(null);
   const [openDropdown, setOpenDropdown] = useState<'branch' | 'priority' | 'status' | 'avatar' | null>(null);
+
+  useEffect(() => {
+    setShowSensitiveProfileFields(false);
+  }, [selectedProfile?.id]);
 
 
 
@@ -3279,15 +3286,15 @@ export default function TeamControl() {
                     </div>
                     <div className="space-y-1">
                       <span className="text-slate-500 block uppercase tracking-wider text-[9px]">ESI Number</span>
-                      <span className="text-slate-350 font-bold block truncate">{selectedProfile.esiNumber || 'N/A'}</span>
+                      <span className={`text-slate-350 font-bold block truncate ${showSensitiveProfileFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveProfileFields ? (selectedProfile.esiNumber || 'N/A') : maskSensitiveValue(selectedProfile.esiNumber)}</span>
                     </div>
                     <div className="space-y-1">
                       <span className="text-slate-500 block uppercase tracking-wider text-[9px]">PF Number</span>
-                      <span className="text-slate-350 font-bold block truncate">{selectedProfile.pfNumber || 'N/A'}</span>
+                      <span className={`text-slate-350 font-bold block truncate ${showSensitiveProfileFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveProfileFields ? (selectedProfile.pfNumber || 'N/A') : maskSensitiveValue(selectedProfile.pfNumber)}</span>
                     </div>
                     <div className="space-y-1">
                       <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Aadhar Number</span>
-                      <span className="text-slate-350 font-bold block truncate">{selectedProfile.aadharNumber || 'N/A'}</span>
+                      <span className={`text-slate-350 font-bold block truncate ${showSensitiveProfileFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveProfileFields ? (selectedProfile.aadharNumber || 'N/A') : maskSensitiveValue(selectedProfile.aadharNumber)}</span>
                     </div>
                     <div className="space-y-1">
                       <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Email Address</span>
@@ -3379,27 +3386,37 @@ export default function TeamControl() {
 
                   {/* Bank Account Details */}
                   <div className="space-y-2">
-                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">Bank Account Details & ID</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">Bank Account Details &amp; ID</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowSensitiveProfileFields((v) => !v)}
+                        className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-semibold text-cyan-400 cursor-pointer"
+                      >
+                        {showSensitiveProfileFields ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                        <span>{showSensitiveProfileFields ? 'Hide' : 'Show'}</span>
+                      </button>
+                    </div>
                     <div className="grid grid-cols-2 gap-4 text-xs bg-slate-950/20 p-4 rounded-xl border border-white/5 font-mono">
                       <div className="space-y-1">
                         <span className="text-slate-500 block uppercase tracking-wider text-[9px]">PAN Card</span>
-                        <span className="text-slate-200 font-bold block truncate select-all">{selectedProfile.pan || 'N/A'}</span>
+                        <span className={`text-slate-200 font-bold block truncate ${showSensitiveProfileFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveProfileFields ? (selectedProfile.pan || 'N/A') : maskSensitiveValue(selectedProfile.pan)}</span>
                       </div>
                       <div className="space-y-1">
                         <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Bank Account Name</span>
-                        <span className="text-slate-200 font-bold block truncate">{selectedProfile.bankAccountName || 'N/A'}</span>
+                        <span className={`text-slate-200 font-bold block truncate ${showSensitiveProfileFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveProfileFields ? (selectedProfile.bankAccountName || 'N/A') : maskSensitiveValue(selectedProfile.bankAccountName)}</span>
                       </div>
                       <div className="space-y-1">
                         <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Account Number</span>
-                        <span className="text-slate-200 font-bold block truncate select-all">{selectedProfile.bankAccountNumber || 'N/A'}</span>
+                        <span className={`text-slate-200 font-bold block truncate ${showSensitiveProfileFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveProfileFields ? (selectedProfile.bankAccountNumber || 'N/A') : maskSensitiveValue(selectedProfile.bankAccountNumber)}</span>
                       </div>
                       <div className="space-y-1">
                         <span className="text-slate-500 block uppercase tracking-wider text-[9px]">IFSC Code</span>
-                        <span className="text-cyan-400 font-bold block truncate select-all">{selectedProfile.bankIfsc || 'N/A'}</span>
+                        <span className={`text-cyan-400 font-bold block truncate ${showSensitiveProfileFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveProfileFields ? (selectedProfile.bankIfsc || 'N/A') : maskSensitiveValue(selectedProfile.bankIfsc)}</span>
                       </div>
                       <div className="space-y-1 col-span-2 border-t border-slate-900/60 pt-2 mt-1">
                         <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Portal Login Password</span>
-                        <span className="text-cyan-400 font-bold block select-all">{selectedProfile.password || 'N/A'}</span>
+                        <span className={`text-cyan-400 font-bold block ${showSensitiveProfileFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveProfileFields ? (selectedProfile.password || 'N/A') : maskSensitiveValue(selectedProfile.password)}</span>
                       </div>
                     </div>
                   </div>

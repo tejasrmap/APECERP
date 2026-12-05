@@ -13,12 +13,15 @@ import {
   AlertTriangle,
   X,
   Activity,
-  MessageSquare
+  MessageSquare,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { collection, onSnapshot, doc, deleteDoc, addDoc, Timestamp } from 'firebase/firestore';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import { db } from '../firebase';
 import SearchBar from './common/SearchBar';
+import { maskSensitiveValue } from '../utils/firestoreQueryScope';
 
 export default function Team() {
   const { setFirestoreError, isDbActionLoading, setIsDbActionLoading, isAdmin } = useOutletContext<any>();
@@ -28,6 +31,11 @@ export default function Team() {
   const [isTeamLoading, setIsTeamLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedProfile, setSelectedProfile] = useState<any | null>(null);
+  const [showSensitiveFields, setShowSensitiveFields] = useState(false);
+
+  useEffect(() => {
+    setShowSensitiveFields(false);
+  }, [selectedProfile?.id]);
 
   const getVerificationUrl = (profile: any) => {
     if (!profile) return '';
@@ -468,15 +476,15 @@ export default function Team() {
                 </div>
                 <div className="space-y-1">
                   <span className="text-slate-500 block uppercase tracking-wider text-[9px]">ESI Number</span>
-                  <span className="text-slate-350 font-bold block truncate">{selectedProfile.esiNumber || 'N/A'}</span>
+                  <span className={`text-slate-350 font-bold block truncate ${showSensitiveFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveFields ? (selectedProfile.esiNumber || 'N/A') : maskSensitiveValue(selectedProfile.esiNumber)}</span>
                 </div>
                 <div className="space-y-1">
                   <span className="text-slate-500 block uppercase tracking-wider text-[9px]">PF Number</span>
-                  <span className="text-slate-350 font-bold block truncate">{selectedProfile.pfNumber || 'N/A'}</span>
+                  <span className={`text-slate-350 font-bold block truncate ${showSensitiveFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveFields ? (selectedProfile.pfNumber || 'N/A') : maskSensitiveValue(selectedProfile.pfNumber)}</span>
                 </div>
                 <div className="space-y-1">
                   <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Aadhar Number</span>
-                  <span className="text-slate-350 font-bold block truncate">{selectedProfile.aadharNumber || 'N/A'}</span>
+                  <span className={`text-slate-350 font-bold block truncate ${showSensitiveFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveFields ? (selectedProfile.aadharNumber || 'N/A') : maskSensitiveValue(selectedProfile.aadharNumber)}</span>
                 </div>
                 <div className="space-y-1">
                   <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Email Address</span>
@@ -568,23 +576,33 @@ export default function Team() {
 
               {/* Bank Account Details */}
               <div className="space-y-2">
-                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">Bank Account Details & ID</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">Bank Account Details &amp; ID</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSensitiveFields((v) => !v)}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-semibold text-cyan-400 cursor-pointer"
+                  >
+                    {showSensitiveFields ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                    <span>{showSensitiveFields ? 'Hide' : 'Show'}</span>
+                  </button>
+                </div>
                 <div className="grid grid-cols-2 gap-4 text-xs bg-slate-950/20 p-4 rounded-xl border border-white/5 font-mono">
                   <div className="space-y-1">
                     <span className="text-slate-500 block uppercase tracking-wider text-[9px]">PAN Card</span>
-                    <span className="text-slate-200 font-bold block truncate select-all">{selectedProfile.pan || 'N/A'}</span>
+                    <span className={`text-slate-200 font-bold block truncate ${showSensitiveFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveFields ? (selectedProfile.pan || 'N/A') : maskSensitiveValue(selectedProfile.pan)}</span>
                   </div>
                   <div className="space-y-1">
                     <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Bank Account Name</span>
-                    <span className="text-slate-200 font-bold block truncate">{selectedProfile.bankAccountName || 'N/A'}</span>
+                    <span className={`text-slate-200 font-bold block truncate ${showSensitiveFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveFields ? (selectedProfile.bankAccountName || 'N/A') : maskSensitiveValue(selectedProfile.bankAccountName)}</span>
                   </div>
                   <div className="space-y-1">
                     <span className="text-slate-500 block uppercase tracking-wider text-[9px]">Account Number</span>
-                    <span className="text-slate-200 font-bold block truncate select-all">{selectedProfile.bankAccountNumber || 'N/A'}</span>
+                    <span className={`text-slate-200 font-bold block truncate ${showSensitiveFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveFields ? (selectedProfile.bankAccountNumber || 'N/A') : maskSensitiveValue(selectedProfile.bankAccountNumber)}</span>
                   </div>
                   <div className="space-y-1">
                     <span className="text-slate-500 block uppercase tracking-wider text-[9px]">IFSC Code</span>
-                    <span className="text-cyan-400 font-bold block truncate select-all">{selectedProfile.bankIfsc || 'N/A'}</span>
+                    <span className={`text-cyan-400 font-bold block truncate ${showSensitiveFields ? 'select-all' : 'select-none tracking-widest'}`}>{showSensitiveFields ? (selectedProfile.bankIfsc || 'N/A') : maskSensitiveValue(selectedProfile.bankIfsc)}</span>
                   </div>
                 </div>
               </div>

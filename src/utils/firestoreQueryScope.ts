@@ -64,6 +64,15 @@ export function getEmployeeBlockedCode(
   return 'ACCOUNT_INACTIVE';
 }
 
+/**
+ * Masks sensitive HR/Identity/Bank fields when hidden by default in UI views.
+ */
+export function maskSensitiveValue(value: any): string {
+  const str = String(value ?? '').trim();
+  if (!str || str.toUpperCase() === 'N/A' || str === '-') return 'N/A';
+  return '•'.repeat(Math.min(12, Math.max(8, str.length)));
+}
+
 export interface UserAccessRecord {
   uid: string;
   role: ErpRoleTier;

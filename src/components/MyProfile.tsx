@@ -19,11 +19,14 @@ import {
   X,
   Check,
   Save,
-  CheckCircle2
+  CheckCircle2,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { auth, db } from '../firebase';
 import { collection, query, where, getDocs, getDoc, doc, limit, updateDoc, addDoc, Timestamp } from 'firebase/firestore';
+import { maskSensitiveValue } from '../utils/firestoreQueryScope';
 
 export default function MyProfile() {
   const { userProfile: ctxProfile } = useOutletContext<any>();
@@ -31,6 +34,8 @@ export default function MyProfile() {
   const [profile, setProfile] = useState<any>(ctxProfile || null);
   const [loading, setLoading] = useState(!ctxProfile);
   const [error, setError] = useState<string | null>(null);
+  const [showSecureRegistration, setShowSecureRegistration] = useState(false);
+  const [showBankAccount, setShowBankAccount] = useState(false);
 
   // Hydrate immediately from context if available, and fetch full team HR details whenever
   // the context profile is partial (cached session or synthesized fallback).
@@ -490,9 +495,20 @@ service cloud.firestore {
 
           {/* Secure Registry Details */}
           <div className="glass-card p-6 rounded-2xl space-y-4">
-            <div className="flex items-center gap-2 border-b border-slate-800/80 pb-2.5">
-              <Shield className="w-4 h-4 text-cyan-400" />
-              <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Secure Registration & Identity Records</span>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Shield className="w-4 h-4 text-cyan-400" />
+                <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Secure Registration & Identity Records</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSecureRegistration((v) => !v)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-cyan-400 transition-colors cursor-pointer shrink-0"
+                aria-label={showSecureRegistration ? 'Hide secure registration records' : 'Show secure registration records'}
+              >
+                {showSecureRegistration ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showSecureRegistration ? 'Hide' : 'Show'}</span>
+              </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 text-xs font-mono">
               {[
@@ -500,33 +516,53 @@ service cloud.firestore {
                 { label: 'Aadhar Number', value: profile.aadharNumber },
                 { label: 'ESI Number', value: profile.esiNumber },
                 { label: 'PF Number', value: profile.pfNumber },
-              ].map(({ label, value }) => (
-                <div key={label} className="p-4 bg-slate-900 border border-slate-800 rounded-2xl shadow-sm hover:border-cyan-500/20 transition-colors">
-                  <span className="text-slate-500 block uppercase tracking-wider text-[10px] font-bold">{label}</span>
-                  <span className="text-slate-200 font-bold block mt-0.5 select-all">{value || 'N/A'}</span>
-                </div>
-              ))}
+              ].map(({ label, value }) => {
+                const displayVal = showSecureRegistration ? (value || 'N/A') : maskSensitiveValue(value);
+                return (
+                  <div key={label} className="p-4 bg-slate-900 border border-slate-800 rounded-2xl shadow-sm hover:border-cyan-500/20 transition-colors">
+                    <span className="text-slate-500 block uppercase tracking-wider text-[10px] font-bold">{label}</span>
+                    <span className={`text-slate-200 font-bold block mt-0.5 ${showSecureRegistration ? 'select-all' : 'select-none tracking-widest'}`}>{displayVal}</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
           {/* Bank Account Details */}
           <div className="glass-card p-6 rounded-2xl space-y-4">
-            <div className="flex items-center gap-2 border-b border-slate-800/80 pb-2.5">
-              <Award className="w-4 h-4 text-cyan-400" />
-              <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Bank Account Details</span>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Award className="w-4 h-4 text-cyan-400" />
+                <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Bank Account Details</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBankAccount((v) => !v)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-cyan-400 transition-colors cursor-pointer shrink-0"
+                aria-label={showBankAccount ? 'Hide bank account details' : 'Show bank account details'}
+              >
+                {showBankAccount ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showBankAccount ? 'Hide' : 'Show'}</span>
+              </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs font-mono">
               <div className="p-4 bg-slate-900 border border-slate-800 rounded-2xl shadow-sm hover:border-cyan-500/20 transition-colors">
                 <span className="text-slate-500 block uppercase tracking-wider text-[10px] font-bold">Account Holder Name</span>
-                <span className="text-slate-200 font-bold block mt-1">{profile.bankAccountName || 'N/A'}</span>
+                <span className={`text-slate-200 font-bold block mt-1 ${showBankAccount ? '' : 'select-none tracking-widest'}`}>
+                  {showBankAccount ? (profile.bankAccountName || 'N/A') : maskSensitiveValue(profile.bankAccountName)}
+                </span>
               </div>
               <div className="p-4 bg-slate-900 border border-slate-800 rounded-2xl shadow-sm hover:border-cyan-500/20 transition-colors">
                 <span className="text-slate-500 block uppercase tracking-wider text-[10px] font-bold">Account Number</span>
-                <span className="text-slate-200 font-bold block mt-1 select-all">{profile.bankAccountNumber || 'N/A'}</span>
+                <span className={`text-slate-200 font-bold block mt-1 ${showBankAccount ? 'select-all' : 'select-none tracking-widest'}`}>
+                  {showBankAccount ? (profile.bankAccountNumber || 'N/A') : maskSensitiveValue(profile.bankAccountNumber)}
+                </span>
               </div>
               <div className="p-4 bg-slate-900 border border-slate-800 rounded-2xl shadow-sm hover:border-cyan-500/20 transition-colors">
                 <span className="text-slate-500 block uppercase tracking-wider text-[10px] font-bold">Bank IFSC Code</span>
-                <span className="text-cyan-400 font-bold block mt-1 select-all">{profile.bankIfsc || 'N/A'}</span>
+                <span className={`text-cyan-400 font-bold block mt-1 ${showBankAccount ? 'select-all' : 'select-none tracking-widest'}`}>
+                  {showBankAccount ? (profile.bankIfsc || 'N/A') : maskSensitiveValue(profile.bankIfsc)}
+                </span>
               </div>
             </div>
           </div>
