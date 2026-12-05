@@ -18,13 +18,10 @@ import {
   HeartPulse,
   User,
   BadgeCheck,
-  Lock,
-  Eye,
-  EyeOff
+  Lock
 } from 'lucide-react';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { maskSensitiveValue } from '../utils/firestoreQueryScope';
 import ImageViewerModal from './ImageViewerModal';
 
 export default function ProfileView() {
@@ -35,8 +32,6 @@ export default function ProfileView() {
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'pass' | 'contact' | 'medical'>('pass');
   const [isImageModalOpen, setIsImageModalOpen] = useState(false);
-  const [showSecureRegistration, setShowSecureRegistration] = useState(false);
-  const [showBankAccount, setShowBankAccount] = useState(false);
 
   useEffect(() => {
     if (!id) { setLoading(false); return; }
@@ -105,8 +100,6 @@ export default function ProfileView() {
     }
 
     setError(null);
-    setShowSecureRegistration(false);
-    setShowBankAccount(false);
     let cancelled = false;
     let unsubDoc: (() => void) | null = null;
 
@@ -249,12 +242,6 @@ export default function ProfileView() {
     profile?.emergencyPhone ||
     profile?.bloodGroup ||
     profile?.medicalConditions
-  );
-  const hasSecureRegistration = Boolean(
-    profile?.pan || profile?.aadharNumber || profile?.esiNumber || profile?.pfNumber
-  );
-  const hasBankAccountDetails = Boolean(
-    profile?.bankAccountName || profile?.bankAccountNumber || profile?.bankIfsc
   );
 
   const lastActiveDisplay = (() => {
@@ -583,91 +570,6 @@ export default function ProfileView() {
                     Personal, address, and HR identity records are protected. Sign in to the APEC ERP portal with authorized credentials to view full details.
                   </span>
                 </div>
-              )}
-
-              {/* SECURE REGISTRATION & IDENTITY RECORDS (Authorized Full Profile Only) */}
-              {hasSecureRegistration && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.35, delay: 0.09 }}
-                  className={`bg-[#1E293B] border border-slate-800 rounded-xl p-6 space-y-4 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'contact' ? 'block' : 'hidden md:block'}`}
-                >
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Shield className="w-4 h-4 text-cyan-400" />
-                      <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Secure Registration &amp; Identity Records</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowSecureRegistration((v) => !v)}
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-cyan-400 transition-colors cursor-pointer shrink-0"
-                    >
-                      {showSecureRegistration ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      <span>{showSecureRegistration ? 'Hide' : 'Show'}</span>
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
-                    {[
-                      { label: 'PAN Card', value: profile.pan },
-                      { label: 'Aadhar Number', value: profile.aadharNumber },
-                      { label: 'ESI Number', value: profile.esiNumber },
-                      { label: 'PF Number', value: profile.pfNumber },
-                    ].map(({ label, value }) => (
-                      <div key={label} className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl">
-                        <span className="text-slate-500 block uppercase tracking-wider text-[9.5px] font-bold">{label}</span>
-                        <span className={`text-slate-200 font-bold block mt-0.5 ${showSecureRegistration ? 'select-all' : 'select-none tracking-widest'}`}>
-                          {showSecureRegistration ? (value || 'N/A') : maskSensitiveValue(value)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </motion.div>
-              )}
-
-              {/* BANK ACCOUNT DETAILS (Authorized Full Profile Only) */}
-              {hasBankAccountDetails && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.35, delay: 0.095 }}
-                  className={`bg-[#1E293B] border border-slate-800 rounded-xl p-6 space-y-4 shadow-sm hover:shadow-md transition-all duration-300 ${activeTab === 'contact' ? 'block' : 'hidden md:block'}`}
-                >
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Award className="w-4 h-4 text-cyan-400" />
-                      <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">Bank Account Details</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowBankAccount((v) => !v)}
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-cyan-400 transition-colors cursor-pointer shrink-0"
-                    >
-                      {showBankAccount ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      <span>{showBankAccount ? 'Hide' : 'Show'}</span>
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs font-mono">
-                    <div className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl">
-                      <span className="text-slate-500 block uppercase tracking-wider text-[9.5px] font-bold">Account Holder Name</span>
-                      <span className={`text-slate-200 font-bold block mt-0.5 ${showBankAccount ? 'select-all' : 'select-none tracking-widest'}`}>
-                        {showBankAccount ? (profile.bankAccountName || 'N/A') : maskSensitiveValue(profile.bankAccountName)}
-                      </span>
-                    </div>
-                    <div className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl">
-                      <span className="text-slate-500 block uppercase tracking-wider text-[9.5px] font-bold">Account Number</span>
-                      <span className={`text-slate-200 font-bold block mt-0.5 ${showBankAccount ? 'select-all' : 'select-none tracking-widest'}`}>
-                        {showBankAccount ? (profile.bankAccountNumber || 'N/A') : maskSensitiveValue(profile.bankAccountNumber)}
-                      </span>
-                    </div>
-                    <div className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl">
-                      <span className="text-slate-500 block uppercase tracking-wider text-[9.5px] font-bold">Bank IFSC Code</span>
-                      <span className={`text-cyan-400 font-bold block mt-0.5 ${showBankAccount ? 'select-all' : 'select-none tracking-widest'}`}>
-                        {showBankAccount ? (profile.bankIfsc || 'N/A') : maskSensitiveValue(profile.bankIfsc)}
-                      </span>
-                    </div>
-                  </div>
-                </motion.div>
               )}
 
               {/* SKILLS */}
