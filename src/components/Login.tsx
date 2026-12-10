@@ -247,8 +247,13 @@ export default function Login() {
                           autoComplete="tel-national"
                           value={phone}
                           onChange={(e) => {
-                            const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
-                            setPhone(digits);
+                            const rawDigits = e.target.value.replace(/\D/g, '');
+                            const normalized =
+                              (rawDigits.length === 12 && rawDigits.startsWith('91')) ||
+                              (rawDigits.length === 11 && rawDigits.startsWith('0'))
+                                ? rawDigits.slice(-10)
+                                : rawDigits.slice(0, 10);
+                            setPhone(normalized);
                             setErrorMessage('');
                           }}
                           placeholder="98765 43210"
