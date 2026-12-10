@@ -667,6 +667,18 @@ public class LocationService extends Service {
             .putBoolean("last_valid_is_mock", isMock)
             .apply();
 
+        // A valid GPS coordinate proves Location Services are active: clear any stuck GPS_DISABLED state
+        if (prefs.getBoolean("is_gps_disabled_reported", false) || prefs.getString("last_open_interruption_doc_id", null) != null) {
+            long startTime = prefs.getLong("gps_disabled_start_time", System.currentTimeMillis());
+            long duration = Math.max(0, System.currentTimeMillis() - startTime);
+            prefs.edit()
+                .putBoolean("is_gps_disabled_reported", false)
+                .remove("gps_disabled_start_time")
+                .apply();
+            updateNotification("APEC Shift Tracking Active");
+            closeInterruptionInFirestore("GPS_DISABLED", duration);
+        }
+
         if (!bypassThrottle) {
             long now = System.currentTimeMillis();
             long lastUpdate = prefs.getLong("last_bg_update_time", 0);
@@ -876,6 +888,18 @@ public class LocationService extends Service {
         final String lastLng = prefs.getString("last_valid_lng", null);
         final long lastLocTime = prefs.getLong("last_valid_loc_time", 0);
         final boolean lastIsMock = prefs.getBoolean("last_valid_is_mock", false);
+
+        // Auto-recover any stuck GPS_DISABLED state once hardware confirms Location Services are active
+        if (fGpsEnabled && (prefs.getBoolean("is_gps_disabled_reported", false) || prefs.getString("last_open_interruption_doc_id", null) != null)) {
+            long startTime = prefs.getLong("gps_disabled_start_time", System.currentTimeMillis());
+            long duration = Math.max(0, System.currentTimeMillis() - startTime);
+            prefs.edit()
+                .putBoolean("is_gps_disabled_reported", false)
+                .remove("gps_disabled_start_time")
+                .apply();
+            updateNotification("APEC Shift Tracking Active");
+            closeInterruptionInFirestore("GPS_DISABLED", duration);
+        }
 
         prefs.edit().putLong("last_heartbeat_time", System.currentTimeMillis()).apply();
 
@@ -1200,7 +1224,9 @@ public class LocationService extends Service {
                         }
                         int pCode = patchConn.getResponseCode();
                         Log.d(TAG, "PATCH open interruption " + openDocId + " HTTP " + pCode);
-                        prefs.edit().remove("last_open_interruption_doc_id").apply();
+                        if (pCode == 200 || pCode == 204 || pCode == 404) {
+                            prefs.edit().remove("last_open_interruption_doc_id").apply();
+                        }
                     } catch (Exception pe) {
                         Log.w(TAG, "PATCH open interruption error: " + pe.getMessage());
                     } finally {

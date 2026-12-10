@@ -50,6 +50,8 @@ import {
   calculateHaversineDistanceMeters,
   aggregateLiveTrackingData,
   generateDiagnosticsReport,
+  parseTimestamp,
+  toOperationalDateKey,
   LiveTrackingRecord,
   LiveConnectionState,
   TechnicianTrackingStatus
@@ -180,11 +182,22 @@ export default function LiveTracking() {
         setAttendanceList(attendanceRes.value.filter((a: any) => !a.date || a.date === todayStr));
       }
       if (telemetryRes.status === 'fulfilled') {
-        setTodayTelemetry(telemetryRes.value);
+        const presentDayTelemetry = telemetryRes.value.filter((item: any) => {
+          const ts = parseTimestamp(item?.timestamp);
+          if (!ts) return false;
+          if (toOperationalDateKey(ts) !== todayStr) return false;
+          return !item?.date || String(item.date).trim() === todayStr;
+        });
+        setTodayTelemetry(presentDayTelemetry);
       }
       if (heartbeatRes.status === 'fulfilled') {
+        const sortedHeartbeats = [...heartbeatRes.value].sort(
+          (a: any, b: any) =>
+            (parseTimestamp(b.timestamp || b.lastValidLocationTime)?.getTime() || 0) -
+            (parseTimestamp(a.timestamp || a.lastValidLocationTime)?.getTime() || 0)
+        );
         const hbMap: Record<string, any> = {};
-        heartbeatRes.value.forEach((data: any) => {
+        sortedHeartbeats.forEach((data: any) => {
           const keys = [
             data.employeeId,
             data.employeeId ? String(data.employeeId).toLowerCase() : null,
@@ -318,14 +331,19 @@ export default function LiveTracking() {
         adminLimit: opts.adminLim ?? 300,
         scopedLimit: opts.scopedLim ?? 150,
       });
-      const map = new globalThis.Map<string, any>();
-      queries.forEach((q) => {
+      const perQueryMaps = queries.map(() => new globalThis.Map<string, any>());
+      queries.forEach((q, qIdx) => {
         subUnsubs.push(
           onSnapshot(
             q,
             (snap) => {
-              snap.docs.forEach((d) => map.set(d.id, { id: d.id, ...d.data() }));
-              onData(Array.from(map.values()));
+              const qMap = new globalThis.Map<string, any>();
+              snap.docs.forEach((d) => qMap.set(d.id, { id: d.id, ...d.data() }));
+              perQueryMaps[qIdx] = qMap;
+
+              const merged = new globalThis.Map<string, any>();
+              perQueryMaps.forEach((m) => m.forEach((val, key) => merged.set(key, val)));
+              onData(Array.from(merged.values()));
               markStreamSuccess();
             },
             (err) => {
@@ -348,7 +366,15 @@ export default function LiveTracking() {
     subscribeScoped(
       'telemetry',
       { extra: [orderBy('timestamp', 'desc')], adminLim: 500, scopedLim: 150 },
-      (rows) => setTodayTelemetry(rows),
+      (rows) => {
+        const presentDayRows = rows.filter((item: any) => {
+          const ts = parseTimestamp(item?.timestamp);
+          if (!ts) return false;
+          if (toOperationalDateKey(ts) !== todayStr) return false;
+          return !item?.date || String(item.date).trim() === todayStr;
+        });
+        setTodayTelemetry(presentDayRows);
+      },
       (err) => {
         setErrorMessage(err.message || 'Stream error');
         setConnectionState('DEGRADED');
@@ -361,8 +387,13 @@ export default function LiveTracking() {
       'tracking_heartbeats',
       { extra: [orderBy('timestamp', 'desc')], adminLim: 300, scopedLim: 100 },
       (rows) => {
+        const sortedRows = [...rows].sort(
+          (a: any, b: any) =>
+            (parseTimestamp(b.timestamp || b.lastValidLocationTime)?.getTime() || 0) -
+            (parseTimestamp(a.timestamp || a.lastValidLocationTime)?.getTime() || 0)
+        );
         const hbMap: Record<string, any> = {};
-        rows.forEach((data: any) => {
+        sortedRows.forEach((data: any) => {
           const keys = [
             data.employeeId,
             data.employeeId ? String(data.employeeId).toLowerCase() : null,

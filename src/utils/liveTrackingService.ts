@@ -276,6 +276,95 @@ export function resolveEmployeeIdentity(
 }
 
 /**
+ * Returns YYYY-MM-DD in operational IST (`Asia/Kolkata`) timezone for a Date.
+ */
+export function toOperationalDateKey(date: Date): string {
+  return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+/**
+ * Checks whether a raw integrity interruption (`OPEN` event) has already been superseded
+ * by a newer healthy heartbeat, a newer valid live GPS fix, or belongs to a prior calendar day
+ * when today's live signals are healthy.
+ */
+export function isIntegrityEventSuperseded(
+  event: Record<string, any> | null | undefined,
+  signals: {
+    todayStr: string;
+    currentTimeMs: number;
+    hb?: Record<string, any> | null;
+    hbTime?: Date | null;
+    telTime?: Date | null;
+    hasValidLocation?: boolean;
+  }
+): boolean {
+  if (!event || !event.eventType) return false;
+  const eventTs = parseTimestamp(event.startTime || event.detectionTime || event.createdAt);
+  const eventMs = eventTs ? eventTs.getTime() : 0;
+  const eventDateStr = eventTs ? toOperationalDateKey(eventTs) : '';
+
+  const hbMs = signals.hbTime ? signals.hbTime.getTime() : 0;
+  const telMs = signals.telTime ? signals.telTime.getTime() : 0;
+  const hb = signals.hb;
+
+  const isFromPriorDay = Boolean(eventDateStr && eventDateStr !== signals.todayStr);
+  const latestSignalMs = Math.max(hbMs, telMs);
+  const hasRecentFix = Boolean(
+    signals.hasValidLocation &&
+      latestSignalMs > 0 &&
+      signals.currentTimeMs - latestSignalMs <= 600_000
+  );
+
+  switch (event.eventType) {
+    case 'GPS_DISABLED': {
+      // Live GPS coordinates or a newer heartbeat confirming gpsEnabled=true proves GPS is on
+      if (hb?.gpsEnabled === true && (hbMs >= eventMs || isFromPriorDay || signals.currentTimeMs - hbMs <= 600_000)) {
+        return true;
+      }
+      if (hasRecentFix && hb?.gpsEnabled !== false && (telMs >= eventMs || isFromPriorDay)) {
+        return true;
+      }
+      return false;
+    }
+    case 'PERMISSION_REVOKED': {
+      if (
+        hb &&
+        hb.permissionStatus &&
+        hb.permissionStatus !== 'REVOKED' &&
+        hb.permissionStatus !== 'RESTRICTED' &&
+        (hbMs >= eventMs || isFromPriorDay)
+      ) {
+        return true;
+      }
+      if (hasRecentFix && hb?.permissionStatus !== 'REVOKED' && hb?.permissionStatus !== 'RESTRICTED' && (telMs >= eventMs || isFromPriorDay)) {
+        return true;
+      }
+      return false;
+    }
+    case 'TRACKING_SERVICE_STOPPED': {
+      if (hb?.trackingServiceRunning === true && (hbMs >= eventMs || isFromPriorDay)) {
+        return true;
+      }
+      if (hasRecentFix && (telMs >= eventMs || isFromPriorDay)) {
+        return true;
+      }
+      return false;
+    }
+    case 'NETWORK_OFFLINE': {
+      if (hb?.networkOnline === true && (hbMs >= eventMs || isFromPriorDay)) {
+        return true;
+      }
+      if (telMs > eventMs || (isFromPriorDay && latestSignalMs > 0 && signals.currentTimeMs - latestSignalMs <= 600_000)) {
+        return true;
+      }
+      return false;
+    }
+    default:
+      return isFromPriorDay && latestSignalMs > 0 && signals.currentTimeMs - latestSignalMs <= 600_000;
+  }
+}
+
+/**
  * Aggregates all tracking sources into a unified, authoritative LiveTrackingRecord list.
  */
 export function aggregateLiveTrackingData(params: {
@@ -299,13 +388,19 @@ export function aggregateLiveTrackingData(params: {
     currentTimeMs = Date.now()
   } = params;
 
-  const todayStr = new Date(currentTimeMs).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const todayStr = toOperationalDateKey(new Date(currentTimeMs));
 
-  // 1. Group telemetry chronologically per employee
+  // 1. Group strictly present-day (`todayStr`) telemetry chronologically per employee
   // Map across all potential keys so no records are lost due to key segregation
   const telemetryByEmp: { [key: string]: any[] } = {};
 
   telemetryList.forEach(item => {
+    if (!item) return;
+    const parsedTelTs = parseTimestamp(item.timestamp);
+    if (!parsedTelTs) return;
+    if (toOperationalDateKey(parsedTelTs) !== todayStr) return;
+    if (item.date && String(item.date).trim() !== todayStr) return;
+
     const matchedProfile = resolveEmployeeIdentity(item, teamList);
     const keys: string[] = [];
     if (matchedProfile?.id) keys.push(matchedProfile.id);
@@ -507,13 +602,42 @@ export function aggregateLiveTrackingData(params: {
         timestamp: parseTimestamp(i.timestamp) || new Date()
       }));
 
-    // Check open integrity interruption event
-    const openEvent = integrityEventsList.find(
-      e => (e.employeeId === empId || e.employeeId === member.id) && e.status === 'OPEN'
-    );
+    // Check open integrity interruption event (preferring newest; ignore stale events recovered by newer live GPS/heartbeat)
+    const empOpenEvents = integrityEventsList
+      .filter(e => {
+        if (!e || (e.status && e.status !== 'OPEN')) return false;
+        const iEmp = (e.employeeId || '').trim().toLowerCase();
+        const iEmail = (e.userEmail || e.employeeEmail || '').trim().toLowerCase();
+        return (
+          (iEmp && (iEmp === empIdLower || iEmp === member.id.toLowerCase())) ||
+          (email && iEmail && iEmail === email)
+        );
+      })
+      .sort(
+        (a, b) =>
+          (parseTimestamp(b.startTime || b.detectionTime || b.createdAt)?.getTime() || 0) -
+          (parseTimestamp(a.startTime || a.detectionTime || a.createdAt)?.getTime() || 0)
+      );
+    const rawOpenEvent = empOpenEvents[0] || null;
+    const openEvent =
+      rawOpenEvent &&
+      !isIntegrityEventSuperseded(rawOpenEvent, {
+        todayStr,
+        currentTimeMs,
+        hb,
+        hbTime,
+        telTime,
+        hasValidLocation,
+      })
+        ? rawOpenEvent
+        : null;
 
-    // Evaluate hardware signals
-    const gpsEnabled = hb ? hb.gpsEnabled : (openEvent?.eventType === 'GPS_DISABLED' ? false : true);
+    // Evaluate hardware signals (treat fresh live GPS fix within 10m as confirming GPS active unless heartbeat explicitly says false)
+    const gpsEnabled = hb
+      ? hb.gpsEnabled !== false
+      : openEvent?.eventType === 'GPS_DISABLED'
+      ? false
+      : true;
     const permissionStatus = hb ? hb.permissionStatus : 'FINE';
     const trackingServiceRunning = hb ? hb.trackingServiceRunning : (openEvent?.eventType === 'TRACKING_SERVICE_STOPPED' ? false : true);
     const networkOnline = hb ? hb.networkOnline : true;

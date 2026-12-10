@@ -31,7 +31,12 @@ import {
   EmployeeTrackingHealthSummary
 } from '../types/trackingIntegrity';
 import { classifyTrackingStatus, INTEGRITY_THRESHOLDS } from '../utils/trackingIntegrityEngine';
-import { parseTimestamp, resolveEmployeeIdentity } from '../utils/liveTrackingService';
+import {
+  isIntegrityEventSuperseded,
+  isValidCoordinate,
+  parseTimestamp,
+  resolveEmployeeIdentity,
+} from '../utils/liveTrackingService';
 import { isEmployeeActiveForScheduling } from '../utils/employeeFilter';
 import { AlertCommandCenter } from './tracking-monitor/AlertCommandCenter';
 import { EmployeeDetailsDrawer } from './tracking-monitor/EmployeeDetailsDrawer';
@@ -230,11 +235,15 @@ export default function TrackingHealthMonitor() {
       { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('startTime', 'desc')] : undefined, adminLimit: 100, scopedLimit: 60 }
     );
 
-    const map = new Map<string, TrackingIntegrityEvent>();
-    const unsubs = queries.map((eventsQuery) =>
+    const perQueryEvents = queries.map(() => new Map<string, TrackingIntegrityEvent>());
+    const unsubs = queries.map((eventsQuery, qIdx) =>
       onSnapshot(eventsQuery, (snap) => {
-        snap.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() } as TrackingIntegrityEvent));
-        setIntegrityEvents(Array.from(map.values()));
+        const qMap = new Map<string, TrackingIntegrityEvent>();
+        snap.docs.forEach(d => qMap.set(d.id, { id: d.id, ...d.data() } as TrackingIntegrityEvent));
+        perQueryEvents[qIdx] = qMap;
+        const merged = new Map<string, TrackingIntegrityEvent>();
+        perQueryEvents.forEach((m) => m.forEach((val, key) => merged.set(key, val)));
+        setIntegrityEvents(Array.from(merged.values()));
       }, (err) => {
         recordStructuredDiagnostic(classifyErpError(err, 'TrackingHealthMonitor', 'events-stream'));
       })
@@ -416,11 +425,42 @@ export default function TrackingHealthMonitor() {
         );
       };
 
-      const activeEvent = integrityEvents.find(e => matchesMember(e) && e.status === 'OPEN');
       const empEvents = integrityEvents.filter(e => matchesMember(e));
+      const openEvents = empEvents
+        .filter(e => e.status === 'OPEN')
+        .sort(
+          (a, b) =>
+            (parseTimestamp(b.startTime || b.detectionTime || b.createdAt)?.getTime() || 0) -
+            (parseTimestamp(a.startTime || a.detectionTime || a.createdAt)?.getTime() || 0)
+        );
+      const latestOpenEvent = openEvents[0] || undefined;
+
+      // Resolved location (fresher coordinate wins)
+      const loc =
+        hb?.lastValidLocation && hbLocMs && (!telMs || hbLocMs >= telMs)
+          ? hb.lastValidLocation
+          : (tel?.location || hb?.lastValidLocation || null);
+      const hasValidLoc = Boolean(loc && isValidCoordinate(loc.latitude, loc.longitude));
+      const newerLocDate =
+        telMs && hbLocMs
+          ? (telMs >= hbLocMs ? telDate : hbLocDate)
+          : (telDate || hbLocDate);
+
+      const activeEvent =
+        latestOpenEvent &&
+        !isIntegrityEventSuperseded(latestOpenEvent, {
+          todayStr,
+          currentTimeMs: now,
+          hb,
+          hbTime: hbDate,
+          telTime: newerLocDate,
+          hasValidLocation: hasValidLoc,
+        })
+          ? latestOpenEvent
+          : undefined;
 
       // Determine signals
-      const gpsEnabled = hb ? hb.gpsEnabled : (activeEvent?.eventType === 'GPS_DISABLED' ? false : true);
+      const gpsEnabled = hb ? hb.gpsEnabled !== false : (activeEvent?.eventType === 'GPS_DISABLED' ? false : true);
       const permissionStatus = hb ? hb.permissionStatus : 'FINE';
       const trackingServiceRunning = hb ? hb.trackingServiceRunning : (activeEvent?.eventType === 'TRACKING_SERVICE_STOPPED' ? false : true);
       const networkOnline = hb ? hb.networkOnline : true;
@@ -448,14 +488,21 @@ export default function TrackingHealthMonitor() {
       // Total shift interruptions duration
       const totalShiftDuration = empEvents.reduce((acc, curr) => acc + (curr.durationMs || 0), 0) + currentDurationMs;
 
-      // Resolved location (fresher coordinate wins)
-      const loc =
-        hb?.lastValidLocation && hbLocMs && (!telMs || hbLocMs >= telMs)
-          ? hb.lastValidLocation
-          : (tel?.location || hb?.lastValidLocation || null);
-
-      // Active alert count
-      const activeAlertsForEmp = adminAlerts.filter(a => matchesMember(a) && a.status === 'ACTIVE');
+      // Active alert count (ignore stale GPS alerts once device reports live healthy GPS)
+      const activeAlertsForEmp = adminAlerts.filter(a => {
+        if (!matchesMember(a) || a.status !== 'ACTIVE') return false;
+        return !isIntegrityEventSuperseded(
+          { eventType: a.alertType, startTime: a.createdAt },
+          {
+            todayStr,
+            currentTimeMs: now,
+            hb,
+            hbTime: hbDate,
+            telTime: newerLocDate,
+            hasValidLocation: hasValidLoc,
+          }
+        );
+      });
 
       const gpsStatus: 'ENABLED' | 'DISABLED' | 'UNKNOWN' = gpsEnabled ? 'ENABLED' : 'DISABLED';
       const resolvedPermStatus: 'GRANTED' | 'RESTRICTED' | 'REVOKED' =

@@ -471,6 +471,69 @@ console.log('\n[Suite 7: Live Precedence, Regional Bounds & Relative Time]');
   assert(staleRecord.trackingStatus === 'OFFLINE', '12-hour-old morning telemetry is classified as OFFLINE, NOT STALE');
   assert(staleResult.summary.activeTransmissions === 0, '12-hour-old offline employees do NOT inflate activeTransmissions (equals 0)');
   assert(staleResult.summary.clockedInCount === 1, 'Clocked in shift counter correctly reflects open shift');
+
+  // 6. Present-day polyline isolation: Yesterday telemetry MUST NOT mix into today routePoints
+  const presentDayTime = new Date('2026-12-10T11:37:00+05:30');
+  const yesterdayPointTime = new Date('2026-12-09T17:15:00+05:30');
+  const todayPoint1Time = new Date('2026-12-10T11:05:00+05:30');
+  const todayPoint2Time = new Date('2026-12-10T11:37:00+05:30');
+
+  const routeIsolationRes = aggregateLiveTrackingData({
+    teamList: [
+      {
+        id: 'emp_praneeth',
+        employeeId: 'APSPL02418',
+        name: 'Praneeth Poornakanti',
+        email: 'praneeth@apec.com',
+        role: 'Technical Engineer',
+        branch: 'Vijayawada',
+      },
+    ],
+    projectsList: [],
+    schedulesList: [],
+    attendanceList: [
+      { employeeId: 'APSPL02418', date: '2026-12-10', type: 'punch_in', punchIn: new Date('2026-12-10T11:01:00+05:30') },
+    ],
+    telemetryList: [
+      { id: 'yest_1', employeeId: 'APSPL02418', timestamp: yesterdayPointTime, location: { latitude: 16.49, longitude: 80.62 } },
+      { id: 'tod_1', employeeId: 'APSPL02418', timestamp: todayPoint1Time, location: { latitude: 16.505, longitude: 80.646 } },
+      { id: 'tod_2', employeeId: 'APSPL02418', timestamp: todayPoint2Time, location: { latitude: 16.5062, longitude: 80.648 } },
+    ],
+    heartbeatsMap: {
+      APSPL02418: {
+        employeeId: 'APSPL02418',
+        timestamp: todayPoint2Time.toISOString(),
+        gpsEnabled: true,
+        networkOnline: true,
+        trackingServiceRunning: true,
+        permissionStatus: 'BACKGROUND',
+        lastValidLocation: { latitude: 16.5062, longitude: 80.648 },
+        lastValidLocationTime: todayPoint2Time.toISOString(),
+      },
+    },
+    integrityEventsList: [
+      // Stale unclosed GPS_DISABLED event from yesterday must NOT override active today GPS
+      {
+        id: 'stale_gps_evt',
+        employeeId: 'APSPL02418',
+        eventType: 'GPS_DISABLED',
+        status: 'OPEN',
+        startTime: new Date('2026-12-09T16:40:00+05:30').toISOString(),
+      },
+    ],
+    currentTimeMs: new Date(presentDayTime.getTime() + 60_000).getTime(),
+  });
+
+  const praneethRec = routeIsolationRes.records[0];
+  assert(
+    praneethRec.routePoints.length === 2 &&
+      praneethRec.routePoints.every(p => p.timestamp.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === '2026-12-10'),
+    'Live Tracking routePoints include strictly present-day coordinates (excludes yesterday)'
+  );
+  assert(
+    praneethRec.trackingStatus === 'LIVE',
+    'Live gpsEnabled=true heartbeat + recent fix classifies as LIVE instead of stale GPS_DISABLED'
+  );
 }
 
 console.log('\n✅ ALL LIVE TRACKING & TELEMETRY ENGINE TESTS PASSED SUCCESSFULLY!\n');
