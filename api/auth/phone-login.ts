@@ -4,7 +4,6 @@
  * Security Guarantees:
  *  - Replaces insecure pre-auth client-side `team` queries & plaintext comparisons
  *  - Verifies salted `scrypt` password hashes with constant-time comparison
- *  - Applies IP + normalized phone rate limiting (max 5 failed attempts / 15 min)
  *  - Checks revocation, termination, and `user_access/{uid}.active`
  *  - Issues short-lived Firebase Custom Auth Tokens (`createCustomToken`)
  *  - Never returns passwords, hashes, Aadhaar, PAN, or bank PII
@@ -19,10 +18,6 @@ import {
 import type { HttpReq, HttpRes } from './_admin.js';
 
 export { normalizeIndianPhoneCandidates };
-
-const RATE_LIMIT_MAX_ATTEMPTS = 5;
-const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
-const memoryRateLimits = new Map<string, { count: number; resetAt: number }>();
 
 export function hashPasswordScrypt(plain: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -48,48 +43,6 @@ function constantTimeEquals(a: string, b: string): boolean {
 }
 
 const BLOCKED_STATUSES = new Set(['inactive', 'terminated', 'removed', 'blocked', 'suspended']);
-
-async function checkAndIncrementRateLimit(
-  adminDb: any,
-  key: string,
-  incrementFailure: boolean
-): Promise<{ blocked: boolean; retryAfterSec: number }> {
-  const now = Date.now();
-  const mem = memoryRateLimits.get(key);
-  if (mem && now < mem.resetAt && mem.count >= RATE_LIMIT_MAX_ATTEMPTS) {
-    return { blocked: true, retryAfterSec: Math.ceil((mem.resetAt - now) / 1000) };
-  }
-
-  try {
-    const ref = adminDb.collection('auth_rate_limits').doc(key);
-    const snap = await ref.get();
-    const data = snap.exists ? snap.data() : null;
-    const resetAt = data?.resetAtMs && now < data.resetAtMs ? data.resetAtMs : now + RATE_LIMIT_WINDOW_MS;
-    const currentCount = data?.resetAtMs && now < data.resetAtMs ? Number(data.count || 0) : 0;
-
-    if (currentCount >= RATE_LIMIT_MAX_ATTEMPTS) {
-      memoryRateLimits.set(key, { count: currentCount, resetAt });
-      return { blocked: true, retryAfterSec: Math.ceil((resetAt - now) / 1000) };
-    }
-
-    if (incrementFailure) {
-      const nextCount = currentCount + 1;
-      memoryRateLimits.set(key, { count: nextCount, resetAt });
-      await ref.set(
-        { count: nextCount, resetAtMs: resetAt, updatedAt: new Date(now).toISOString() },
-        { merge: true }
-      );
-    }
-  } catch {
-    // Fall back to in-memory limiter if Firestore rate limit write fails
-    if (incrementFailure) {
-      const prev = mem && now < mem.resetAt ? mem : { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
-      memoryRateLimits.set(key, { count: prev.count + 1, resetAt: prev.resetAt });
-    }
-  }
-
-  return { blocked: false, retryAfterSec: 0 };
-}
 
 export function verifyStoredCredential(empData: Record<string, any>, password: string): {
   matches: boolean;
@@ -176,29 +129,8 @@ export default async function handler(req: HttpReq, res: HttpRes) {
     return;
   }
 
-  const forwarded = req.headers?.['x-forwarded-for'];
-  const clientIp = Array.isArray(forwarded)
-    ? forwarded[0]
-    : String(forwarded || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
-  const rateLimitIdentity = isEmailMode ? `email:${cleanInputEmail}` : cleanUserPhone;
-  const rateLimitKey = crypto
-    .createHash('sha256')
-    .update(`${rateLimitIdentity}:${clientIp}`)
-    .digest('hex')
-    .slice(0, 32);
-
   try {
     const { adminAuth, adminDb, FieldValue } = await getFirebaseAdmin();
-
-    const preCheck = await checkAndIncrementRateLimit(adminDb, rateLimitKey, false);
-    if (preCheck.blocked) {
-      res.setHeader('Retry-After', String(preCheck.retryAfterSec));
-      res.status(429).json({
-        code: 'RATE_LIMITED',
-        error: 'Too many failed login attempts. Please wait 15 minutes before retrying.',
-      });
-      return;
-    }
 
     const emailQueryVariants = Array.from(new Set([cleanInputEmail, rawInputEmail]));
     let teamSnap = isEmailMode
@@ -219,7 +151,6 @@ export default async function handler(req: HttpReq, res: HttpRes) {
     }
 
     if (teamSnap.empty) {
-      await checkAndIncrementRateLimit(adminDb, rateLimitKey, true);
       if (isEmailMode) {
         res.status(404).json({
           code: 'TEAM_NOT_FOUND',
@@ -292,7 +223,6 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       empData = teamDoc.data() || {};
       const check = verifyStoredCredential(empData, password);
       if (!check.matches) {
-        await checkAndIncrementRateLimit(adminDb, rateLimitKey, true);
         res.status(401).json({
           code: 'INVALID_CREDENTIALS',
           error: 'Invalid mobile number or portal password.',
@@ -310,7 +240,6 @@ export default async function handler(req: HttpReq, res: HttpRes) {
         .filter((entry: any) => entry.check.matches);
 
       if (verifiedMatches.length === 0) {
-        await checkAndIncrementRateLimit(adminDb, rateLimitKey, true);
         res.status(401).json({
           code: 'INVALID_CREDENTIALS',
           canFallbackFirebaseAuth: true,
@@ -477,14 +406,6 @@ export default async function handler(req: HttpReq, res: HttpRes) {
     if (empData.authUid !== uid) {
       await adminDb.collection('team').doc(teamDoc.id).update({ authUid: uid }).catch(() => {});
     }
-
-    // Reset rate limit counter upon verified login
-    memoryRateLimits.delete(rateLimitKey);
-    await adminDb
-      .collection('auth_rate_limits')
-      .doc(rateLimitKey)
-      .set({ count: 0, resetAtMs: 0, updatedAt: new Date().toISOString() }, { merge: true })
-      .catch(() => {});
 
     const customToken = await adminAuth.createCustomToken(uid, {
       role: roleTier,
