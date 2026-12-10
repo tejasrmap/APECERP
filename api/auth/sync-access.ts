@@ -4,7 +4,8 @@
  * Enforces Firebase Auth `disabled` + refresh token revocation in lockstep with
  * `team` and `user_access` status changes made by Administrators in TeamControl.
  */
-import { applyPortalCorsHeaders, getFirebaseAdmin, HttpReq, HttpRes, TRUSTED_ADMIN_EMAILS } from './_admin';
+import { applyPortalCorsHeaders, getFirebaseAdmin, TRUSTED_ADMIN_EMAILS } from './_admin.js';
+import type { HttpReq, HttpRes } from './_admin.js';
 
 export default async function handler(req: HttpReq, res: HttpRes) {
   res.setHeader('Cache-Control', 'no-store');
