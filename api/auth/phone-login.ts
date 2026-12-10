@@ -91,22 +91,39 @@ async function checkAndIncrementRateLimit(
   return { blocked: false, retryAfterSec: 0 };
 }
 
-function verifyStoredCredential(empData: Record<string, any>, password: string): {
+export function verifyStoredCredential(empData: Record<string, any>, password: string): {
   matches: boolean;
   needsMigration: boolean;
 } {
-  // Prefer the current scrypt credential whenever one is present. A stale legacy
-  // plaintext field must never shadow a valid passwordHash and block sign-in.
-  if (typeof empData.passwordHash === 'string' && empData.passwordHash.startsWith('scrypt$')) {
+  const hasHash = typeof empData.passwordHash === 'string' && empData.passwordHash.startsWith('scrypt$');
+  const hasPlain = typeof empData.password === 'string' && empData.password.trim().length > 0;
+  const updatedMs = empData.passwordUpdatedAt ? Date.parse(String(empData.passwordUpdatedAt)) : NaN;
+  const migratedMs = empData.passwordMigratedAt ? Date.parse(String(empData.passwordMigratedAt)) : NaN;
+  const plainIsNewer =
+    hasPlain &&
+    !Number.isNaN(updatedMs) &&
+    (Number.isNaN(migratedMs) || updatedMs > migratedMs);
+
+  // If Admin explicitly rotated the plaintext password more recently than the last scrypt migration,
+  // verify and re-migrate that newer password instead of shadowing it with an obsolete hash.
+  if (plainIsNewer) {
+    return {
+      matches: constantTimeEquals(password, empData.password.trim()),
+      needsMigration: true,
+    };
+  }
+
+  // Otherwise prefer the current scrypt credential so stale un-deleted plaintext never shadows a valid hash.
+  if (hasHash) {
     const matches = verifyPasswordScrypt(password, empData.passwordHash);
     return {
       matches,
-      needsMigration: matches && typeof empData.password === 'string' && empData.password.trim().length > 0,
+      needsMigration: matches && hasPlain,
     };
   }
 
   // Support one-time migration for records that have not yet received a scrypt hash.
-  if (typeof empData.password === 'string' && empData.password.trim()) {
+  if (hasPlain) {
     return {
       matches: constantTimeEquals(password, empData.password.trim()),
       needsMigration: true,
@@ -142,7 +159,7 @@ export default async function handler(req: HttpReq, res: HttpRes) {
   const password = String(body.password || '').trim();
   const isEmailMode = Boolean(cleanInputEmail && !rawPhone);
 
-  const { cleanUserPhone, candidates } = normalizeIndianPhoneCandidates(rawPhone);
+  const { cleanUserPhone, last10, candidates } = normalizeIndianPhoneCandidates(rawPhone);
   if (isEmailMode) {
     if (!cleanInputEmail.includes('@') || !password) {
       res.status(400).json({
@@ -184,9 +201,22 @@ export default async function handler(req: HttpReq, res: HttpRes) {
     }
 
     const emailQueryVariants = Array.from(new Set([cleanInputEmail, rawInputEmail]));
-    const teamSnap = isEmailMode
+    let teamSnap = isEmailMode
       ? await adminDb.collection('team').where('email', 'in', emailQueryVariants).limit(10).get()
       : await adminDb.collection('team').where('phone', 'in', candidates).limit(10).get();
+
+    // Fallback scan for hyphenated, space-padded, numeric, or alternate-field phone values in `team`
+    if (!isEmailMode && teamSnap.empty && last10.length === 10) {
+      const rosterSnap = await adminDb.collection('team').limit(250).get();
+      const matchedDocs = rosterSnap.docs.filter((docSnap: any) => {
+        const d = docSnap.data() || {};
+        return [d.phone, d.mobile, d.phoneNumber].some((val) => {
+          const digits = String(val ?? '').replace(/\D/g, '');
+          return digits.length >= 10 && digits.slice(-10) === last10;
+        });
+      });
+      teamSnap = { empty: matchedDocs.length === 0, size: matchedDocs.length, docs: matchedDocs };
+    }
 
     if (teamSnap.empty) {
       await checkAndIncrementRateLimit(adminDb, rateLimitKey, true);
@@ -450,6 +480,11 @@ export default async function handler(req: HttpReq, res: HttpRes) {
 
     // Reset rate limit counter upon verified login
     memoryRateLimits.delete(rateLimitKey);
+    await adminDb
+      .collection('auth_rate_limits')
+      .doc(rateLimitKey)
+      .set({ count: 0, resetAtMs: 0, updatedAt: new Date().toISOString() }, { merge: true })
+      .catch(() => {});
 
     const customToken = await adminAuth.createCustomToken(uid, {
       role: roleTier,

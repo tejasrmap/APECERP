@@ -196,26 +196,33 @@ export async function createRestAdminBridge() {
     },
   });
 
-  const executeQuery = async (col: string, fieldPath: string, op: 'IN' | 'EQUAL', val: any, lim: number) => {
+  const executeQuery = async (
+    col: string,
+    fieldPath: string | null,
+    op: 'IN' | 'EQUAL' | null,
+    val: any,
+    lim: number
+  ) => {
+    const structuredQuery: Record<string, any> = {
+      from: [{ collectionId: col }],
+      limit: lim,
+    };
+    if (fieldPath && op) {
+      structuredQuery.where = {
+        fieldFilter: {
+          field: { fieldPath },
+          op,
+          value:
+            op === 'IN'
+              ? { arrayValue: { values: (val as string[]).map((s) => ({ stringValue: s })) } }
+              : encodeFsVal(val),
+        },
+      };
+    }
     const r = await fetch(`${fsBase}:runQuery`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: col }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath },
-              op,
-              value:
-                op === 'IN'
-                  ? { arrayValue: { values: (val as string[]).map((s) => ({ stringValue: s })) } }
-                  : encodeFsVal(val),
-            },
-          },
-          limit: lim,
-        },
-      }),
+      body: JSON.stringify({ structuredQuery }),
     });
     if (!r.ok) throw new Error(`Firestore runQuery failed (${r.status})`);
     const rows = (await r.json()) as any[];
@@ -235,6 +242,10 @@ export async function createRestAdminBridge() {
     collection(col: string) {
       return {
         doc: (id: string) => docHandle(col, id),
+        limit: (lim: number) => ({
+          get: () => executeQuery(col, null, null, null, lim),
+        }),
+        get: () => executeQuery(col, null, null, null, 250),
         where(fieldPath: string, opStr: string, val: any) {
           const op = opStr === 'in' ? 'IN' : 'EQUAL';
           return {

@@ -49,6 +49,7 @@ import {
   hashPasswordScrypt,
   normalizeIndianPhoneCandidates,
   verifyPasswordScrypt,
+  verifyStoredCredential,
 } from '../../api/auth/phone-login';
 import {
   findActivePhoneConflict,
@@ -919,11 +920,29 @@ async function runSuite() {
       assert(!('aadharNumber' in passProj) && !('bankAccountNumber' in passProj) && !('email' in passProj) && !('phone' in passProj),
         'Public pass strips all private HR/contact fields');
 
-      // Verify salted scrypt hashing & phone normalization
+      // Verify salted scrypt hashing, credential precedence & phone normalization
       const hash = hashPasswordScrypt('StrongPass!2026');
       assert(hash.startsWith('scrypt$'), 'Scrypt hash uses salted format');
       assert(verifyPasswordScrypt('StrongPass!2026', hash), 'Correct password verifies against scrypt hash');
       assert(!verifyPasswordScrypt('WrongPass', hash), 'Incorrect password rejected');
+      const oldHash = hashPasswordScrypt('OldPass!2025');
+      assert(
+        verifyStoredCredential({ passwordHash: hash, password: 'OldPlainText' }, 'StrongPass!2026').matches &&
+          !verifyStoredCredential({ passwordHash: hash, password: 'OldPlainText' }, 'OldPlainText').matches,
+        'Valid scrypt hash wins over un-timestamped legacy plaintext password'
+      );
+      assert(
+        verifyStoredCredential(
+          {
+            passwordHash: oldHash,
+            passwordMigratedAt: '2026-12-01T10:00:00.000Z',
+            password: 'NewAdminResetPassword',
+            passwordUpdatedAt: '2026-12-10T10:00:00.000Z',
+          },
+          'NewAdminResetPassword'
+        ).matches,
+        'Newer admin passwordUpdatedAt takes precedence over older scrypt migration'
+      );
       const phoneNorm = normalizeIndianPhoneCandidates('9876543210');
       assert(
         phoneNorm.cleanUserPhone === '919876543210' &&

@@ -27,6 +27,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { auth, db } from '../firebase';
 import { collection, query, where, getDocs, getDoc, doc, limit, updateDoc, addDoc, Timestamp } from 'firebase/firestore';
 import { maskSensitiveValue } from '../utils/firestoreQueryScope';
+import { normalizeEmployeePhoneStorage } from '../services/teamSyncService';
 
 export default function MyProfile() {
   const { userProfile: ctxProfile } = useOutletContext<any>();
@@ -204,7 +205,7 @@ export default function MyProfile() {
     setIsSavingProfile(true);
     try {
       const updatedFields: any = {
-        phone: editPhone.trim(),
+        phone: normalizeEmployeePhoneStorage(editPhone) || editPhone.trim(),
         emergencyName: editEmergencyName.trim(),
         emergencyPhone: editEmergencyPhone.trim(),
         bloodGroup: editBloodGroup.trim(),
