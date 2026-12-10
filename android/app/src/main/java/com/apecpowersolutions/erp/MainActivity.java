@@ -6,8 +6,6 @@ import android.os.Bundle;
 import android.util.Log;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
-import androidx.activity.EdgeToEdge;
-import androidx.activity.SystemBarStyle;
 import androidx.appcompat.app.ActionBar;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -19,16 +17,6 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
-        try {
-            EdgeToEdge.enable(
-                this,
-                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            );
-        } catch (Throwable t) {
-            Log.w(TAG, "EdgeToEdge setup skipped safely", t);
-        }
-
         registerPlugin(MinimizePlugin.class);
         registerPlugin(NativeTrackingPlugin.class);
         registerPlugin(BatteryOptPlugin.class);

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <!-- Base application theme: Edge-to-edge & bar appearance managed via AndroidX EdgeToEdge.enable() in MainActivity -->
-    <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <!-- Base application theme: Edge-to-edge on Android 15+ is handled natively & via Capacitor SystemBars without deprecated bar color parameters -->
+    <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">#05070c</item>
