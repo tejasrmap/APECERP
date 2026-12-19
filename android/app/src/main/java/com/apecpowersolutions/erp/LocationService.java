@@ -73,6 +73,65 @@ public class LocationService extends Service {
         return isServiceRunning;
     }
 
+    public static boolean isSessionActive(SharedPreferences prefs) {
+        if (prefs == null) return false;
+        String empId = prefs.getString("employeeId", null);
+        return prefs.getBoolean("is_tracking_active", true) && empId != null && !empId.trim().isEmpty();
+    }
+
+    public static void cancelRestartAlarms(Context ctx) {
+        if (ctx == null) return;
+        AlarmManager alarmManager = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager == null) return;
+
+        Intent restartIntent = new Intent(ctx, ServiceRestartReceiver.class);
+        restartIntent.setAction(ACTION_RESTART);
+        restartIntent.setPackage(ctx.getPackageName());
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(ctx, 9001, restartIntent, flags);
+        alarmManager.cancel(pendingIntent);
+        pendingIntent.cancel();
+
+        Intent taskRemovedIntent = new Intent(ctx.getApplicationContext(), ServiceRestartReceiver.class);
+        taskRemovedIntent.setAction(ACTION_RESTART);
+        taskRemovedIntent.setPackage(ctx.getPackageName());
+        int trFlags = PendingIntent.FLAG_ONE_SHOT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            trFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent trPendingIntent = PendingIntent.getBroadcast(
+            ctx.getApplicationContext(), 9002, taskRemovedIntent, trFlags
+        );
+        alarmManager.cancel(trPendingIntent);
+        trPendingIntent.cancel();
+
+        Log.d(TAG, "All watchdog alarms cancelled.");
+    }
+
+    public static void forceStop(Context ctx) {
+        isServiceRunning = false;
+        if (ctx == null) return;
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+            prefs.edit().clear().putBoolean("is_tracking_active", false).commit();
+        } catch (Exception ignored) {}
+        try {
+            cancelRestartAlarms(ctx);
+        } catch (Exception ignored) {}
+        try {
+            NotificationManager manager = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.cancel(NOTIFICATION_ID);
+            }
+        } catch (Exception ignored) {}
+        try {
+            ctx.stopService(new Intent(ctx, LocationService.class));
+        } catch (Exception ignored) {}
+    }
+
     private FusedLocationProviderClient fusedLocationClient;
     private LocationCallback locationCallback;
     private HandlerThread serviceHandlerThread;
@@ -99,13 +158,18 @@ public class LocationService extends Service {
     private final Runnable heartbeatRunnable = new Runnable() {
         @Override
         public void run() {
+            SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+            if (!isServiceRunning || !isSessionActive(prefs)) {
+                Log.d(TAG, "Heartbeat skipped: tracking session inactive.");
+                return;
+            }
             try {
                 sendHeartbeatToFirestore();
                 ensureActiveLocationFix();
             } catch (Throwable t) {
                 Log.e(TAG, "Unexpected error in heartbeat tick", t);
             } finally {
-                if (isServiceRunning) {
+                if (isServiceRunning && isSessionActive(prefs)) {
                     heartbeatHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS);
                 }
             }
@@ -119,7 +183,7 @@ public class LocationService extends Service {
     private void ensureActiveLocationFix() {
         try {
             SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
-            if (prefs.getString("employeeId", null) == null) return;
+            if (!isServiceRunning || !isSessionActive(prefs)) return;
             long lastUpdate = prefs.getLong("last_bg_update_time", 0);
             if (System.currentTimeMillis() - lastUpdate < 70_000L) {
                 return;
@@ -134,7 +198,8 @@ public class LocationService extends Service {
                     .addOnSuccessListener(new OnSuccessListener<Location>() {
                         @Override
                         public void onSuccess(Location location) {
-                            if (location != null) {
+                            SharedPreferences latestPrefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+                            if (location != null && isServiceRunning && isSessionActive(latestPrefs)) {
                                 Log.d(TAG, "Watchdog currentLocation fix: " + location.getLatitude() + ", " + location.getLongitude());
                                 sendLocationToFirestore(location, false);
                             }
@@ -267,9 +332,8 @@ public class LocationService extends Service {
         }
 
         SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
-        String empId = prefs.getString("employeeId", null);
-        if (empId == null || empId.trim().isEmpty()) {
-            Log.d(TAG, "onStartCommand: No active tracking session (employeeId is null). Stopping service safely.");
+        if (!isSessionActive(prefs)) {
+            Log.d(TAG, "onStartCommand: No active tracking session. Stopping service safely.");
             isServiceRunning = false;
             cancelRestartAlarm();
             if (foregroundStarted) {
@@ -389,34 +453,7 @@ public class LocationService extends Service {
     }
 
     private void cancelRestartAlarm() {
-        AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-        if (alarmManager == null) return;
-
-        Intent restartIntent = new Intent(this, ServiceRestartReceiver.class);
-        restartIntent.setAction(ACTION_RESTART);
-        restartIntent.setPackage(getPackageName());
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(this, 9001, restartIntent, flags);
-        alarmManager.cancel(pendingIntent);
-        pendingIntent.cancel();
-
-        Intent taskRemovedIntent = new Intent(getApplicationContext(), ServiceRestartReceiver.class);
-        taskRemovedIntent.setAction(ACTION_RESTART);
-        taskRemovedIntent.setPackage(getPackageName());
-        int trFlags = PendingIntent.FLAG_ONE_SHOT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            trFlags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        PendingIntent trPendingIntent = PendingIntent.getBroadcast(
-            getApplicationContext(), 9002, taskRemovedIntent, trFlags
-        );
-        alarmManager.cancel(trPendingIntent);
-        trPendingIntent.cancel();
-
-        Log.d(TAG, "All watchdog alarms cancelled.");
+        cancelRestartAlarms(this);
     }
 
     private void requestImmediateLocation() {
@@ -425,11 +462,12 @@ public class LocationService extends Service {
                 .addOnSuccessListener(new OnSuccessListener<Location>() {
                     @Override
                     public void onSuccess(Location location) {
-                        if (location != null) {
+                        SharedPreferences latestPrefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+                        if (location != null && isServiceRunning && isSessionActive(latestPrefs)) {
                             Log.d(TAG, "Immediate location: " + location.getLatitude() + ", " + location.getLongitude());
                             sendLocationToFirestore(location, true);
                         } else {
-                            Log.d(TAG, "No cached last-known location available.");
+                            Log.d(TAG, "No cached last-known location available or tracking stopped.");
                         }
                     }
                 });
@@ -497,6 +535,13 @@ public class LocationService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
+        SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        if (!isServiceRunning || !isSessionActive(prefs)) {
+            cancelRestartAlarm();
+            super.onTaskRemoved(rootIntent);
+            return;
+        }
+
         // On Android 12+, scheduling background startForegroundService via AlarmManager
         // without background location permission causes ForegroundServiceStartNotAllowedException.
         boolean hasBgLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
@@ -576,10 +621,9 @@ public class LocationService extends Service {
         }
 
         SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
-        String empId = prefs.getString("employeeId", null);
         boolean hasBgLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
-        if (empId != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasBgLocation)) {
+        if (isSessionActive(prefs) && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasBgLocation)) {
             scheduleRestartAlarm();
             Log.d(TAG, "LocationService destroyed unexpectedly - restart alarm rescheduled.");
         } else {
@@ -634,6 +678,10 @@ public class LocationService extends Service {
 
     private void sendLocationToFirestore(Location location, boolean bypassThrottle) {
         SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        if (!isServiceRunning || !isSessionActive(prefs)) {
+            Log.d(TAG, "Tracking session inactive - skipping Firestore write.");
+            return;
+        }
         final String empId = prefs.getString("employeeId", null);
         final String empName = prefs.getString("userName", null);
         final String empEmail = prefs.getString("userEmail", null);
@@ -694,6 +742,11 @@ public class LocationService extends Service {
         executeNetworkTask(new Runnable() {
             @Override
             public void run() {
+                SharedPreferences activePrefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+                if (!isServiceRunning || !isSessionActive(activePrefs)) {
+                    Log.d(TAG, "Aborting telemetry POST: tracking stopped before dispatch.");
+                    return;
+                }
                 HttpURLConnection conn = null;
                 try {
                     String idToken = null;
@@ -718,7 +771,11 @@ public class LocationService extends Service {
 
                     SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
                     sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-                    String timestamp = sdf.format(new Date());
+                    Date nowDate = new Date();
+                    String timestamp = sdf.format(nowDate);
+                    SimpleDateFormat istDateFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+                    istDateFmt.setTimeZone(TimeZone.getTimeZone("Asia/Kolkata"));
+                    String istDate = istDateFmt.format(nowDate);
 
                     org.json.JSONObject fields = new org.json.JSONObject();
                     fields.put("employeeId", new org.json.JSONObject().put("stringValue", empId));
@@ -729,6 +786,7 @@ public class LocationService extends Service {
                     fields.put("userName", new org.json.JSONObject().put("stringValue", empName != null ? empName : ""));
                     fields.put("userEmail", new org.json.JSONObject().put("stringValue", empEmail != null ? empEmail : ""));
                     fields.put("type", new org.json.JSONObject().put("stringValue", "telemetry"));
+                    fields.put("date", new org.json.JSONObject().put("stringValue", istDate));
                     fields.put("photoUrl", new org.json.JSONObject().put("nullValue", org.json.JSONObject.NULL));
 
                     org.json.JSONObject locFields = new org.json.JSONObject();
@@ -802,6 +860,7 @@ public class LocationService extends Service {
      */
     private void sendHeartbeatToFirestore() {
         SharedPreferences prefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        if (!isServiceRunning || !isSessionActive(prefs)) return;
         final String empId = prefs.getString("employeeId", null);
         final String empName = prefs.getString("userName", null);
         final String empEmail = prefs.getString("userEmail", null);
@@ -906,6 +965,11 @@ public class LocationService extends Service {
         executeNetworkTask(new Runnable() {
             @Override
             public void run() {
+                SharedPreferences activePrefs = getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+                if (!isServiceRunning || !isSessionActive(activePrefs)) {
+                    Log.d(TAG, "Aborting heartbeat POST: tracking stopped before dispatch.");
+                    return;
+                }
                 HttpURLConnection conn = null;
                 try {
                     String idToken = null;

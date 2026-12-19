@@ -36,6 +36,8 @@ import {
 } from '../utils/firestoreQueryScope';
 import { resolvePortalApiEndpoint } from '../utils/portalApi';
 import { unregisterPushDevice } from '../services/pushNotificationService';
+import { Capacitor } from '@capacitor/core';
+import { NativeTracking } from '../utils/trackingIntegrityEngine';
 
 export type AuthStatus =
   | 'INITIALIZING'
@@ -1191,6 +1193,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (profileUnsubRef.current) {
       profileUnsubRef.current();
       profileUnsubRef.current = null;
+    }
+
+    // Stop any active background GPS tracking on logout so LocationService never persists across sessions
+    try {
+      localStorage.removeItem('apec_android_tracking_active');
+      const savedWatcherId = localStorage.getItem('apec_bg_watcher_id');
+      localStorage.removeItem('apec_bg_watcher_id');
+      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+        await NativeTracking.stopTracking().catch(() => {});
+      } else if (savedWatcherId) {
+        const { registerPlugin } = await import('@capacitor/core');
+        const bgGeo: any = registerPlugin('BackgroundGeolocation');
+        await bgGeo?.removeWatcher?.({ id: savedWatcherId }).catch(() => {});
+      }
+    } catch {
+      // non-fatal cleanup
     }
 
     // Immediately clear all authentication state and session caches

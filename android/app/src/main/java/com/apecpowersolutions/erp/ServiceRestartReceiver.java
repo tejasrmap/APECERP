@@ -27,8 +27,9 @@ public class ServiceRestartReceiver extends BroadcastReceiver {
         SharedPreferences prefs = context.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
         String employeeId = prefs.getString("employeeId", null);
 
-        if (employeeId == null) {
+        if (!LocationService.isSessionActive(prefs)) {
             Log.d(TAG, "No active tracking session - skipping service restart.");
+            LocationService.cancelRestartAlarms(context);
             return;
         }
 

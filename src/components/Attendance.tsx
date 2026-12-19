@@ -33,7 +33,7 @@ import ImageViewerModal from './ImageViewerModal';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation';
 import { triggerPunchInConfetti, triggerPunchOutConfetti } from '../utils/confetti';
-import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic } from '../utils/firestoreQueryScope';
+import { buildScopedQueries, classifyErpError, recordStructuredDiagnostic, resolveEffectiveEmail } from '../utils/firestoreQueryScope';
 import { useChristmas } from './christmas';
 import SearchBar from './common/SearchBar';
 import ErrorBoundary from './common/ErrorBoundary';
@@ -52,6 +52,7 @@ import {
   BUSINESS_TIMEZONE,
   createOperationId,
   deriveEmployeeAttendanceState,
+  doesRecordBelongToEmployee,
   validateAndBuildLocationRecord
 } from '../utils/attendanceSessionEngine';
 import {
@@ -304,7 +305,13 @@ export default function Attendance() {
   const userAccess = outletCtx.userAccess || null;
   const userProfile = outletCtx.userProfile || null;
 
-  const activeEmail = userProfile?.email || auth?.currentUser?.email || 'admin@apecpowersolutions.com';
+  const activeEmail = resolveEffectiveEmail({
+    isAdmin,
+    userAccess,
+    userProfile,
+    authUid: auth?.currentUser?.uid,
+    authEmail: auth?.currentUser?.email,
+  });
   const isUserAdmin = isAdmin ||
     activeEmail.toLowerCase() === 'admin@apecpowersolutions.com' ||
     activeEmail.toLowerCase() === 'managingdirector@apecpowersolutions.com';
@@ -796,9 +803,7 @@ export default function Attendance() {
     }
 
     const sourceCol = isUserAdmin ? 'team' : 'team_directory';
-    const q = (!isUserAdmin && !isManager && activeEmail)
-      ? query(collection(db, sourceCol), where('email', '==', activeEmail.toLowerCase()), limit(1))
-      : query(collection(db, sourceCol), limit(300));
+    const q = query(collection(db, sourceCol), limit(300));
     const unsub = onSnapshot(q, (snap) => {
       const list = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setTeamList(list);
@@ -809,30 +814,40 @@ export default function Attendance() {
     });
 
     return () => unsub();
-  }, [setFirestoreError, isUserAdmin, isManager, activeEmail]);
+  }, [setFirestoreError, isUserAdmin]);
 
-  // Handle current user matching
+  // Handle current user matching across teamDocId, employeeId, authUid, email, and phone
   useEffect(() => {
-    const activeEmail = userProfile?.email || auth?.currentUser?.email || 'admin@apecpowersolutions.com';
-    const activeName = userProfile?.name || auth?.currentUser?.displayName || 'Admin User';
-    const activeEmpId = userProfile?.employeeId || 'APEC-0001';
+    const resolvedName = userProfile?.name || auth?.currentUser?.displayName || 'Staff Member';
+    const resolvedEmpId = userAccess?.employeeId || userProfile?.employeeId || 'APEC-MEMBER';
+    const resolvedUid = auth?.currentUser?.uid || '';
+    const emailLower = (activeEmail || '').toLowerCase();
+    const profileDigits = String(userProfile?.phone || '').replace(/\D/g, '').slice(-10);
 
-    // Find in loaded teamList
-    const matched = teamList.find(t => t.email?.toLowerCase() === activeEmail.toLowerCase());
+    const matched = teamList.find((t) => {
+      if (userAccess?.teamDocId && t.id === userAccess.teamDocId) return true;
+      if (resolvedEmpId && resolvedEmpId !== 'APEC-MEMBER' && String(t.employeeId || '').trim().toLowerCase() === resolvedEmpId.toLowerCase()) return true;
+      if (resolvedUid && (t.authUid === resolvedUid || t.userId === resolvedUid || t.id === resolvedUid)) return true;
+      if (emailLower && t.email && String(t.email).trim().toLowerCase() === emailLower) return true;
+      if (profileDigits.length === 10 && String(t.phone || '').replace(/\D/g, '').slice(-10) === profileDigits) return true;
+      return false;
+    });
+
     if (matched) {
       setSelectedUser(matched);
-    } else if (teamList.length > 0) {
-      // Default to first match or create custom matching
+    } else if (userProfile || activeEmail) {
       setSelectedUser({
-        id: 'current',
-        name: activeName,
-        email: activeEmail,
-        employeeId: activeEmpId,
+        id: userProfile?.id || resolvedUid || 'current',
+        userId: resolvedUid || userProfile?.id,
+        name: resolvedName,
+        email: activeEmail || userProfile?.email || '',
+        employeeId: resolvedEmpId,
         branch: userProfile?.branch || userProfile?.department || 'Vijayawada',
+        department: userProfile?.department || userProfile?.branch || 'Operations',
         role: userProfile?.role || 'Staff Member'
       });
     }
-  }, [teamList, userProfile]);
+  }, [teamList, userProfile, userAccess, activeEmail]);
 
   // Load schedules and projects
   useEffect(() => {
@@ -915,16 +930,31 @@ export default function Attendance() {
       setIsLogsLoading(false);
     }, 5000);
 
-    // Non-admin users query their own logs with higher ceiling so today's & prior open shifts are never missed
+    // Scope-aware queries: admins combine latest logs + all present-day punches so today's logs are never truncated;
+    // employees/managers query across email, employeeId, and authUid cleanly (supporting phone logins).
     const attendanceRef = collection(db, 'attendance');
-    let q: any;
-    try {
-      q = (!isUserAdmin && activeEmail)
-        ? query(attendanceRef, where('userEmail', '==', activeEmail), limit(250))
-        : query(attendanceRef, orderBy('timestamp', 'desc'), limit(200));
-    } catch (qErr) {
-      console.warn('Could not construct scoped attendance query, falling back to bounded collection:', qErr);
-      q = query(attendanceRef, limit(200));
+    const todayStr = getLocalDateString();
+    const scopeInput = {
+      isAdmin: isUserAdmin,
+      userAccess: userAccess || (isManager ? { role: 'MANAGER' as const } : undefined),
+      userProfile,
+      authUid: auth?.currentUser?.uid,
+      authEmail: activeEmail.toLowerCase(),
+    };
+
+    const attQueries = isUserAdmin
+      ? [
+          query(attendanceRef, orderBy('timestamp', 'desc'), limit(500)),
+          query(attendanceRef, where('date', '==', todayStr))
+        ]
+      : buildScopedQueries(attendanceRef, scopeInput, {
+          emailField: 'userEmail',
+          scopedLimit: 400,
+          adminLimit: 500,
+        }).queries;
+
+    if (!isUserAdmin && auth?.currentUser?.uid && attQueries.length === 0) {
+      attQueries.push(query(attendanceRef, where('authUid', '==', auth.currentUser.uid), limit(300)));
     }
 
     let unsub = () => { };
@@ -933,63 +963,103 @@ export default function Attendance() {
     let unsubIntegrity = () => { };
 
     try {
-      unsub = onSnapshot(q, (snapshot) => {
-        clearTimeout(fallbackTimer);
-        const list = snapshot.docs.map(docSnap => {
-          const data = docSnap.data() || {};
-          const tsString = safeDateToISO(data.timestamp);
-          return {
-            id: docSnap.id,
-            ...data,
-            timestamp: tsString
-          };
-        });
-        // Sort desc safely
-        list.sort((a: any, b: any) => safeToDate(b.timestamp).getTime() - safeToDate(a.timestamp).getTime());
-        setLogs(list);
-        setIsLogsLoading(false);
-      }, (err) => {
-        clearTimeout(fallbackTimer);
-        console.error('Attendance listener error:', err);
-        setIsFallbackMode(true);
-        // Safe local storage fallback
-        try {
-          const localLogs = JSON.parse(localStorage.getItem('apec_attendance_logs') || '[]');
-          setLogs(Array.isArray(localLogs) ? localLogs : []);
-        } catch {
-          setLogs([]);
-        }
-        setIsLogsLoading(false);
-      });
-
-      // Authoritative session lifecycle documents (gracefully ignored if rules haven't added new collection yet)
-      const qSess = (!isUserAdmin && activeEmail)
-        ? query(collection(db, 'attendance_sessions'), where('userEmail', '==', activeEmail), limit(80))
-        : query(collection(db, 'attendance_sessions'), limit(500));
-      unsubSessions = onSnapshot(
-        qSess,
-        (snap) => {
-          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as AttendanceSessionRecord));
-          setSessionDocs(list);
-        },
-        (err) => {
-          console.debug('attendance_sessions listener optional fallback:', err?.code || err?.message);
-        }
+      const attPerQuery = attQueries.map(() => new Map<string, any>());
+      const attUnsubs = attQueries.map((aq, qIdx) =>
+        onSnapshot(
+          aq,
+          (snapshot) => {
+            clearTimeout(fallbackTimer);
+            const qMap = new Map<string, any>();
+            snapshot.docs.forEach((docSnap) => {
+              const data = docSnap.data() || {};
+              const tsString = safeDateToISO(data.timestamp);
+              qMap.set(docSnap.id, {
+                id: docSnap.id,
+                ...data,
+                timestamp: tsString
+              });
+            });
+            attPerQuery[qIdx] = qMap;
+            const merged = new Map<string, any>();
+            attPerQuery.forEach((m) => m.forEach((val, key) => merged.set(key, val)));
+            const list = Array.from(merged.values());
+            list.sort((a: any, b: any) => safeToDate(b.timestamp).getTime() - safeToDate(a.timestamp).getTime());
+            setLogs(list);
+            setIsLogsLoading(false);
+          },
+          (err) => {
+            clearTimeout(fallbackTimer);
+            console.error('Attendance listener error:', err);
+            setIsFallbackMode(true);
+            try {
+              const localLogs = JSON.parse(localStorage.getItem('apec_attendance_logs') || '[]');
+              setLogs(Array.isArray(localLogs) ? localLogs : []);
+            } catch {
+              setLogs([]);
+            }
+            setIsLogsLoading(false);
+          }
+        )
       );
+      if (attQueries.length === 0) {
+        clearTimeout(fallbackTimer);
+        setIsLogsLoading(false);
+      }
+      unsub = () => attUnsubs.forEach((u) => u());
 
-      const qCorr = (!isUserAdmin && activeEmail)
-        ? query(collection(db, 'attendance_correction_requests'), where('employeeEmail', '==', activeEmail), limit(40))
-        : query(collection(db, 'attendance_correction_requests'), limit(80));
-      unsubCorrections = onSnapshot(
-        qCorr,
-        (snap) => {
-          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as AttendanceCorrectionRequest));
-          setCorrectionRequests(list);
-        },
-        (err) => {
-          console.debug('attendance_correction_requests listener optional fallback:', err?.code || err?.message);
-        }
+      // Authoritative session lifecycle documents (always includes today's sessions + newest records)
+      const sessQueries = isUserAdmin
+        ? [
+            query(collection(db, 'attendance_sessions'), orderBy('checkInTimestamp', 'desc'), limit(500)),
+            query(collection(db, 'attendance_sessions'), where('date', '==', todayStr))
+          ]
+        : buildScopedQueries(collection(db, 'attendance_sessions'), scopeInput, {
+            emailField: 'userEmail',
+            scopedLimit: 200,
+            adminLimit: 500,
+          }).queries;
+      const sessPerQuery = sessQueries.map(() => new Map<string, AttendanceSessionRecord>());
+      const sessUnsubs = sessQueries.map((sq, qIdx) =>
+        onSnapshot(
+          sq,
+          (snap) => {
+            const qMap = new Map<string, AttendanceSessionRecord>();
+            snap.docs.forEach((d) => qMap.set(d.id, { id: d.id, ...(d.data() as any) } as AttendanceSessionRecord));
+            sessPerQuery[qIdx] = qMap;
+            const merged = new Map<string, AttendanceSessionRecord>();
+            sessPerQuery.forEach((m) => m.forEach((val, key) => merged.set(key, val)));
+            setSessionDocs(Array.from(merged.values()));
+          },
+          (err) => {
+            console.debug('attendance_sessions listener optional fallback:', err?.code || err?.message);
+          }
+        )
       );
+      unsubSessions = () => sessUnsubs.forEach((u) => u());
+
+      const corrQueries = buildScopedQueries(
+        collection(db, 'attendance_correction_requests'),
+        scopeInput,
+        { emailField: 'employeeEmail', scopedLimit: 60, adminLimit: 120 }
+      ).queries;
+      const corrPerQuery = corrQueries.map(() => new Map<string, AttendanceCorrectionRequest>());
+      const corrUnsubs = corrQueries.map((cq, qIdx) =>
+        onSnapshot(
+          cq,
+          (snap) => {
+            const qMap = new Map<string, AttendanceCorrectionRequest>();
+            snap.docs.forEach((d) => qMap.set(d.id, { id: d.id, ...(d.data() as any) } as AttendanceCorrectionRequest));
+            corrPerQuery[qIdx] = qMap;
+            const merged = new Map<string, AttendanceCorrectionRequest>();
+            corrPerQuery.forEach((m) => m.forEach((val, key) => merged.set(key, val)));
+            setCorrectionRequests(Array.from(merged.values()));
+          },
+          (err) => {
+            console.debug('attendance_correction_requests listener optional fallback:', err?.code || err?.message);
+          }
+        )
+      );
+      unsubCorrections = () => corrUnsubs.forEach((u) => u());
 
       const intQueries = buildScopedQueries(
         collection(db, 'tracking_integrity_events'),
@@ -1028,16 +1098,25 @@ export default function Attendance() {
       unsubCorrections();
       unsubIntegrity();
     };
-  }, [isUserAdmin, activeEmail]);
+  }, [isUserAdmin, isManager, userAccess, userProfile, activeEmail]);
 
   // Automatic offline/timeout queue sync listener
   const handleSyncPendingOps = React.useCallback(async () => {
     if (!db || isSyncingPending) return;
-    if (loadPendingOperations().length === 0) return;
+    const queuedBeforeSync = loadPendingOperations();
+    if (queuedBeforeSync.length === 0) return;
     setIsSyncingPending(true);
     try {
       const res = await flushPendingAttendanceOperations(uploadPhoto, createFirestoreAttendanceAdapter());
       setPendingOps(loadPendingOperations());
+      const syncedPunchOut = res.results.some((r, idx) => {
+        const chrono = [...queuedBeforeSync].reverse();
+        const op = chrono[idx];
+        return op?.punchType === 'punch_out' && (r.ok || r.code === 'INVALID_SESSION_STATE');
+      });
+      if (syncedPunchOut) {
+        await stopBackgroundTracking();
+      }
       if (res.syncedCount > 0) {
         setLastCheckoutFailed(false);
         setPunchNotice({
@@ -1065,20 +1144,41 @@ export default function Attendance() {
     };
   }, [handleSyncPendingOps]);
 
-  // Automatically restore watcher session once per employee without repeatedly tearing down LocationService
+  // Reconcile native/background tracking state strictly with authoritative session lifecycle
   const selectedEmpId = selectedUser?.employeeId || null;
   const selectedEmpName = selectedUser?.name || '';
   const selectedEmpEmail = selectedUser?.email || '';
+  const hasPendingPunchIn = attendanceState.pendingOperations.some((op) => op.punchType === 'punch_in');
+  const hasPendingPunchOut = attendanceState.pendingOperations.some((op) => op.punchType === 'punch_out');
 
   useEffect(() => {
+    if (isLogsLoading || !selectedEmpId) return;
+
     const savedId = localStorage.getItem('apec_bg_watcher_id');
     const savedAndroidTracking = localStorage.getItem('apec_android_tracking_active') === 'true';
     const isAndroidNative = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+    const shouldTrackNow = (isPunchedInToday || hasPendingPunchIn) && !hasPendingPunchOut;
 
-    if (selectedEmpId && trackingRestoredForEmpRef.current !== selectedEmpId) {
-      if (isAndroidNative && (savedAndroidTracking || isPunchedInToday)) {
+    if (!shouldTrackNow) {
+      trackingRestoredForEmpRef.current = null;
+      if (savedAndroidTracking || savedId || bgTimerRef.current) {
+        stopBackgroundTracking();
+      } else if (isAndroidNative) {
+        NativeTracking.getTrackingIntegrityStatus?.()
+          .then((st: any) => {
+            if (st?.isTrackingActive || st?.serviceRunning || st?.hasSessionConfig) {
+              stopBackgroundTracking();
+            }
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+
+    if (trackingRestoredForEmpRef.current !== selectedEmpId) {
+      if (isAndroidNative) {
         trackingRestoredForEmpRef.current = selectedEmpId;
-        // Restore Android foreground service only if not already actively running
+        // Restore Android foreground service only when shift is genuinely open and service is not running
         NativeTracking.getTrackingIntegrityStatus?.()
           .then((st: any) => {
             if (!st?.isTrackingActive) {
@@ -1088,9 +1188,9 @@ export default function Attendance() {
           .catch(() => {
             startBackgroundTracking(selectedEmpId, selectedEmpName, selectedEmpEmail);
           });
-      } else if (!isAndroidNative && savedId) {
+      } else if (savedId || isPunchedInToday) {
         trackingRestoredForEmpRef.current = selectedEmpId;
-        bgWatcherIdRef.current = savedId;
+        if (savedId) bgWatcherIdRef.current = savedId;
         startBackgroundTracking(selectedEmpId, selectedEmpName, selectedEmpEmail);
         if (!Capacitor.isNativePlatform()) {
           startPeriodicLocationTimer(selectedEmpId, selectedEmpName, selectedEmpEmail);
@@ -1103,7 +1203,7 @@ export default function Attendance() {
         bgTimerRef.current = null;
       }
     };
-  }, [selectedEmpId, selectedEmpName, selectedEmpEmail, isPunchedInToday]);
+  }, [selectedEmpId, selectedEmpName, selectedEmpEmail, isPunchedInToday, hasPendingPunchIn, hasPendingPunchOut, isLogsLoading]);
 
   // Start periodic 1-minute location tracking timer
   const startPeriodicLocationTimer = (empId: string, empName: string, empEmail: string) => {
@@ -1274,29 +1374,34 @@ export default function Attendance() {
     }
   };
 
-  // Stop background location tracking watcher
+  // Stop background location tracking watcher and periodic web timer
   const stopBackgroundTracking = async () => {
     const platform = Capacitor.getPlatform();
+    trackingRestoredForEmpRef.current = null;
+
+    if (bgTimerRef.current) {
+      clearInterval(bgTimerRef.current);
+      bgTimerRef.current = null;
+    }
+
+    localStorage.removeItem('apec_android_tracking_active');
+    const watcherId = bgWatcherIdRef.current || localStorage.getItem('apec_bg_watcher_id');
+    bgWatcherIdRef.current = null;
+    localStorage.removeItem('apec_bg_watcher_id');
 
     if (platform === 'android') {
       try {
-        localStorage.removeItem('apec_android_tracking_active');
         await NativeTracking.stopTracking();
         console.log("Stopped native FusedLocation background updates.");
       } catch (nativeErr) {
         console.error("Failed to stop native FusedLocation updates:", nativeErr);
       }
-    } else {
-      const watcherId = bgWatcherIdRef.current || localStorage.getItem('apec_bg_watcher_id');
-      if (watcherId) {
-        try {
-          await BackgroundGeolocation.removeWatcher({ id: watcherId });
-          bgWatcherIdRef.current = null;
-          localStorage.removeItem('apec_bg_watcher_id');
-          console.log("Stopped background tracking. Watcher ID cleared.");
-        } catch (err) {
-          console.error("Failed to remove background watcher:", err);
-        }
+    } else if (watcherId) {
+      try {
+        await BackgroundGeolocation.removeWatcher({ id: watcherId });
+        console.log("Stopped background tracking. Watcher ID cleared.");
+      } catch (err) {
+        console.error("Failed to remove background watcher:", err);
       }
     }
   };
@@ -1565,7 +1670,14 @@ export default function Attendance() {
 
         if (!result.ok) {
           if (result.code === 'PENDING_SYNC') {
-            if (punchType === 'punch_out') setLastCheckoutFailed(false);
+            if (punchType === 'punch_out') {
+              setLastCheckoutFailed(false);
+              await stopBackgroundTracking();
+              closeTrackingInterruption({
+                employeeId: selectedUser?.employeeId || 'APEC-MEMBER',
+                recoveryStatus: 'SHIFT_ENDED'
+              });
+            }
             setPunchNotice({
               type: 'pending_sync',
               title: 'ATTENDANCE SYNC PENDING',
@@ -1709,15 +1821,11 @@ export default function Attendance() {
           );
         }
       } else {
-        stopBackgroundTracking();
+        await stopBackgroundTracking();
         closeTrackingInterruption({
           employeeId: selectedUser.employeeId || 'APEC-MEMBER',
           recoveryStatus: 'SHIFT_ENDED'
         });
-        if (bgTimerRef.current) {
-          clearInterval(bgTimerRef.current);
-          bgTimerRef.current = null;
-        }
       }
 
       setCapturedPhoto(null);
@@ -1777,9 +1885,16 @@ export default function Attendance() {
     return logs.filter(log => {
       if (!log || typeof log !== 'object') return false;
 
-      // Normal users can only see their own attendance logs (inherited from component scope)
-      if (!isUserAdmin && log.userEmail?.toLowerCase() !== activeEmail.toLowerCase()) {
-        return false;
+      // Non-admin/non-manager users see all of their own records (matched by email, employeeId, or authUid)
+      if (!isUserAdmin && !isManager) {
+        const belongsToMe = doesRecordBelongToEmployee(log, selectedUser || {
+          id: auth?.currentUser?.uid,
+          employeeId: userAccess?.employeeId || userProfile?.employeeId,
+          email: activeEmail,
+        });
+        if (!belongsToMe && log.authUid !== auth?.currentUser?.uid) {
+          return false;
+        }
       }
 
       // Search query match

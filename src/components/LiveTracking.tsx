@@ -142,7 +142,7 @@ export default function LiveTracking() {
           employeeIdField: opts.employeeIdField || 'employeeId',
           extraConstraints: isAdmin ? opts.extra : undefined,
           adminLimit: opts.adminLim ?? 300,
-          scopedLimit: opts.scopedLim ?? 150,
+          scopedLimit: opts.scopedLim ?? 250,
         });
         if (queries.length === 0) return [];
         const snaps = await Promise.all(queries.map((q) => getDocs(q)));
@@ -156,14 +156,20 @@ export default function LiveTracking() {
         projectsRes,
         schedulesRes,
         attendanceRes,
+        attendanceRecentRes,
+        sessionsRes,
         telemetryRes,
         heartbeatRes,
         eventsRes
       ] = await Promise.allSettled([
         getDocs(collection(db, isAdmin ? 'team' : 'team_directory')).then(s => s.docs.map(d => ({ id: d.id, ...d.data() }))),
         getDocs(collection(db, 'projects')).then(s => s.docs.map(d => ({ id: d.id, ...d.data() }))),
-        fetchScoped('schedules', { emailField: 'technicianEmail', employeeIdField: 'technicianId' }),
-        fetchScoped('attendance', { extra: [where('date', '==', todayStr)] }),
+        fetchScoped('schedules', { emailField: 'technicianEmail', employeeIdField: 'technicianId', scopedLim: 200 }),
+        fetchScoped('attendance', { extra: [where('date', '==', todayStr)], adminLim: 400, scopedLim: 400 }),
+        isAdmin
+          ? getDocs(query(collection(db, 'attendance'), orderBy('timestamp', 'desc'), limit(250))).then(s => s.docs.map(d => ({ id: d.id, ...d.data() })))
+          : Promise.resolve([]),
+        fetchScoped('attendance_sessions', { extra: [where('date', '==', todayStr)], adminLim: 250, scopedLim: 200 }),
         fetchScoped('telemetry', { extra: [orderBy('timestamp', 'desc')], adminLim: 1000, scopedLim: 200 }),
         fetchScoped('tracking_heartbeats', { extra: [orderBy('timestamp', 'desc')], adminLim: 300, scopedLim: 100 }),
         fetchScoped('tracking_integrity_events', { extra: [where('status', '==', 'OPEN')], adminLim: 50, scopedLim: 30 }),
@@ -178,8 +184,26 @@ export default function LiveTracking() {
       if (schedulesRes.status === 'fulfilled') {
         setSchedulesList(schedulesRes.value);
       }
-      if (attendanceRes.status === 'fulfilled') {
-        setAttendanceList(attendanceRes.value.filter((a: any) => !a.date || a.date === todayStr));
+      {
+        const mergedAtt = new globalThis.Map<string, any>();
+        if (attendanceRes.status === 'fulfilled') {
+          attendanceRes.value.forEach((a: any) => mergedAtt.set(a.id, a));
+        }
+        if (attendanceRecentRes.status === 'fulfilled') {
+          attendanceRecentRes.value.forEach((a: any) => mergedAtt.set(a.id, a));
+        }
+        if (sessionsRes.status === 'fulfilled') {
+          sessionsRes.value.forEach((s: any) => mergedAtt.set(`sess_${s.id}`, s));
+        }
+        if (mergedAtt.size > 0 || attendanceRes.status === 'fulfilled') {
+          setAttendanceList(
+            Array.from(mergedAtt.values()).filter((a: any) => {
+              const parsed = parseTimestamp(a.timestamp || a.punchIn || a.checkInTimestamp);
+              const d = a.date || (parsed ? toOperationalDateKey(parsed) : '');
+              return !d || d === todayStr;
+            })
+          );
+        }
       }
       if (telemetryRes.status === 'fulfilled') {
         const presentDayTelemetry = telemetryRes.value.filter((item: any) => {
@@ -359,8 +383,45 @@ export default function LiveTracking() {
       setSchedulesList(rows);
     });
 
-    subscribeScoped('attendance', { extra: [where('date', '==', todayStr)] }, (rows) => {
-      setAttendanceList(rows.filter(a => !a.date || a.date === todayStr));
+    const attSources: Record<string, any[]> = { byDate: [], recent: [], sessions: [] };
+    const emitMergedAttendance = () => {
+      const merged = new globalThis.Map<string, any>();
+      attSources.byDate.forEach((a: any) => merged.set(a.id, a));
+      attSources.recent.forEach((a: any) => merged.set(a.id, a));
+      attSources.sessions.forEach((s: any) => merged.set(`sess_${s.id}`, s));
+      setAttendanceList(
+        Array.from(merged.values()).filter((a: any) => {
+          const parsed = parseTimestamp(a.timestamp || a.punchIn || a.checkInTimestamp);
+          const d = a.date || (parsed ? toOperationalDateKey(parsed) : '');
+          return !d || d === todayStr;
+        })
+      );
+    };
+
+    subscribeScoped('attendance', { extra: [where('date', '==', todayStr)], adminLim: 400, scopedLim: 400 }, (rows) => {
+      attSources.byDate = rows;
+      emitMergedAttendance();
+    });
+
+    if (isAdmin) {
+      subUnsubs.push(
+        onSnapshot(
+          query(collection(db, 'attendance'), orderBy('timestamp', 'desc'), limit(250)),
+          (snap) => {
+            attSources.recent = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            emitMergedAttendance();
+            markStreamSuccess();
+          },
+          (err) => {
+            console.warn('Recent attendance stream error:', err?.code);
+          }
+        )
+      );
+    }
+
+    subscribeScoped('attendance_sessions', { extra: [where('date', '==', todayStr)], adminLim: 250, scopedLim: 200 }, (rows) => {
+      attSources.sessions = rows;
+      emitMergedAttendance();
     });
 
     subscribeScoped(

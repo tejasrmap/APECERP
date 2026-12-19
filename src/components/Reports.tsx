@@ -151,7 +151,7 @@ export default function Reports() {
       {
         emailField: 'userEmail',
         extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined,
-        scopedLimit: 300,
+        scopedLimit: 600,
         adminLimit: 2000,
       }
     ).queries;
@@ -184,7 +184,12 @@ export default function Reports() {
     const sessQueries = buildScopedQueries(
       collection(db, 'attendance_sessions'),
       scopeInput,
-      { emailField: 'userEmail', scopedLimit: 150, adminLimit: 500 }
+      {
+        emailField: 'userEmail',
+        extraConstraints: isAdmin ? [orderBy('checkInTimestamp', 'desc')] : undefined,
+        scopedLimit: 300,
+        adminLimit: 800,
+      }
     ).queries;
     const sessMap = new Map<string, AttendanceSessionRecord>();
     const unsubSessions = sessQueries.map((sq) =>

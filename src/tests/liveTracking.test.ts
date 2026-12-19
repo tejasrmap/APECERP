@@ -534,6 +534,91 @@ console.log('\n[Suite 7: Live Precedence, Regional Bounds & Relative Time]');
     praneethRec.trackingStatus === 'LIVE',
     'Live gpsEnabled=true heartbeat + recent fix classifies as LIVE instead of stale GPS_DISABLED'
   );
+
+  // 7. Post-punch-out status isolation & authUid attendance matching
+  const checkoutRes = aggregateLiveTrackingData({
+    teamList: [
+      {
+        id: 'team_emp_out',
+        authUid: 'uid_emp_out',
+        employeeId: 'APSPL02490',
+        name: 'Checked Out Worker',
+        email: '',
+        role: 'Electrician',
+        branch: 'Karimnagar',
+      },
+      {
+        id: 'team_emp_uid',
+        authUid: 'uid_emp_in',
+        employeeId: 'APSPL02491',
+        name: 'Phone Auth Worker',
+        email: '917675052828@apec-erp.local',
+        role: 'Technician',
+        branch: 'Vijayawada',
+      },
+    ],
+    projectsList: [],
+    schedulesList: [],
+    attendanceList: [
+      {
+        id: 'log_out_in',
+        employeeId: 'APSPL02490',
+        type: 'punch_in',
+        date: '2026-12-19',
+        timestamp: new Date('2026-12-19T09:00:00+05:30'),
+      },
+      {
+        id: 'log_out_out',
+        employeeId: 'APSPL02490',
+        type: 'punch_out',
+        date: '2026-12-19',
+        timestamp: new Date('2026-12-19T16:40:00+05:30'),
+      },
+      {
+        id: 'sess_phone_in',
+        authUid: 'uid_emp_in',
+        employeeId: 'APEC-MEMBER',
+        userEmail: '',
+        status: 'CLOCKED_IN',
+        date: '2026-12-19',
+        checkInTimestamp: new Date('2026-12-19T10:15:00+05:30').toISOString(),
+        checkOutTimestamp: null,
+      },
+    ],
+    telemetryList: [
+      {
+        id: 'tel_before_out',
+        employeeId: 'APSPL02490',
+        timestamp: new Date('2026-12-19T16:39:00+05:30'),
+        location: { latitude: 18.4386, longitude: 79.1288 },
+      },
+    ],
+    heartbeatsMap: {
+      APSPL02490: {
+        employeeId: 'APSPL02490',
+        timestamp: new Date('2026-12-19T16:39:30+05:30').toISOString(),
+        gpsEnabled: true,
+        networkOnline: true,
+        trackingServiceRunning: true,
+        permissionStatus: 'BACKGROUND',
+      },
+    },
+    integrityEventsList: [],
+    currentTimeMs: new Date('2026-12-19T16:41:00+05:30').getTime(),
+  });
+
+  const outRec = checkoutRes.records.find((r) => r.employeeId === 'APSPL02490')!;
+  const uidInRec = checkoutRes.records.find((r) => r.employeeId === 'APSPL02491')!;
+  assert(outRec.isClockedIn === false, 'Punched-out worker is NOT clocked in');
+  assert(
+    outRec.trackingStatus === 'OFFLINE',
+    'Punched-out worker transitions to OFFLINE immediately without lingering in LIVE NOW'
+  );
+  assert(
+    uidInRec.isClockedIn === true && uidInRec.clockInTime !== null,
+    'Phone-login worker attendance session matched by authUid marks isClockedIn true'
+  );
+  assert(checkoutRes.summary.clockedInCount === 1, 'Clocked-in count reflects only active worker (1)');
 }
 
 console.log('\n✅ ALL LIVE TRACKING & TELEMETRY ENGINE TESTS PASSED SUCCESSFULLY!\n');

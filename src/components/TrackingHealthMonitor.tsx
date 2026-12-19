@@ -144,17 +144,19 @@ export default function TrackingHealthMonitor() {
     const attQueries = buildScopedQueries(
       collection(db, 'attendance'),
       scopeInput,
-      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined, adminLimit: 200, scopedLimit: 120 }
+      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined, adminLimit: 400, scopedLimit: 400 }
     ).queries;
     const attMap = new Map<string, any>();
     attQueries.forEach(aq => {
       unsubs.push(onSnapshot(aq, (snap) => {
         snap.docs.forEach(d => attMap.set(d.id, { id: d.id, ...d.data() }));
-        const list = Array.from(attMap.values()).filter(att => {
-          if (att.isCancelled || att.status === 'CANCELLED') return false;
-          const attDate = att.date || (att.timestamp ? (parseTimestamp(att.timestamp)?.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) || '') : '');
-          return attDate === todayStr;
-        });
+        const list = Array.from(attMap.values())
+          .filter(att => {
+            if (att.isCancelled || att.status === 'CANCELLED') return false;
+            const attDate = att.date || (att.timestamp ? (parseTimestamp(att.timestamp)?.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) || '') : '');
+            return attDate === todayStr;
+          })
+          .sort((a, b) => (parseTimestamp(b.timestamp)?.getTime() || 0) - (parseTimestamp(a.timestamp)?.getTime() || 0));
         setAttendanceList(list);
       }, (err) => {
         recordStructuredDiagnostic(classifyErpError(err, 'TrackingHealthMonitor', 'attendance-stream'));

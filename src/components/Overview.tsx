@@ -258,8 +258,11 @@ export default function Overview() {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const attQueries = isAdmin
-      ? [query(collection(db, 'attendance'), where('timestamp', '>=', Timestamp.fromDate(startOfToday)), limit(150))]
-      : buildScopedQueries(collection(db, 'attendance'), scopeInput, { emailField: 'userEmail', scopedLimit: 100 }).queries;
+      ? [
+          query(collection(db, 'attendance'), where('timestamp', '>=', Timestamp.fromDate(startOfToday)), limit(300)),
+          query(collection(db, 'attendance'), where('date', '==', new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })))
+        ]
+      : buildScopedQueries(collection(db, 'attendance'), scopeInput, { emailField: 'userEmail', scopedLimit: 300 }).queries;
 
     const attMap = new Map<string, any>();
     if (attQueries.length === 0) {

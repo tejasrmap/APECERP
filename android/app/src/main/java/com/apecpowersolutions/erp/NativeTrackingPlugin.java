@@ -83,6 +83,7 @@ public class NativeTrackingPlugin extends Plugin {
 
             SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
             SharedPreferences.Editor editor = prefs.edit()
+                .putBoolean("is_tracking_active", true)
                 .putString("employeeId", employeeId)
                 .putString("userName", userName != null ? userName : "")
                 .putString("userEmail", userEmail != null ? userEmail : "")
@@ -138,13 +139,9 @@ public class NativeTrackingPlugin extends Plugin {
 
     @PluginMethod
     public void stopTracking(PluginCall call) {
-        SharedPreferences prefs = getContext().getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
-        prefs.edit().clear().commit();
-
         try {
-            Intent serviceIntent = new Intent(getContext(), LocationService.class);
-            getContext().stopService(serviceIntent);
-            Log.d(TAG, "Native LocationService stopped.");
+            LocationService.forceStop(getContext());
+            Log.d(TAG, "Native LocationService stopped cleanly.");
             call.resolve();
         } catch (Exception e) {
             Log.e(TAG, "Failed to stop LocationService", e);
@@ -187,7 +184,7 @@ public class NativeTrackingPlugin extends Plugin {
 
             SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
             String empId = prefs.getString("employeeId", null);
-            boolean isTrackingActive = empId != null && LocationService.isRunning();
+            boolean isTrackingActive = LocationService.isSessionActive(prefs) && LocationService.isRunning();
             long lastLocationTime = prefs.getLong("last_bg_update_time", 0);
             long lastHeartbeatTime = prefs.getLong("last_heartbeat_time", 0);
 

@@ -224,6 +224,7 @@ export function resolveEmployeeIdentity(
     email?: string | null;
     userEmail?: string | null;
     userId?: string | null;
+    authUid?: string | null;
     id?: string | null;
     phone?: string | null;
     userName?: string | null;
@@ -235,33 +236,38 @@ export function resolveEmployeeIdentity(
 
   const rawEmpId = (raw.employeeId || '').trim().toLowerCase();
   const rawEmail = (raw.email || raw.userEmail || '').trim().toLowerCase();
-  const rawUserId = (raw.userId || raw.id || '').trim();
-  const rawPhone = (raw.phone || '').trim().replace(/\D/g, '');
+  const rawUserId = (raw.authUid || raw.userId || raw.id || '').trim();
+  const rawAltId = (raw.userId || raw.id || '').trim();
+  const rawPhone = (raw.phone || '').trim().replace(/\D/g, '').slice(-10);
   const rawName = (raw.userName || raw.name || '').trim().toLowerCase();
 
-  // 1. Match by employeeId
-  if (rawEmpId) {
+  // 1. Match by employeeId (ignoring placeholder 'apec-member' unless it's the only ID)
+  if (rawEmpId && rawEmpId !== 'apec-member') {
     const match = teamList.find(t => (t.employeeId || '').trim().toLowerCase() === rawEmpId);
     if (match) return match;
   }
 
-  // 2. Match by email
+  // 2. Match by email (ignoring virtual phone-login domain unless matched explicitly)
   if (rawEmail) {
     const match = teamList.find(t => (t.email || '').trim().toLowerCase() === rawEmail);
     if (match) return match;
   }
 
-  // 3. Match by team document ID or userId
-  if (rawUserId) {
-    const match = teamList.find(t => t.id === rawUserId || t.userId === rawUserId);
+  // 3. Match by team document ID, userId, or authUid
+  if (rawUserId || rawAltId) {
+    const match = teamList.find(
+      t =>
+        (rawUserId && (t.id === rawUserId || t.userId === rawUserId || t.authUid === rawUserId)) ||
+        (rawAltId && (t.id === rawAltId || t.userId === rawAltId || t.authUid === rawAltId))
+    );
     if (match) return match;
   }
 
   // 4. Match by phone digits if available
   if (rawPhone && rawPhone.length >= 7) {
     const match = teamList.find(t => {
-      const tPhone = (t.phone || '').replace(/\D/g, '');
-      return tPhone && tPhone.endsWith(rawPhone);
+      const tPhone = (t.phone || '').replace(/\D/g, '').slice(-10);
+      return tPhone && tPhone === rawPhone;
     });
     if (match) return match;
   }
@@ -406,9 +412,10 @@ export function aggregateLiveTrackingData(params: {
     if (matchedProfile?.id) keys.push(matchedProfile.id);
     if (matchedProfile?.employeeId) keys.push(matchedProfile.employeeId.toLowerCase());
     if (matchedProfile?.email) keys.push(matchedProfile.email.toLowerCase());
-    if (item.employeeId) keys.push(String(item.employeeId).toLowerCase());
+    if (item.employeeId && String(item.employeeId).toLowerCase() !== 'apec-member') keys.push(String(item.employeeId).toLowerCase());
     if (item.userEmail) keys.push(String(item.userEmail).toLowerCase());
     if (item.userId) keys.push(String(item.userId));
+    if (item.authUid) keys.push(String(item.authUid));
 
     const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
     uniqueKeys.forEach(k => {
@@ -417,7 +424,7 @@ export function aggregateLiveTrackingData(params: {
     });
   });
 
-  // 2. Index attendance records of today (chronological event logs OR paired session docs)
+  // 2. Index attendance records of today (chronological event logs OR paired/session docs)
   const attendanceByEmp: { [key: string]: any } = {};
   const attendanceEventsByEmp: { [key: string]: any[] } = {};
   attendanceList.forEach(att => {
@@ -433,8 +440,10 @@ export function aggregateLiveTrackingData(params: {
       if (matchedProfile?.id) keys.push(matchedProfile.id);
       if (matchedProfile?.employeeId) keys.push(matchedProfile.employeeId.toLowerCase());
       if (matchedProfile?.email) keys.push(matchedProfile.email.toLowerCase());
-      if (att.employeeId) keys.push(String(att.employeeId).toLowerCase());
+      if (att.employeeId && String(att.employeeId).toLowerCase() !== 'apec-member') keys.push(String(att.employeeId).toLowerCase());
       if (att.userEmail) keys.push(String(att.userEmail).toLowerCase());
+      if (att.userId) keys.push(String(att.userId));
+      if (att.authUid) keys.push(String(att.authUid));
 
       const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
       uniqueKeys.forEach(k => {
@@ -462,6 +471,8 @@ export function aggregateLiveTrackingData(params: {
     // Retrieve and deduplicate telemetry items for this member
     const candidateArrays = [
       telemetryByEmp[memberKey],
+      member.authUid ? telemetryByEmp[String(member.authUid)] : null,
+      member.userId ? telemetryByEmp[String(member.userId)] : null,
       empIdLower ? telemetryByEmp[empIdLower] : null,
       email ? telemetryByEmp[email] : null
     ].filter(Boolean) as any[][];
@@ -489,6 +500,7 @@ export function aggregateLiveTrackingData(params: {
     const hb = heartbeatsMap[empId] || 
                (empIdLower ? heartbeatsMap[empIdLower] : null) || 
                (member.id ? heartbeatsMap[member.id] : null) || 
+               (member.authUid ? heartbeatsMap[String(member.authUid)] : null) ||
                (email ? heartbeatsMap[email] : null);
 
     // Retrieve today's schedule
@@ -500,20 +512,63 @@ export function aggregateLiveTrackingData(params: {
     );
     const project = shift ? projectsList.find(p => p.id === shift.projectId) : null;
 
-    // Retrieve attendance (paired doc + raw punch event timeline)
-    const attendance = attendanceByEmp[memberKey] || 
-                       (empIdLower ? attendanceByEmp[empIdLower] : null) || 
-                       (email ? attendanceByEmp[email] : null);
-    const empAttendanceEvents = (
-      attendanceEventsByEmp[memberKey] ||
-      (empIdLower ? attendanceEventsByEmp[empIdLower] : null) ||
-      (email ? attendanceEventsByEmp[email] : null) ||
-      []
-    )
-      .filter((e) => e.type === 'punch_in' || e.type === 'punch_out')
-      .sort((a, b) => (parseTimestamp(a.timestamp)?.getTime() || 0) - (parseTimestamp(b.timestamp)?.getTime() || 0));
+    // Retrieve attendance (paired/session docs + raw punch event timeline, merged across all aliases)
+    const rawEmpAttLists = [
+      attendanceEventsByEmp[memberKey],
+      member.authUid ? attendanceEventsByEmp[String(member.authUid)] : null,
+      member.userId ? attendanceEventsByEmp[String(member.userId)] : null,
+      empIdLower ? attendanceEventsByEmp[empIdLower] : null,
+      email ? attendanceEventsByEmp[email] : null,
+    ].filter(Boolean) as any[][];
+
+    const seenAttIds = new Set<string>();
+    const allEmpAttDocs: any[] = [];
+    rawEmpAttLists.forEach((arr) => {
+      arr.forEach((a, idx) => {
+        const key = a.id || `${a.type || a.status || 'att'}_${a.timestamp || a.checkInTimestamp || idx}`;
+        if (!seenAttIds.has(key)) {
+          seenAttIds.add(key);
+          allEmpAttDocs.push(a);
+        }
+      });
+    });
+
+    const expandedPunchEvents: { type: 'punch_in' | 'punch_out'; ts: number; raw: any }[] = [];
+    allEmpAttDocs.forEach((doc) => {
+      if (doc.type === 'punch_in' || doc.type === 'punch_out') {
+        const t = parseTimestamp(doc.timestamp)?.getTime() || 0;
+        expandedPunchEvents.push({ type: doc.type, ts: t, raw: doc });
+        return;
+      }
+      const inRaw = doc.punchIn || doc.checkInTimestamp;
+      const outRaw = doc.punchOut || doc.checkOutTimestamp;
+      if (inRaw) {
+        expandedPunchEvents.push({
+          type: 'punch_in',
+          ts: parseTimestamp(inRaw)?.getTime() || 0,
+          raw: doc,
+        });
+      }
+      if (outRaw) {
+        expandedPunchEvents.push({
+          type: 'punch_out',
+          ts: parseTimestamp(outRaw)?.getTime() || 0,
+          raw: doc,
+        });
+      }
+    });
+
+    // When two events share an exact timestamp, punch_out sorts after punch_in
+    expandedPunchEvents.sort((a, b) => {
+      if (a.ts !== b.ts) return a.ts - b.ts;
+      if (a.type === b.type) return 0;
+      return a.type === 'punch_out' ? 1 : -1;
+    });
+
     const latestAttendancePunch =
-      empAttendanceEvents.length > 0 ? empAttendanceEvents[empAttendanceEvents.length - 1] : null;
+      expandedPunchEvents.length > 0 ? expandedPunchEvents[expandedPunchEvents.length - 1] : null;
+    const latestPunchOutEvent = [...expandedPunchEvents].reverse().find((e) => e.type === 'punch_out') || null;
+    const latestPunchOutMs = latestPunchOutEvent ? latestPunchOutEvent.ts : 0;
 
     // Determine shift & clock-in status from authoritative attendance events first, then telemetry fallback
     const manualPunches = empTelemetry.filter(i => i.type === 'punch_in' || i.type === 'punch_out');
@@ -522,20 +577,18 @@ export function aggregateLiveTrackingData(params: {
     let isClockedIn = false;
     let clockInTime: Date | null = null;
 
-    if (attendance?.punchIn && !attendance.punchOut) {
-      isClockedIn = true;
-      clockInTime = parseTimestamp(attendance.punchIn);
-    } else if (latestAttendancePunch) {
+    if (latestAttendancePunch) {
       if (latestAttendancePunch.type === 'punch_in') {
         isClockedIn = true;
-        clockInTime = parseTimestamp(latestAttendancePunch.timestamp);
+        clockInTime = latestAttendancePunch.ts ? new Date(latestAttendancePunch.ts) : null;
       }
     } else if (latestTelemetryPunch && latestTelemetryPunch.type === 'punch_in') {
       isClockedIn = true;
       clockInTime = parseTimestamp(latestTelemetryPunch.timestamp);
     }
 
-    const isOnShift = !!shift || isClockedIn;
+    const hasPunchedOutToday = !isClockedIn && latestPunchOutMs > 0;
+    const isOnShift = isClockedIn || (!hasPunchedOutToday && !!shift);
 
     // Determine latest location and timestamp
     const latestTelemetryItem = empTelemetry.length > 0 ? empTelemetry[empTelemetry.length - 1] : null;
@@ -643,11 +696,16 @@ export function aggregateLiveTrackingData(params: {
     const networkOnline = hb ? hb.networkOnline : true;
 
     // Evaluate tracking status
+    // If employee explicitly punched out today and has not started a new shift,
+    // ignore pre-checkout telemetry/heartbeats (and final flush within 120s of checkout) so they go OFFLINE immediately.
     let trackingStatus: TechnicianTrackingStatus = 'OFFLINE';
     const lastLocAgeMs = lastTrackedDate ? (currentTimeMs - lastTrackedDate.getTime()) : null;
     const lastHbAgeMs = hbTime ? (currentTimeMs - hbTime.getTime()) : null;
+    const latestSignalAfterCheckout = Math.max(telMs, hbMs) > latestPunchOutMs + 120_000;
 
-    if (!networkOnline || openEvent?.eventType === 'NETWORK_OFFLINE') {
+    if (hasPunchedOutToday && !latestSignalAfterCheckout) {
+      trackingStatus = 'OFFLINE';
+    } else if (!networkOnline || openEvent?.eventType === 'NETWORK_OFFLINE') {
       trackingStatus = 'OFFLINE';
     } else if (!gpsEnabled || openEvent?.eventType === 'GPS_DISABLED') {
       trackingStatus = 'GPS_DISABLED';

@@ -382,20 +382,28 @@ export default async function handler(req: HttpReq, res: HttpRes) {
       ? 'MANAGER'
       : 'EMPLOYEE';
 
-    // Link authUid back onto team & user_access if absent so future self-reads are O(1)
-    if (!accessSnap.exists) {
-      const empId = String(empData.employeeId || teamDoc.id).trim();
+    // Link authUid back onto team & keep user_access identity fields synchronized so self-writes match rules
+    const empId = String(empData.employeeId || teamDoc.id).trim();
+    const canonicalEmployeeKey = empId.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const needsAccessSync =
+      !accessSnap.exists ||
+      accessData?.employeeId !== empId ||
+      accessData?.canonicalEmployeeKey !== canonicalEmployeeKey ||
+      accessData?.employeeEmail !== empEmail ||
+      accessData?.teamDocId !== teamDoc.id;
+
+    if (needsAccessSync) {
       await accessRef.set(
         {
           uid,
           role: roleTier,
           active: true,
           employeeId: empId,
-          canonicalEmployeeKey: empId.toLowerCase().replace(/[^a-z0-9_-]/g, ''),
+          canonicalEmployeeKey,
           employeeEmail: empEmail,
           teamDocId: teamDoc.id,
           managedEmployeeIds: Array.isArray(empData.managedEmployeeIds) ? empData.managedEmployeeIds : [],
-          managedEmployeeKeys: [],
+          managedEmployeeKeys: Array.isArray(accessData?.managedEmployeeKeys) ? accessData.managedEmployeeKeys : [],
           managedDepartments: Array.isArray(empData.managedDepartments) ? empData.managedDepartments : [],
           updatedAt: new Date().toISOString(),
         },

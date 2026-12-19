@@ -651,10 +651,19 @@ export function createFirestoreAttendanceAdapter(): AttendanceStoreAdapter {
       const ref = collection(db, 'attendance');
       const queries = [];
       if (employee.email) {
-        queries.push(query(ref, where('userEmail', '==', employee.email), limit(60)));
+        const trimmedEmail = employee.email.trim();
+        const lowerEmail = trimmedEmail.toLowerCase();
+        queries.push(query(ref, where('userEmail', '==', lowerEmail), limit(60)));
+        if (trimmedEmail !== lowerEmail) {
+          queries.push(query(ref, where('userEmail', '==', trimmedEmail), limit(60)));
+        }
       }
       if (employee.employeeId && employee.employeeId !== 'APEC-MEMBER') {
         queries.push(query(ref, where('employeeId', '==', employee.employeeId), limit(60)));
+      }
+      const uid = employee.userId || auth?.currentUser?.uid;
+      if (uid) {
+        queries.push(query(ref, where('authUid', '==', uid), limit(60)));
       }
       if (queries.length === 0) {
         queries.push(query(ref, orderBy('timestamp', 'desc'), limit(60)));
@@ -771,6 +780,7 @@ export function createFirestoreAttendanceAdapter(): AttendanceStoreAdapter {
           userName: params.employee.name,
           userEmail: params.employee.email,
           type: params.punchType,
+          date: toBusinessDateKey(nowDate),
           sessionId: params.sessionId,
           photoUrl: params.photoUrl,
           location: params.location,
