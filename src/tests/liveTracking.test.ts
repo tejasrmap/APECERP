@@ -619,6 +619,46 @@ console.log('\n[Suite 7: Live Precedence, Regional Bounds & Relative Time]');
     'Phone-login worker attendance session matched by authUid marks isClockedIn true'
   );
   assert(checkoutRes.summary.clockedInCount === 1, 'Clocked-in count reflects only active worker (1)');
+
+  // 8. Morning punch-in GPS fallback when telemetry scrolled out of rolling stream
+  const fallbackRes = aggregateLiveTrackingData({
+    teamList: [
+      {
+        id: 'team_nishitha',
+        employeeId: 'APSPL02419',
+        name: 'Nethala Mary Nishitha',
+        email: 'nishitha@apec.com',
+        role: 'Technical Engineer',
+        branch: 'Vijayawada',
+      },
+    ],
+    projectsList: [],
+    schedulesList: [],
+    attendanceList: [
+      {
+        id: 'log_nish_in',
+        employeeId: 'APSPL02419',
+        type: 'punch_in',
+        date: '2026-12-19',
+        timestamp: new Date('2026-12-19T09:46:00+05:30'),
+        location: {
+          latitude: 16.5062,
+          longitude: 80.648,
+          accuracy: 12,
+          address: 'Vijayawada Punch-In Site',
+        },
+      },
+    ],
+    telemetryList: [],
+    heartbeatsMap: {},
+    integrityEventsList: [],
+    currentTimeMs: new Date('2026-12-19T17:19:00+05:30').getTime(),
+  });
+  const nishRec = fallbackRes.records[0];
+  assert(nishRec.isClockedIn === true, 'Morning punch-in keeps employee clocked in');
+  assert(nishRec.hasValidLocation === true && nishRec.latitude === 16.5062, 'Falls back to attendance punch GPS when telemetry scrolled out');
+  assert(nishRec.routePoints.length === 1, 'Seeds routePoints with today punch-in location');
+  assert(nishRec.trackingStatus === 'OFFLINE', 'Silent >10m device without recent ping stays OFFLINE (SHIFT OPEN)');
 }
 
 console.log('\n✅ ALL LIVE TRACKING & TELEMETRY ENGINE TESTS PASSED SUCCESSFULLY!\n');

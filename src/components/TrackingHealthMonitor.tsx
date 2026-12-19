@@ -181,7 +181,7 @@ export default function TrackingHealthMonitor() {
         authUid: auth?.currentUser?.uid,
         authEmail: activeEmail,
       },
-      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined, adminLimit: 300, scopedLimit: 100 }
+      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined, adminLimit: 600, scopedLimit: 150 }
     );
 
     if (queries.length === 0) {
@@ -307,7 +307,7 @@ export default function TrackingHealthMonitor() {
         authUid: auth?.currentUser?.uid,
         authEmail: activeEmail,
       },
-      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined, adminLimit: 500, scopedLimit: 150 }
+      { emailField: 'userEmail', extraConstraints: isAdmin ? [orderBy('timestamp', 'desc')] : undefined, adminLimit: 800, scopedLimit: 250 }
     );
 
     const docsMap = new Map<string, any>();
@@ -354,7 +354,9 @@ export default function TrackingHealthMonitor() {
         matched?.employeeId?.toLowerCase(),
         matched?.email?.toLowerCase(),
         att.employeeId ? String(att.employeeId).toLowerCase() : null,
-        att.userEmail ? String(att.userEmail).toLowerCase() : null
+        att.userEmail ? String(att.userEmail).toLowerCase() : null,
+        att.userId,
+        att.authUid
       ].filter(Boolean) as string[];
       keys.forEach(k => {
         if (!latestAttendanceByEmp[k]) {
@@ -393,19 +395,23 @@ export default function TrackingHealthMonitor() {
 
       const att =
         latestAttendanceByEmp[member.id] ||
+        (member.authUid && latestAttendanceByEmp[String(member.authUid)]) ||
         latestAttendanceByEmp[empIdLower] ||
         (emailLower && latestAttendanceByEmp[emailLower]);
 
-      // Check shift (scheduled today OR punched in today without punch-out)
+      // Check shift (clocked in today OR scheduled today without completed punch-out)
       const shift = schedulesList.find((s: any) =>
         s.date === todayStr &&
         (s.technicianEmail?.toLowerCase() === emailLower || s.technicianId === member.id)
       );
       const project = shift ? projectsList.find((p: any) => p.id === shift.projectId) : null;
       const isClockedIn = att ? att.type === 'punch_in' : (tel && tel.type === 'punch_in');
-      const isOnShift = !!shift || Boolean(isClockedIn);
+      const hasPunchedOutToday = att?.type === 'punch_out';
+      const isOnShift = Boolean(isClockedIn) || (!hasPunchedOutToday && !!shift);
 
-      // Heartbeat & telemetry timestamps (safe universal parsing)
+      // Heartbeat & telemetry timestamps (fallback to today's punch location when morning telemetry scrolled out)
+      const attDate = parseTimestamp(att?.timestamp);
+      const attLoc = att?.location && isValidCoordinate(att.location.latitude, att.location.longitude) ? att.location : null;
       const hbDate = parseTimestamp(hb?.timestamp);
       const hbLocDate = parseTimestamp(hb?.lastValidLocationTime);
       const telDate = parseTimestamp(tel?.timestamp);
@@ -413,16 +419,20 @@ export default function TrackingHealthMonitor() {
       const lastHeartbeatMs = hbDate ? hbDate.getTime() : null;
       const telMs = telDate ? telDate.getTime() : null;
       const hbLocMs = hbLocDate ? hbLocDate.getTime() : null;
+      const attMs = attDate ? attDate.getTime() : null;
       const lastLocMs =
-        telMs && hbLocMs ? Math.max(telMs, hbLocMs) : (telMs || hbLocMs || null);
+        telMs && hbLocMs
+          ? Math.max(telMs, hbLocMs)
+          : (telMs || hbLocMs || (attLoc ? attMs : null));
 
       // Match integrity events & admin alerts case-insensitively
-      const matchesMember = (item: { employeeId?: string; userId?: string; userEmail?: string; employeeEmail?: string }) => {
+      const matchesMember = (item: { employeeId?: string; userId?: string; authUid?: string; userEmail?: string; employeeEmail?: string }) => {
         const iEmp = (item.employeeId || '').toLowerCase();
         const iEmail = (item.userEmail || item.employeeEmail || '').toLowerCase();
         return (
           (iEmp && iEmp === empIdLower) ||
-          (member.id && item.userId && item.userId === member.id) ||
+          (member.id && (item.userId === member.id || item.authUid === member.id)) ||
+          (member.authUid && (item.userId === member.authUid || item.authUid === member.authUid)) ||
           (emailLower && iEmail && iEmail === emailLower)
         );
       };
@@ -437,16 +447,16 @@ export default function TrackingHealthMonitor() {
         );
       const latestOpenEvent = openEvents[0] || undefined;
 
-      // Resolved location (fresher coordinate wins)
+      // Resolved location (fresher coordinate wins, falling back to attendance punch location)
       const loc =
         hb?.lastValidLocation && hbLocMs && (!telMs || hbLocMs >= telMs)
           ? hb.lastValidLocation
-          : (tel?.location || hb?.lastValidLocation || null);
+          : (tel?.location || hb?.lastValidLocation || attLoc || null);
       const hasValidLoc = Boolean(loc && isValidCoordinate(loc.latitude, loc.longitude));
       const newerLocDate =
         telMs && hbLocMs
           ? (telMs >= hbLocMs ? telDate : hbLocDate)
-          : (telDate || hbLocDate);
+          : (telDate || hbLocDate || (attLoc ? attDate : null));
 
       const activeEvent =
         latestOpenEvent &&

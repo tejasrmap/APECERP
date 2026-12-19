@@ -68,9 +68,39 @@ public class LocationService extends Service {
 
     // Track active running state so broadcast watchdogs never double-start from background
     private static volatile boolean isServiceRunning = false;
+    private static volatile LocationService activeInstance = null;
 
     public static boolean isRunning() {
         return isServiceRunning;
+    }
+
+    public static void notifyWatchdogTick(Context ctx) {
+        if (ctx == null) return;
+        SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        if (!isServiceRunning || !isSessionActive(prefs)) {
+            cancelRestartAlarms(ctx);
+            return;
+        }
+        boolean hasBgLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasBgLocation) {
+            scheduleRestartAlarmForContext(ctx);
+        }
+
+        LocationService inst = activeInstance;
+        if (inst != null) {
+            long lastHb = prefs.getLong("last_heartbeat_time", 0);
+            if (System.currentTimeMillis() - lastHb >= 75_000L) {
+                Log.d(TAG, "Watchdog alarm nudging Doze-paused heartbeat/location fix.");
+                inst.mainHandler.post(() -> {
+                    SharedPreferences latestPrefs = inst.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+                    if (isServiceRunning && isSessionActive(latestPrefs)) {
+                        inst.sendHeartbeatToFirestore();
+                        inst.ensureActiveLocationFix();
+                    }
+                });
+            }
+        }
     }
 
     public static boolean isSessionActive(SharedPreferences prefs) {
@@ -113,6 +143,7 @@ public class LocationService extends Service {
 
     public static void forceStop(Context ctx) {
         isServiceRunning = false;
+        activeInstance = null;
         if (ctx == null) return;
         try {
             SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
@@ -353,6 +384,7 @@ public class LocationService extends Service {
         }
 
         isServiceRunning = true;
+        activeInstance = this;
 
         // Acquire wake lock (12 hour timeout as absolute safety net)
         try {
@@ -428,18 +460,28 @@ public class LocationService extends Service {
     }
 
     private void scheduleRestartAlarm() {
-        AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        scheduleRestartAlarmForContext(this);
+    }
+
+    public static void scheduleRestartAlarmForContext(Context ctx) {
+        if (ctx == null) return;
+        SharedPreferences prefs = ctx.getSharedPreferences("APEC_NATIVE_TRACKING", Context.MODE_PRIVATE);
+        if (!isSessionActive(prefs)) {
+            cancelRestartAlarms(ctx);
+            return;
+        }
+        AlarmManager alarmManager = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return;
 
-        Intent restartIntent = new Intent(this, ServiceRestartReceiver.class);
+        Intent restartIntent = new Intent(ctx, ServiceRestartReceiver.class);
         restartIntent.setAction(ACTION_RESTART);
-        restartIntent.setPackage(getPackageName());
+        restartIntent.setPackage(ctx.getPackageName());
 
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(this, 9001, restartIntent, flags);
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(ctx, 9001, restartIntent, flags);
 
         long triggerAt = System.currentTimeMillis() + ALARM_INTERVAL_MS;
 
@@ -576,6 +618,7 @@ public class LocationService extends Service {
     @Override
     public void onDestroy() {
         isServiceRunning = false;
+        activeInstance = null;
         super.onDestroy();
         heartbeatHandler.removeCallbacksAndMessages(null);
         mainHandler.removeCallbacksAndMessages(null);

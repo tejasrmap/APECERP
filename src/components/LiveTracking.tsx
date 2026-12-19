@@ -170,8 +170,8 @@ export default function LiveTracking() {
           ? getDocs(query(collection(db, 'attendance'), orderBy('timestamp', 'desc'), limit(250))).then(s => s.docs.map(d => ({ id: d.id, ...d.data() })))
           : Promise.resolve([]),
         fetchScoped('attendance_sessions', { extra: [where('date', '==', todayStr)], adminLim: 250, scopedLim: 200 }),
-        fetchScoped('telemetry', { extra: [orderBy('timestamp', 'desc')], adminLim: 1000, scopedLim: 200 }),
-        fetchScoped('tracking_heartbeats', { extra: [orderBy('timestamp', 'desc')], adminLim: 300, scopedLim: 100 }),
+        fetchScoped('telemetry', { extra: [orderBy('timestamp', 'desc')], adminLim: 1000, scopedLim: 250 }),
+        fetchScoped('tracking_heartbeats', { extra: [orderBy('timestamp', 'desc')], adminLim: 600, scopedLim: 150 }),
         fetchScoped('tracking_integrity_events', { extra: [where('status', '==', 'OPEN')], adminLim: 50, scopedLim: 30 }),
       ]);
 
@@ -426,7 +426,7 @@ export default function LiveTracking() {
 
     subscribeScoped(
       'telemetry',
-      { extra: [orderBy('timestamp', 'desc')], adminLim: 500, scopedLim: 150 },
+      { extra: [orderBy('timestamp', 'desc')], adminLim: 800, scopedLim: 250 },
       (rows) => {
         const presentDayRows = rows.filter((item: any) => {
           const ts = parseTimestamp(item?.timestamp);
@@ -446,7 +446,7 @@ export default function LiveTracking() {
 
     subscribeScoped(
       'tracking_heartbeats',
-      { extra: [orderBy('timestamp', 'desc')], adminLim: 300, scopedLim: 100 },
+      { extra: [orderBy('timestamp', 'desc')], adminLim: 600, scopedLim: 150 },
       (rows) => {
         const sortedRows = [...rows].sort(
           (a: any, b: any) =>

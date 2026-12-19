@@ -611,7 +611,24 @@ export function aggregateLiveTrackingData(params: {
     const hasTelCoord = telLocation && isValidCoordinate(telLocation.latitude, telLocation.longitude);
     const hasHbCoord = hbLocation && isValidCoordinate(hbLocation.latitude, hbLocation.longitude);
 
-    // Dynamic Precedence: Whichever source has a fresher valid coordinate wins
+    // Dynamic Precedence: Whichever source has a fresher valid coordinate wins;
+    // fall back to today's authoritative attendance punch coordinates if morning telemetry scrolled past the stream window.
+    let attLoc: any = null;
+    let attLocTime: Date | null = null;
+    for (let i = expandedPunchEvents.length - 1; i >= 0; i--) {
+      const ev = expandedPunchEvents[i];
+      const rawDoc = ev.raw || {};
+      const candidateLoc =
+        ev.type === 'punch_out'
+          ? (rawDoc.checkOutLocation || rawDoc.location || rawDoc.checkInLocation)
+          : (rawDoc.location || rawDoc.checkInLocation);
+      if (candidateLoc && isValidCoordinate(candidateLoc.latitude, candidateLoc.longitude)) {
+        attLoc = candidateLoc;
+        attLocTime = ev.ts ? new Date(ev.ts) : (parseTimestamp(rawDoc.timestamp || rawDoc.checkInTimestamp) || null);
+        break;
+      }
+    }
+
     if (hasTelCoord && hasHbCoord) {
       if (hbMs > telMs) {
         resolvedLat = Number(hbLocation.latitude);
@@ -638,6 +655,12 @@ export function aggregateLiveTrackingData(params: {
       resolvedAccuracy = telLocation.accuracy;
       resolvedAddress = telLocation.address || 'Field Telemetry';
       lastTrackedDate = telTime;
+    } else if (attLoc) {
+      resolvedLat = Number(attLoc.latitude);
+      resolvedLng = Number(attLoc.longitude);
+      resolvedAccuracy = attLoc.accuracy;
+      resolvedAddress = attLoc.address || 'Verified Punch Location';
+      lastTrackedDate = attLocTime;
     } else {
       // Neither has valid coordinate, but record latest timestamp
       lastTrackedDate = telMs >= hbMs ? telTime : hbTime;
@@ -646,7 +669,7 @@ export function aggregateLiveTrackingData(params: {
     const hasValidLocation = isValidCoordinate(resolvedLat, resolvedLng);
     const isAnomalousLocation = hasValidLocation ? !isOperationalIndiaCoordinate(resolvedLat, resolvedLng) : false;
 
-    // Build route points from telemetry
+    // Build route points from telemetry (or seed with today's punch location when telemetry scrolled out of window)
     const routePoints = empTelemetry
       .filter(i => i.location && isValidCoordinate(i.location.latitude, i.location.longitude))
       .map(i => ({
@@ -654,6 +677,13 @@ export function aggregateLiveTrackingData(params: {
         longitude: Number(i.location.longitude),
         timestamp: parseTimestamp(i.timestamp) || new Date()
       }));
+    if (routePoints.length === 0 && attLoc && isValidCoordinate(attLoc.latitude, attLoc.longitude)) {
+      routePoints.push({
+        latitude: Number(attLoc.latitude),
+        longitude: Number(attLoc.longitude),
+        timestamp: attLocTime || new Date(currentTimeMs),
+      });
+    }
 
     // Check open integrity interruption event (preferring newest; ignore stale events recovered by newer live GPS/heartbeat)
     const empOpenEvents = integrityEventsList
@@ -671,9 +701,14 @@ export function aggregateLiveTrackingData(params: {
           (parseTimestamp(b.startTime || b.detectionTime || b.createdAt)?.getTime() || 0) -
           (parseTimestamp(a.startTime || a.detectionTime || a.createdAt)?.getTime() || 0)
       );
+    // Ignore post-checkout stale interruptions unless strictly emitted after punch-out (> 120s)
     const rawOpenEvent = empOpenEvents[0] || null;
+    const rawEventMs = rawOpenEvent
+      ? parseTimestamp(rawOpenEvent.startTime || rawOpenEvent.detectionTime || rawOpenEvent.createdAt)?.getTime() || 0
+      : 0;
     const openEvent =
       rawOpenEvent &&
+      !(hasPunchedOutToday && rawEventMs <= latestPunchOutMs + 120_000) &&
       !isIntegrityEventSuperseded(rawOpenEvent, {
         todayStr,
         currentTimeMs,

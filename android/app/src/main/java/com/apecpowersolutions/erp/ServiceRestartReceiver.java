@@ -33,9 +33,10 @@ public class ServiceRestartReceiver extends BroadcastReceiver {
             return;
         }
 
-        // If LocationService is already running, do NOT redundantly call startForegroundService
+        // If LocationService is already running, reschedule the next watchdog alarm and nudge any Doze-paused tick
         if (LocationService.isRunning()) {
-            Log.d(TAG, "LocationService already running - skipping redundant restart.");
+            Log.d(TAG, "LocationService already running - keeping watchdog alarm armed.");
+            LocationService.notifyWatchdogTick(context);
             return;
         }
 
